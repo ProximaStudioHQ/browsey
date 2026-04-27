@@ -1,0 +1,16 @@
+node_modules/
+
+# Local secrets and generated host/runtime files
+*.local.env
+browser-manager/local.env
+browser-manager/logs/
+proxy/Caddyfile.generated
+
+# Runtime artifacts
+artifacts/
+logs/
+*.log
+*.pid
+
+# OS/editor noise
+.DS_Store

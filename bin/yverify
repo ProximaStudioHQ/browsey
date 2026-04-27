@@ -1,0 +1,105 @@
+#!/bin/zsh
+set -euo pipefail
+unsetopt xtrace verbose 2>/dev/null || true
+setopt typesetsilent 2>/dev/null || true
+
+SCRIPT_DIR=${0:A:h}
+STACK_ROOT=${SCRIPT_DIR:h}
+PROJECT_ROOT=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-$PWD}
+CONFIG_FILE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+VERIFY_SCRIPT="$STACK_ROOT/scripts/verify-project.sh"
+ACTION_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
+AUTH_SCRIPT="$STACK_ROOT/scripts/ensure-auth.sh"
+INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
+
+usage() {
+  print "Usage:"
+  print "  yverify [--project <path>] [--config-file <path>] doctor"
+  print "  yverify [--project <path>] open [--signed-in] [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
+  print "  yverify [--project <path>] action <click|fill|type|press|wait-for-visible|wait-for-text|reload|snapshot|...> ..."
+  print "  yverify [--project <path>] inspect [--json]"
+  print "  yverify [--project <path>] cleanup"
+  print "  yverify [--project <path>] teardown"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --project|--project-root)
+      [[ $# -ge 2 ]] || { print "$1 requires a value" >&2; exit 1; }
+      PROJECT_ROOT=$2
+      shift 2
+      ;;
+    --config-file)
+      [[ $# -ge 2 ]] || { print "--config-file requires a value" >&2; exit 1; }
+      CONFIG_FILE=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+PROJECT_ROOT=$(cd "$PROJECT_ROOT" && pwd)
+export YSTACK_FRONTEND_VERIFY_STACK_ROOT="$STACK_ROOT"
+project_args=(--project-root "$PROJECT_ROOT")
+if [[ -n "$CONFIG_FILE" ]]; then
+  project_args+=(--config-file "$CONFIG_FILE")
+fi
+
+if [[ $# -lt 1 ]]; then
+  usage
+  exit 1
+fi
+
+command=$1
+shift
+
+case "$command" in
+  doctor|preflight|cleanup|teardown)
+    exec "$VERIFY_SCRIPT" "${project_args[@]}" "$command" "$@"
+    ;;
+  inspect)
+    exec "$INSPECT_SCRIPT" "${project_args[@]}" report "$@"
+    ;;
+  action)
+    exec "$ACTION_SCRIPT" "${project_args[@]}" "$@"
+    ;;
+  click|focus|fill|type|press|reload|wait|wait-for-visible|wait-for-gone|wait-for-text|wait-for-url|text|snapshot|eval|set|is|close|open)
+    if [[ "$command" == "open" ]]; then
+      signed_in=false
+      open_args=()
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --signed-in)
+            signed_in=true
+            shift
+            ;;
+          *)
+            open_args+=("$1")
+            shift
+            ;;
+        esac
+      done
+      "$VERIFY_SCRIPT" "${project_args[@]}" open "${open_args[@]}"
+      if [[ "$signed_in" == true ]]; then
+        "$AUTH_SCRIPT" "${project_args[@]}" --no-open
+      fi
+      exit 0
+    fi
+    exec "$ACTION_SCRIPT" "${project_args[@]}" "$command" "$@"
+    ;;
+  *)
+    print "Unknown yverify command: $command" >&2
+    usage
+    exit 1
+    ;;
+esac
