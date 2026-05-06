@@ -5,8 +5,8 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 ROOT_DIR=${SCRIPT_DIR:h}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 BROWSER_SESSION_SCRIPT="$ROOT_DIR/scripts/browser-session.sh"
 INSPECT_SCRIPT="$SCRIPT_DIR/browser-inspect.mjs"
@@ -56,8 +56,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
 if [[ ! -x "$INSPECT_SCRIPT" ]]; then
@@ -126,7 +126,7 @@ if [[ $# -gt 0 ]]; then
   shift
 fi
 
-YSTACK_BROWSER_CDP_URL="$BROWSER_URL" \
-YSTACK_BROWSER_APP_URL="$APP_URL" \
-YSTACK_BROWSER_UPSTREAM_URL="$UPSTREAM_URL" \
+BROWSEY_BROWSER_CDP_URL="$BROWSER_URL" \
+BROWSEY_BROWSER_APP_URL="$APP_URL" \
+BROWSEY_BROWSER_UPSTREAM_URL="$UPSTREAM_URL" \
 node "$INSPECT_SCRIPT" "$command" "$@"

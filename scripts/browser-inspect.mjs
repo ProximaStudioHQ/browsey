@@ -3,19 +3,19 @@
 import { chromium } from 'playwright-core'
 
 const command = process.argv[2] || 'report'
-const browserURL = process.env.YSTACK_BROWSER_CDP_URL || ''
-const appURL = process.env.YSTACK_BROWSER_APP_URL || ''
-const upstreamURL = process.env.YSTACK_BROWSER_UPSTREAM_URL || ''
+const browserURL = process.env.BROWSEY_BROWSER_CDP_URL || ''
+const appURL = process.env.BROWSEY_BROWSER_APP_URL || ''
+const upstreamURL = process.env.BROWSEY_BROWSER_UPSTREAM_URL || ''
 const outputJson = process.argv.includes('--json')
-const maxConsole = Number.parseInt(process.env.YSTACK_BROWSER_INSPECT_MAX_CONSOLE || '80', 10)
-const maxNetwork = Number.parseInt(process.env.YSTACK_BROWSER_INSPECT_MAX_NETWORK || '120', 10)
+const maxConsole = Number.parseInt(process.env.BROWSEY_BROWSER_INSPECT_MAX_CONSOLE || '80', 10)
+const maxNetwork = Number.parseInt(process.env.BROWSEY_BROWSER_INSPECT_MAX_NETWORK || '120', 10)
 
 if (!browserURL) {
-  console.error('YSTACK_BROWSER_CDP_URL is required')
+  console.error('BROWSEY_BROWSER_CDP_URL is required')
   process.exit(1)
 }
 
-const OBSERVER_KEY = '__YSTACK_BROWSER_OBSERVER__'
+const OBSERVER_KEY = '__BROWSEY_BROWSER_OBSERVER__'
 
 function scriptSource(maxConsoleEntries, maxNetworkEntries) {
   return `
@@ -79,8 +79,8 @@ function scriptSource(maxConsoleEntries, maxNetworkEntries) {
     }, MAX_NETWORK);
   };
 
-  if (!root.__ystackBrowserObserverConsolePatched) {
-    root.__ystackBrowserObserverConsolePatched = true;
+  if (!root.__browseyBrowserObserverConsolePatched) {
+    root.__browseyBrowserObserverConsolePatched = true;
     for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
       const original = console[level]?.bind(console);
       if (typeof original !== 'function') continue;
@@ -91,8 +91,8 @@ function scriptSource(maxConsoleEntries, maxNetworkEntries) {
     }
   }
 
-  if (!root.__ystackBrowserObserverWindowErrorsPatched) {
-    root.__ystackBrowserObserverWindowErrorsPatched = true;
+  if (!root.__browseyBrowserObserverWindowErrorsPatched) {
+    root.__browseyBrowserObserverWindowErrorsPatched = true;
     root.addEventListener('error', (event) => {
       const text = [
         event.message,
@@ -106,8 +106,8 @@ function scriptSource(maxConsoleEntries, maxNetworkEntries) {
     });
   }
 
-  if (!root.__ystackBrowserObserverFetchPatched && typeof root.fetch === 'function') {
-    root.__ystackBrowserObserverFetchPatched = true;
+  if (!root.__browseyBrowserObserverFetchPatched && typeof root.fetch === 'function') {
+    root.__browseyBrowserObserverFetchPatched = true;
     const originalFetch = root.fetch.bind(root);
     root.fetch = async (...args) => {
       const request = args[0];
@@ -139,8 +139,8 @@ function scriptSource(maxConsoleEntries, maxNetworkEntries) {
     };
   }
 
-  if (!root.__ystackBrowserObserverXHRPatched && typeof root.XMLHttpRequest === 'function') {
-    root.__ystackBrowserObserverXHRPatched = true;
+  if (!root.__browseyBrowserObserverXHRPatched && typeof root.XMLHttpRequest === 'function') {
+    root.__browseyBrowserObserverXHRPatched = true;
     const OriginalXHR = root.XMLHttpRequest;
     root.XMLHttpRequest = function PatchedXHR() {
       const xhr = new OriginalXHR();
@@ -181,8 +181,8 @@ function scriptSource(maxConsoleEntries, maxNetworkEntries) {
     root.XMLHttpRequest.prototype = OriginalXHR.prototype;
   }
 
-  if (!root.__ystackBrowserObserverHistoryPatched && root.history) {
-    root.__ystackBrowserObserverHistoryPatched = true;
+  if (!root.__browseyBrowserObserverHistoryPatched && root.history) {
+    root.__browseyBrowserObserverHistoryPatched = true;
     const wrapHistory = (name) => {
       const original = root.history[name];
       if (typeof original !== 'function') return;

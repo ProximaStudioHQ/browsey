@@ -5,9 +5,9 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 STACK_ROOT=${SCRIPT_DIR:h}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
-TUNNEL_NAME=${YSTACK_TUNNEL_NAME:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
+TUNNEL_NAME=${BROWSEY_TUNNEL_NAME:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 
 if [[ -f "$PROJECT_CONFIG_HELPER" ]]; then
@@ -50,21 +50,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-LOCAL_ENV=${YSTACK_TUNNEL_ENV_FILE:-}
-CLIENT_SCRIPT=${YSTACK_TUNNEL_CLIENT_SCRIPT:-$STACK_ROOT/browser-manager/tunnel-client.mjs}
-PID_FILE=${YSTACK_TUNNEL_PID_FILE:-}
-LOG_FILE=${YSTACK_TUNNEL_LOG_FILE:-}
-PROJECT_SLUG=${YSTACK_TUNNEL_PROJECT:-}
-TARGET_ORIGIN=${YSTACK_TUNNEL_TARGET_ORIGIN:-}
+LOCAL_ENV=${BROWSEY_TUNNEL_ENV_FILE:-}
+CLIENT_SCRIPT=${BROWSEY_TUNNEL_CLIENT_SCRIPT:-$STACK_ROOT/browser-manager/tunnel-client.mjs}
+PID_FILE=${BROWSEY_TUNNEL_PID_FILE:-}
+LOG_FILE=${BROWSEY_TUNNEL_LOG_FILE:-}
+PROJECT_SLUG=${BROWSEY_TUNNEL_PROJECT:-}
+TARGET_ORIGIN=${BROWSEY_TUNNEL_TARGET_ORIGIN:-}
 NODE_BIN=${NODE_BIN:-$(command -v node || true)}
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
 tunnel_env_value() {
   local suffix=$1
-  local key="YSTACK_TUNNEL_${TUNNEL_NAME}_${suffix}"
+  local key="BROWSEY_TUNNEL_${TUNNEL_NAME}_${suffix}"
   print -r -- "${(P)key-}"
 }
 
@@ -88,7 +88,7 @@ if [[ -z "$NODE_BIN" ]]; then
 fi
 
 if [[ -z "$PID_FILE" || -z "$LOG_FILE" || -z "$PROJECT_SLUG" || -z "$TARGET_ORIGIN" ]]; then
-  print "YSTACK_TUNNEL_PID_FILE, YSTACK_TUNNEL_LOG_FILE, YSTACK_TUNNEL_PROJECT, and YSTACK_TUNNEL_TARGET_ORIGIN are required" >&2
+  print "BROWSEY_TUNNEL_PID_FILE, BROWSEY_TUNNEL_LOG_FILE, BROWSEY_TUNNEL_PROJECT, and BROWSEY_TUNNEL_TARGET_ORIGIN are required" >&2
   exit 1
 fi
 
@@ -162,7 +162,7 @@ case "$command" in
     status_tunnel
     ;;
   *)
-    print "Usage: frontend-verification/scripts/project-tunnel.sh [--project-root <path>] [--name <tunnel>] [start|stop|restart|status] [target-origin]" >&2
+    print "Usage: browsey/scripts/project-tunnel.sh [--project-root <path>] [--name <tunnel>] [start|stop|restart|status] [target-origin]" >&2
     exit 1
     ;;
 esac

@@ -5,17 +5,17 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 STACK_ROOT=${SCRIPT_DIR:h}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 
-VERIFY_WRAPPER=${YSTACK_VERIFY_AUTH_VERIFY_WRAPPER:-}
-BROWSER_SESSION_WRAPPER=${YSTACK_VERIFY_AUTH_BROWSER_SESSION_WRAPPER:-}
-AUTH_PROVIDER=${YSTACK_VERIFY_AUTH_PROVIDER:-}
-AUTH_ENV_FILE=${YSTACK_VERIFY_AUTH_ENV_FILE:-}
-AUTH_ROUTE=${YSTACK_VERIFY_AUTH_URL:-/}
-SIGNED_IN_SELECTOR=${YSTACK_VERIFY_AUTH_SIGNED_IN_SELECTOR:-}
-AUTH_TIMEOUT_SECONDS=${YSTACK_VERIFY_AUTH_TIMEOUT_SECONDS:-45}
+VERIFY_WRAPPER=${BROWSEY_AUTH_VERIFY_WRAPPER:-}
+BROWSER_SESSION_WRAPPER=${BROWSEY_AUTH_BROWSER_SESSION_WRAPPER:-}
+AUTH_PROVIDER=${BROWSEY_AUTH_PROVIDER:-}
+AUTH_ENV_FILE=${BROWSEY_AUTH_ENV_FILE:-}
+AUTH_ROUTE=${BROWSEY_AUTH_URL:-/}
+SIGNED_IN_SELECTOR=${BROWSEY_AUTH_SIGNED_IN_SELECTOR:-}
+AUTH_TIMEOUT_SECONDS=${BROWSEY_AUTH_TIMEOUT_SECONDS:-45}
 NODE_BIN=${NODE_BIN:-$(command -v node || true)}
 
 if [[ -f "$PROJECT_CONFIG_HELPER" ]]; then
@@ -100,21 +100,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
 VERIFY_WRAPPER=${VERIFY_WRAPPER:-${PROJECT_ROOT_OVERRIDE:+$PROJECT_ROOT_OVERRIDE/scripts/verify-browser.sh}}
-AUTH_PROVIDER=${YSTACK_VERIFY_AUTH_PROVIDER:-$AUTH_PROVIDER}
+AUTH_PROVIDER=${BROWSEY_AUTH_PROVIDER:-$AUTH_PROVIDER}
 AUTH_PROVIDER=${AUTH_PROVIDER:-none}
-AUTH_ENV_FILE=${YSTACK_VERIFY_AUTH_ENV_FILE:-$AUTH_ENV_FILE}
+AUTH_ENV_FILE=${BROWSEY_AUTH_ENV_FILE:-$AUTH_ENV_FILE}
 if [[ -z "$AUTH_ENV_FILE" && -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  project_id=${PROJECT_ID:-${YSTACK_PROJECT_ID:-$(basename "$PROJECT_ROOT_OVERRIDE")}}
-  AUTH_ENV_FILE="$HOME/.ystack/verification/projects/$project_id/$AUTH_PROVIDER.local.env"
+  project_id=${PROJECT_ID:-${BROWSEY_PROJECT_ID:-$(basename "$PROJECT_ROOT_OVERRIDE")}}
+  AUTH_ENV_FILE="$HOME/.browsey/projects/$project_id/$AUTH_PROVIDER.local.env"
 fi
-AUTH_ROUTE=${YSTACK_VERIFY_AUTH_URL:-$AUTH_ROUTE}
-SIGNED_IN_SELECTOR=${YSTACK_VERIFY_AUTH_SIGNED_IN_SELECTOR:-$SIGNED_IN_SELECTOR}
-AUTH_TIMEOUT_SECONDS=${YSTACK_VERIFY_AUTH_TIMEOUT_SECONDS:-$AUTH_TIMEOUT_SECONDS}
+AUTH_ROUTE=${BROWSEY_AUTH_URL:-$AUTH_ROUTE}
+SIGNED_IN_SELECTOR=${BROWSEY_AUTH_SIGNED_IN_SELECTOR:-$SIGNED_IN_SELECTOR}
+AUTH_TIMEOUT_SECONDS=${BROWSEY_AUTH_TIMEOUT_SECONDS:-$AUTH_TIMEOUT_SECONDS}
 
 NO_OPEN=${NO_OPEN:-false}
 FORCE=${FORCE:-false}
@@ -122,13 +122,13 @@ SHOW_HELP=${SHOW_HELP:-false}
 
 usage() {
   print "Usage:"
-  print "  frontend-verification/scripts/ensure-auth.sh [--project-root <path>] [--provider <provider>] [--route <path-or-url>] [--no-open] [--force]"
+  print "  browsey/scripts/ensure-auth.sh [--project-root <path>] [--provider <provider>] [--route <path-or-url>] [--no-open] [--force]"
   print ""
   print "Environment:"
-  print "  YSTACK_VERIFY_AUTH_PROVIDER=clerk"
-  print "  YSTACK_VERIFY_AUTH_ENV_FILE=/abs/path/to/provider.local.env"
-  print "  YSTACK_VERIFY_AUTH_SIGNED_IN_SELECTOR='button[aria-label=\"Open user menu\"], textarea'"
-  print "  YSTACK_VERIFY_AUTH_URL=/"
+  print "  BROWSEY_AUTH_PROVIDER=clerk"
+  print "  BROWSEY_AUTH_ENV_FILE=/abs/path/to/provider.local.env"
+  print "  BROWSEY_AUTH_SIGNED_IN_SELECTOR='button[aria-label=\"Open user menu\"], textarea'"
+  print "  BROWSEY_AUTH_URL=/"
 }
 
 if [[ "$SHOW_HELP" == true ]]; then
@@ -137,7 +137,7 @@ if [[ "$SHOW_HELP" == true ]]; then
 fi
 
 if [[ -z "$PROJECT_ROOT_OVERRIDE" || ! -d "$PROJECT_ROOT_OVERRIDE" ]]; then
-  print "ensure-auth.sh requires --project-root or YSTACK_FRONTEND_VERIFY_PROJECT_ROOT" >&2
+  print "ensure-auth.sh requires --project-root or BROWSEY_PROJECT_ROOT" >&2
   exit 1
 fi
 
@@ -162,7 +162,7 @@ if [[ "$NO_OPEN" != true && ( -z "$VERIFY_WRAPPER" || ! -x "$VERIFY_WRAPPER" ) ]
 fi
 
 if [[ -z "$SIGNED_IN_SELECTOR" ]]; then
-  print "YSTACK_VERIFY_AUTH_SIGNED_IN_SELECTOR must be set for ensure-auth.sh" >&2
+  print "BROWSEY_AUTH_SIGNED_IN_SELECTOR must be set for ensure-auth.sh" >&2
   exit 1
 fi
 

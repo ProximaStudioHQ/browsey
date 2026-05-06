@@ -3,14 +3,14 @@ set -euo pipefail
 unsetopt xtrace verbose 2>/dev/null || true
 setopt typesetsilent 2>/dev/null || true
 
-PROJECT_ROOT=${YSTACK_RUNTIME_PROJECT_ROOT:-$PWD}
-STATE_DIR=${YSTACK_RUNTIME_STATE_DIR:-$PROJECT_ROOT/.ystack/verification}
-DEFAULT_WAIT_SECONDS=${YSTACK_RUNTIME_DEFAULT_WAIT_SECONDS:-90}
-DEFAULT_STABILITY_SECONDS=${YSTACK_RUNTIME_DEFAULT_STABILITY_SECONDS:-2}
-SERVICES_RAW=${YSTACK_RUNTIME_SERVICES:-}
-PROBES_RAW=${YSTACK_RUNTIME_PROBES:-}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT=${BROWSEY_RUNTIME_PROJECT_ROOT:-$PWD}
+STATE_DIR=${BROWSEY_RUNTIME_STATE_DIR:-$PROJECT_ROOT/.browsey}
+DEFAULT_WAIT_SECONDS=${BROWSEY_RUNTIME_DEFAULT_WAIT_SECONDS:-90}
+DEFAULT_STABILITY_SECONDS=${BROWSEY_RUNTIME_DEFAULT_STABILITY_SECONDS:-2}
+SERVICES_RAW=${BROWSEY_RUNTIME_SERVICES:-}
+PROBES_RAW=${BROWSEY_RUNTIME_PROBES:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="${0:A:h}/project-config.sh"
 
 if [[ -f "$PROJECT_CONFIG_HELPER" ]]; then
@@ -45,25 +45,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
-PROJECT_ROOT=${YSTACK_RUNTIME_PROJECT_ROOT:-${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-$PROJECT_ROOT}}
-STATE_DIR=${YSTACK_RUNTIME_STATE_DIR:-$PROJECT_ROOT/.ystack/verification}
-DEFAULT_WAIT_SECONDS=${YSTACK_RUNTIME_DEFAULT_WAIT_SECONDS:-90}
-DEFAULT_STABILITY_SECONDS=${YSTACK_RUNTIME_DEFAULT_STABILITY_SECONDS:-2}
-SERVICES_RAW=${YSTACK_RUNTIME_SERVICES:-}
-PROBES_RAW=${YSTACK_RUNTIME_PROBES:-}
+PROJECT_ROOT=${BROWSEY_RUNTIME_PROJECT_ROOT:-${BROWSEY_PROJECT_ROOT:-$PROJECT_ROOT}}
+STATE_DIR=${BROWSEY_RUNTIME_STATE_DIR:-$PROJECT_ROOT/.browsey}
+DEFAULT_WAIT_SECONDS=${BROWSEY_RUNTIME_DEFAULT_WAIT_SECONDS:-90}
+DEFAULT_STABILITY_SECONDS=${BROWSEY_RUNTIME_DEFAULT_STABILITY_SECONDS:-2}
+SERVICES_RAW=${BROWSEY_RUNTIME_SERVICES:-}
+PROBES_RAW=${BROWSEY_RUNTIME_PROBES:-}
 
 mkdir -p "$STATE_DIR"
 
 usage() {
   print "Usage:"
-  print "  frontend-verification/scripts/runtime-services.sh ensure"
-  print "  frontend-verification/scripts/runtime-services.sh status"
-  print "  frontend-verification/scripts/runtime-services.sh stop"
-  print "  frontend-verification/scripts/runtime-services.sh restart"
+  print "  browsey/scripts/runtime-services.sh ensure"
+  print "  browsey/scripts/runtime-services.sh status"
+  print "  browsey/scripts/runtime-services.sh stop"
+  print "  browsey/scripts/runtime-services.sh restart"
 }
 
 env_value() {
@@ -84,13 +84,13 @@ split_words() {
 service_var() {
   local service=$1
   local suffix=$2
-  print "YSTACK_RUNTIME_${service}_${suffix}"
+  print "BROWSEY_RUNTIME_${service}_${suffix}"
 }
 
 probe_var() {
   local probe=$1
   local suffix=$2
-  print "YSTACK_RUNTIME_PROBE_${probe}_${suffix}"
+  print "BROWSEY_RUNTIME_PROBE_${probe}_${suffix}"
 }
 
 service_pid_file() {
@@ -413,7 +413,7 @@ status_services() {
 }
 
 if [[ -z "$SERVICES_RAW" ]]; then
-  print "YSTACK_RUNTIME_SERVICES is required" >&2
+  print "BROWSEY_RUNTIME_SERVICES is required" >&2
   exit 1
 fi
 

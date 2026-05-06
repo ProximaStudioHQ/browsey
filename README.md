@@ -1,6 +1,6 @@
-# Frontend Verification Stack
+# Browsey
 
-This directory is the cross-project frontend verification layer for ystack.
+Browsey is an agent-friendly browser automation and frontend verification tool.
 
 ## Install
 
@@ -9,18 +9,18 @@ From this repo:
 ```bash
 npm install
 npm run install-local
-yverify --help
+browsey --help
 ```
 
-For normal Codex/Linux use, the canonical path is the `yverify` CLI:
+For normal Codex/Linux use, the canonical path is the `browsey` CLI:
 
 ```bash
-yverify --project <project-root> open --url /
-yverify --project <project-root> open --signed-in --url /
-yverify --project <project-root> action fill 'textbox "enter command..."' 'hello'
-yverify --project <project-root> action click 'button "SEND"'
-yverify --project <project-root> inspect --json
-yverify --project <project-root> teardown
+browsey --project <project-root> open --url /
+browsey --project <project-root> open --signed-in --url /
+browsey --project <project-root> action fill 'textbox "enter command..."' 'hello'
+browsey --project <project-root> action click 'button "SEND"'
+browsey --project <project-root> inspect --json
+browsey --project <project-root> teardown
 ```
 
 That path uses a local headless browser session by default. The host
@@ -49,17 +49,17 @@ browser-manager path is optional and should be treated as maintainer-only.
 - `scripts/verify-project.sh`: generic verification entrypoint for direct
   `--project-root` use.
 - `scripts/project-tunnel.sh`: generic reverse-tunnel wrapper.
-- `bin/yverify`: primary CLI surface for agents and project adapters.
+- `bin/browsey`: primary CLI surface for agents and project adapters.
 
 ## Canonical Runtime Shape
 
 Preferred installed-tool path:
 
 ```bash
-yverify --project . open --url /
-yverify --project . open --signed-in --url /
-yverify --project . inspect
-yverify --project . cleanup
+browsey --project . open --url /
+browsey --project . open --signed-in --url /
+browsey --project . inspect
+browsey --project . cleanup
 ```
 
 Thin project wrappers may expose the same shape:
@@ -82,23 +82,23 @@ Notes:
 - normal diagnosis uses `inspect`, not ad hoc host-browser or session-global MCP setup
 - prefer shared generic browser primitives over ad hoc scripts for routine actions
 - agents should not run raw `npm run dev`, `next dev`, or manually choose
-  localhost ports for verification; `yverify` owns runtime startup
+  localhost ports for verification; `browsey` owns runtime startup
 
 Common shared browser primitives:
 
 ```bash
-yverify --project . action click 'button[aria-label="Save"]'
-yverify --project . action fill 'textarea' 'hello'
-yverify --project . action fill 'textbox "enter command..."' 'hello'
-yverify --project . action click 'button "SEND"'
-yverify --project . action type 'input[name="email"]' 'person@example.com'
-yverify --project . action press 'textarea' Enter
-yverify --project . action wait-for-visible '.modal' --timeout-ms 8000
-yverify --project . action wait-for-gone '.spinner' --timeout-ms 8000
-yverify --project . action wait-for-text 'Saved' --timeout-ms 8000
-yverify --project . action wait-for-url '/settings' --timeout-ms 8000
-yverify --project . action reload
-yverify --project . action snapshot
+browsey --project . action click 'button[aria-label="Save"]'
+browsey --project . action fill 'textarea' 'hello'
+browsey --project . action fill 'textbox "enter command..."' 'hello'
+browsey --project . action click 'button "SEND"'
+browsey --project . action type 'input[name="email"]' 'person@example.com'
+browsey --project . action press 'textarea' Enter
+browsey --project . action wait-for-visible '.modal' --timeout-ms 8000
+browsey --project . action wait-for-gone '.spinner' --timeout-ms 8000
+browsey --project . action wait-for-text 'Saved' --timeout-ms 8000
+browsey --project . action wait-for-url '/settings' --timeout-ms 8000
+browsey --project . action reload
+browsey --project . action snapshot
 ```
 
 ## Maintainer Commands
@@ -106,10 +106,10 @@ yverify --project . action snapshot
 These are internal/shared-layer commands, not the primary agent surface:
 
 ```bash
-./frontend-verification/scripts/browser-session.sh ensure <project>
-./frontend-verification/scripts/browser-session.sh status <session_id>
-./frontend-verification/scripts/browser-session.sh reset <session_id> --wipe-profile
-./frontend-verification/scripts/browser-session.sh mcp <project>
+./browsey/scripts/browser-session.sh ensure <project>
+./browsey/scripts/browser-session.sh status <session_id>
+./browsey/scripts/browser-session.sh reset <session_id> --wipe-profile
+./browsey/scripts/browser-session.sh mcp <project>
 ```
 
 ## Host Setup
@@ -120,7 +120,7 @@ explicitly want the host browser-manager path.
 Run this on the macOS host, not in the container:
 
 ```bash
-./frontend-verification/install-host-stack.sh
+./browsey/install-host-stack.sh
 ```
 
 That script will:
@@ -134,7 +134,7 @@ That script will:
 The shared token belongs in the machine-local verification namespace:
 
 ```text
-~/.ystack/verification/browser-manager.local.env
+~/.browsey/browser-manager.local.env
 ```
 
 In Codex/Linux, the shared browser-session wrapper uses a local headless
@@ -145,9 +145,9 @@ depend on the host browser manager.
 
 The shared scripts load standard project config from:
 
-- `.ystack/verification/frontend.config`
-- `.ystack/verification/backend.config`
-- `.ystack/verification/next-frontend.config` when a project needs extra
+- `.browsey/frontend.config`
+- `.browsey/backend.config`
+- `.browsey/next-frontend.config` when a project needs extra
   Next.js-specific overrides
 
 That means a new React/Next project mostly needs config plus a tiny wrapper,
@@ -162,7 +162,7 @@ See:
 Secrets and mutable runtime artifacts should live outside worktrees:
 
 ```text
-~/.ystack/verification/projects/<project-id>/
+~/.browsey/projects/<project-id>/
 ```
 
 ## URL Model

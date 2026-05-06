@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BIN_DIR=${YSTACK_VERIFY_BIN_DIR:-"$HOME/.local/bin"}
+BIN_DIR=${BROWSEY_BIN_DIR:-"$HOME/.local/bin"}
 
 mkdir -p "$BIN_DIR"
 
@@ -10,7 +10,7 @@ if [ ! -d "$ROOT/node_modules/playwright-core" ]; then
   npm --prefix "$ROOT" install
 fi
 
-ln -sf "$ROOT/bin/yverify" "$BIN_DIR/yverify"
+ln -sf "$ROOT/bin/browsey" "$BIN_DIR/browsey"
 
-echo "installed yverify -> $BIN_DIR/yverify"
-echo "run: yverify --help"
+echo "installed browsey -> $BIN_DIR/browsey"
+echo "run: browsey --help"

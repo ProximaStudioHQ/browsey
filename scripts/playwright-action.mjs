@@ -97,11 +97,11 @@ function pageScore(page, preferredPrefixes) {
 
 async function selectPage(browser) {
   const preferredPrefixes = envList(
-    "YSTACK_PLAYWRIGHT_TARGET_URL",
-    "YSTACK_PLAYWRIGHT_APP_URL",
-    "YSTACK_PLAYWRIGHT_UPSTREAM_URL",
+    "BROWSEY_PLAYWRIGHT_TARGET_URL",
+    "BROWSEY_PLAYWRIGHT_APP_URL",
+    "BROWSEY_PLAYWRIGHT_UPSTREAM_URL",
   );
-  const bringToFront = process.env.YSTACK_PLAYWRIGHT_BRING_TO_FRONT === "1";
+  const bringToFront = process.env.BROWSEY_PLAYWRIGHT_BRING_TO_FRONT === "1";
 
   const pages = browser.contexts().flatMap((context) => context.pages());
   if (pages.length === 0) {
@@ -187,9 +187,9 @@ async function clickLocator(locator, timeoutMs) {
 }
 
 async function run() {
-  const cdpUrl = process.env.YSTACK_PLAYWRIGHT_CDP_URL;
+  const cdpUrl = process.env.BROWSEY_PLAYWRIGHT_CDP_URL;
   if (!cdpUrl) {
-    throw new Error("YSTACK_PLAYWRIGHT_CDP_URL is required");
+    throw new Error("BROWSEY_PLAYWRIGHT_CDP_URL is required");
   }
 
   const { command, options } = parseArgs(process.argv);

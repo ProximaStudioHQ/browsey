@@ -5,14 +5,14 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 ROOT_DIR=${SCRIPT_DIR:h}
-SESSION_WRAPPER=${YSTACK_VERIFY_AGENT_BROWSER_SESSION_WRAPPER:-}
-PROJECT_SLUG=${YSTACK_VERIFY_AGENT_BROWSER_PROJECT:-project}
-PROJECT_SESSION=${YSTACK_VERIFY_AGENT_BROWSER_SESSION_NAME:-${PROJECT_SLUG}-managed}
+SESSION_WRAPPER=${BROWSEY_AGENT_BROWSER_SESSION_WRAPPER:-}
+PROJECT_SLUG=${BROWSEY_AGENT_BROWSER_PROJECT:-project}
+PROJECT_SESSION=${BROWSEY_AGENT_BROWSER_SESSION_NAME:-${PROJECT_SLUG}-managed}
 DEFAULT_TIMEOUT_MS=${AGENT_BROWSER_DEFAULT_TIMEOUT:-45000}
 DEFAULT_IDLE_TIMEOUT_MS=${AGENT_BROWSER_IDLE_TIMEOUT_MS:-60000}
-DEFAULT_EXEC_TIMEOUT_MS=${YSTACK_VERIFY_AGENT_EXEC_TIMEOUT_MS:-20000}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+DEFAULT_EXEC_TIMEOUT_MS=${BROWSEY_AGENT_EXEC_TIMEOUT_MS:-20000}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 PLAYWRIGHT_SCRIPT="$SCRIPT_DIR/playwright-action.mjs"
 
@@ -48,23 +48,23 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
 SESSION_WRAPPER=${SESSION_WRAPPER:-$ROOT_DIR/scripts/browser-session.sh}
-PROJECT_SLUG=${YSTACK_VERIFY_AGENT_BROWSER_PROJECT:-${YSTACK_BROWSER_DEFAULT_PROJECT:-$PROJECT_SLUG}}
-PROJECT_SESSION=${YSTACK_VERIFY_AGENT_BROWSER_SESSION_NAME:-${YSTACK_AGENT_BROWSER_SESSION:-${YSTACK_BROWSER_DEFAULT_SESSION_ID:-${PROJECT_SESSION}}}}
+PROJECT_SLUG=${BROWSEY_AGENT_BROWSER_PROJECT:-${BROWSEY_BROWSER_DEFAULT_PROJECT:-$PROJECT_SLUG}}
+PROJECT_SESSION=${BROWSEY_AGENT_BROWSER_SESSION_NAME:-${BROWSEY_AGENT_BROWSER_SESSION:-${BROWSEY_BROWSER_DEFAULT_SESSION_ID:-${PROJECT_SESSION}}}}
 
 export AGENT_BROWSER_SESSION="$PROJECT_SESSION"
 export AGENT_BROWSER_DEFAULT_TIMEOUT="$DEFAULT_TIMEOUT_MS"
 export AGENT_BROWSER_IDLE_TIMEOUT_MS="$DEFAULT_IDLE_TIMEOUT_MS"
 
-SESSION_LOCK_NAME=${YSTACK_VERIFY_LOCK_NAME:-${PROJECT_SESSION:-${PROJECT_SLUG:-browser}}}
-SESSION_LOCK_FILE="${TMPDIR:-/tmp}/ystack-browser-session-${SESSION_LOCK_NAME}.lock"
+SESSION_LOCK_NAME=${BROWSEY_LOCK_NAME:-${PROJECT_SESSION:-${PROJECT_SLUG:-browser}}}
+SESSION_LOCK_FILE="${TMPDIR:-/tmp}/browsey-browser-session-${SESSION_LOCK_NAME}.lock"
 
 resolve_agent_browser_bin() {
-  local candidate=${YSTACK_AGENT_BROWSER_BIN:-}
+  local candidate=${BROWSEY_AGENT_BROWSER_BIN:-}
 
   if [[ -n "$candidate" && -x "$candidate" ]]; then
     print -r -- "$candidate"
@@ -92,13 +92,13 @@ resolve_agent_browser_bin() {
 
 AGENT_BROWSER_BIN=$(resolve_agent_browser_bin || true)
 if [[ -z "$AGENT_BROWSER_BIN" ]]; then
-  print "agent-browser is required for frontend-verification/scripts/agent-browser-project.sh" >&2
-  print "Set YSTACK_AGENT_BROWSER_BIN or install it in PATH." >&2
+  print "agent-browser is required for browsey/scripts/agent-browser-project.sh" >&2
+  print "Set BROWSEY_AGENT_BROWSER_BIN or install it in PATH." >&2
   exit 1
 fi
 
 if [[ -z "$SESSION_WRAPPER" || ! -x "$SESSION_WRAPPER" ]]; then
-  print "YSTACK_VERIFY_AGENT_BROWSER_SESSION_WRAPPER must point to an executable browser-session wrapper" >&2
+  print "BROWSEY_AGENT_BROWSER_SESSION_WRAPPER must point to an executable browser-session wrapper" >&2
   exit 1
 fi
 
@@ -153,7 +153,7 @@ process.stdin.on("end", () => {
 }
 
 debug_log() {
-  if [[ "${YSTACK_DEBUG_VERIFIED_CLICK:-0}" == "1" ]]; then
+  if [[ "${BROWSEY_DEBUG_VERIFIED_CLICK:-0}" == "1" ]]; then
     print "[verified-click] $*" >&2
   fi
 }
@@ -168,14 +168,14 @@ release_session_lock() {
 acquire_session_lock() {
   local timeout_seconds=${1:-20}
 
-  if [[ "${YSTACK_VERIFY_SESSION_LOCK_HELD:-0}" == "1" ]]; then
+  if [[ "${BROWSEY_SESSION_LOCK_HELD:-0}" == "1" ]]; then
     return 0
   fi
 
   exec {SESSION_LOCK_FD}> "$SESSION_LOCK_FILE"
   if flock -w "$timeout_seconds" "$SESSION_LOCK_FD"; then
     trap release_session_lock EXIT INT TERM
-    export YSTACK_VERIFY_SESSION_LOCK_HELD=1
+    export BROWSEY_SESSION_LOCK_HELD=1
     return 0
   fi
 
@@ -251,9 +251,9 @@ playwright_action() {
     return 1
   fi
 
-  YSTACK_PLAYWRIGHT_CDP_URL="$cdp_url" \
-  YSTACK_PLAYWRIGHT_APP_URL="$app_url" \
-  YSTACK_PLAYWRIGHT_UPSTREAM_URL="$upstream_url" \
+  BROWSEY_PLAYWRIGHT_CDP_URL="$cdp_url" \
+  BROWSEY_PLAYWRIGHT_APP_URL="$app_url" \
+  BROWSEY_PLAYWRIGHT_UPSTREAM_URL="$upstream_url" \
   node "$PLAYWRIGHT_SCRIPT" "$command" "$@"
 }
 

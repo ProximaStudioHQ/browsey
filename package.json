@@ -1,11 +1,11 @@
 {
-  "name": "ystack-frontend-verification",
+  "name": "browsey",
   "private": true,
   "version": "0.1.0",
-  "description": "Shared frontend verification tooling for ystack",
+  "description": "Agent-friendly browser automation and frontend verification tool",
   "license": "UNLICENSED",
   "bin": {
-    "yverify": "bin/yverify"
+    "browsey": "bin/browsey"
   },
   "scripts": {
     "check": "bash scripts/check.sh",

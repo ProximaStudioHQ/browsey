@@ -6,8 +6,8 @@ setopt typesetsilent 2>/dev/null || true
 SCRIPT_DIR=${0:A:h}
 ROOT_DIR=${SCRIPT_DIR:h}
 ENV_FILE="$ROOT_DIR/browser-manager/local.env"
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 LOCAL_SESSION_SCRIPT="$SCRIPT_DIR/local-browser-session.mjs"
 
@@ -49,8 +49,8 @@ if [[ -f "$ENV_FILE" ]]; then
   set +a
 fi
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
 HOST_IP=$(getent hosts host.docker.internal 2>/dev/null | awk '{print $1}' | head -n1 || true)
@@ -58,29 +58,29 @@ if [[ -z "$HOST_IP" ]]; then
   HOST_IP="host.docker.internal"
 fi
 
-MANAGER_URL=${YSTACK_BROWSER_MANAGER_URL:-http://$HOST_IP:${YSTACK_BROWSER_MANAGER_PORT:-7600}}
+MANAGER_URL=${BROWSEY_BROWSER_MANAGER_URL:-http://$HOST_IP:${BROWSEY_BROWSER_MANAGER_PORT:-7600}}
 CURL_BIN=${CURL_BIN:-$(command -v curl || true)}
 NODE_BIN=${NODE_BIN:-$(command -v node || true)}
 REQUEST_STATUS=""
 REQUEST_BODY=""
 REQUEST_ERROR=""
-REQUEST_TIMEOUT_SECONDS=${YSTACK_BROWSER_MANAGER_TIMEOUT_SECONDS:-15}
-REQUEST_CONNECT_TIMEOUT_SECONDS=${YSTACK_BROWSER_MANAGER_CONNECT_TIMEOUT_SECONDS:-2}
-DEFAULT_PROJECT=${YSTACK_BROWSER_DEFAULT_PROJECT:-}
-DEFAULT_SESSION_ID=${YSTACK_BROWSER_DEFAULT_SESSION_ID:-$DEFAULT_PROJECT}
-DEFAULT_APP_URL=${YSTACK_BROWSER_DEFAULT_APP_URL:-}
-DEFAULT_UPSTREAM_URL=${YSTACK_BROWSER_DEFAULT_UPSTREAM_URL:-}
-DEFAULT_HEADLESS=${YSTACK_BROWSER_HEADLESS:-}
-BROWSER_SESSION_MODE=${YSTACK_BROWSER_SESSION_MODE:-auto}
-ALLOW_HOST_MANAGER=${YSTACK_BROWSER_ALLOW_HOST_MANAGER:-0}
+REQUEST_TIMEOUT_SECONDS=${BROWSEY_BROWSER_MANAGER_TIMEOUT_SECONDS:-15}
+REQUEST_CONNECT_TIMEOUT_SECONDS=${BROWSEY_BROWSER_MANAGER_CONNECT_TIMEOUT_SECONDS:-2}
+DEFAULT_PROJECT=${BROWSEY_BROWSER_DEFAULT_PROJECT:-}
+DEFAULT_SESSION_ID=${BROWSEY_BROWSER_DEFAULT_SESSION_ID:-$DEFAULT_PROJECT}
+DEFAULT_APP_URL=${BROWSEY_BROWSER_DEFAULT_APP_URL:-}
+DEFAULT_UPSTREAM_URL=${BROWSEY_BROWSER_DEFAULT_UPSTREAM_URL:-}
+DEFAULT_HEADLESS=${BROWSEY_BROWSER_HEADLESS:-}
+BROWSER_SESSION_MODE=${BROWSEY_BROWSER_SESSION_MODE:-auto}
+ALLOW_HOST_MANAGER=${BROWSEY_BROWSER_ALLOW_HOST_MANAGER:-0}
 
 if [[ -z "$CURL_BIN" ]]; then
-  print "curl is required for frontend-verification/scripts/browser-session.sh" >&2
+  print "curl is required for browsey/scripts/browser-session.sh" >&2
   exit 1
 fi
 
 if [[ -z "$NODE_BIN" ]]; then
-  print "node is required for frontend-verification/scripts/browser-session.sh" >&2
+  print "node is required for browsey/scripts/browser-session.sh" >&2
   exit 1
 fi
 
@@ -101,8 +101,8 @@ resolve_local_browser_binary() {
   local candidate
   local -a claude_browser_candidates
 
-  if [[ -n "${YSTACK_BROWSER_LOCAL_BINARY:-}" && -x "${YSTACK_BROWSER_LOCAL_BINARY}" ]]; then
-    print -r -- "${YSTACK_BROWSER_LOCAL_BINARY}"
+  if [[ -n "${BROWSEY_BROWSER_LOCAL_BINARY:-}" && -x "${BROWSEY_BROWSER_LOCAL_BINARY}" ]]; then
+    print -r -- "${BROWSEY_BROWSER_LOCAL_BINARY}"
     return 0
   fi
 
@@ -168,14 +168,14 @@ cleanup_remote_host_session() {
   local session_id=${DEFAULT_SESSION_ID:-$DEFAULT_PROJECT}
 
   [[ -n "$session_id" ]] || return 0
-  [[ -n "${YSTACK_BROWSER_MANAGER_TOKEN:-}" ]] || return 0
+  [[ -n "${BROWSEY_BROWSER_MANAGER_TOKEN:-}" ]] || return 0
 
   "$CURL_BIN" \
     --connect-timeout 1 \
     --max-time 3 \
     -sS \
     -X DELETE \
-    -H "Authorization: Bearer ${YSTACK_BROWSER_MANAGER_TOKEN}" \
+    -H "Authorization: Bearer ${BROWSEY_BROWSER_MANAGER_TOKEN}" \
     "$MANAGER_URL/sessions/$session_id" >/dev/null 2>&1 || true
 }
 
@@ -209,8 +209,8 @@ request_capture() {
   REQUEST_ERROR=""
 
   curl_args=(--connect-timeout "$REQUEST_CONNECT_TIMEOUT_SECONDS" --max-time "$REQUEST_TIMEOUT_SECONDS" -sS -X "$method" -H "Content-Type: application/json")
-  if [[ -n "${YSTACK_BROWSER_MANAGER_TOKEN:-}" ]]; then
-    curl_args+=(-H "Authorization: Bearer $YSTACK_BROWSER_MANAGER_TOKEN")
+  if [[ -n "${BROWSEY_BROWSER_MANAGER_TOKEN:-}" ]]; then
+    curl_args+=(-H "Authorization: Bearer $BROWSEY_BROWSER_MANAGER_TOKEN")
   fi
   if [[ -n "$body" ]]; then
     curl_args+=(-d "$body")
@@ -330,7 +330,7 @@ shift
 
 if using_local_session_mode; then
   local_browser_binary=$(resolve_local_browser_binary)
-  export YSTACK_BROWSER_LOCAL_BINARY="$local_browser_binary"
+  export BROWSEY_BROWSER_LOCAL_BINARY="$local_browser_binary"
   case "$command" in
     ensure|reset|stop)
       cleanup_remote_host_session
@@ -342,7 +342,7 @@ fi
 case "${BROWSER_SESSION_MODE:l}" in
   manager|remote|host)
     if [[ "$(uname -s 2>/dev/null)" == "Linux" ]] && ! host_manager_allowed; then
-      print "Host browser-manager mode is disabled by default on Linux/Codex. Use local mode or set YSTACK_BROWSER_ALLOW_HOST_MANAGER=1 if you explicitly need the host path." >&2
+      print "Host browser-manager mode is disabled by default on Linux/Codex. Use local mode or set BROWSEY_BROWSER_ALLOW_HOST_MANAGER=1 if you explicitly need the host path." >&2
       exit 1
     fi
     ;;

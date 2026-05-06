@@ -5,11 +5,11 @@ agent.
 
 ## Hard Rules
 
-- Use `yverify` when it exists.
+- Use `browsey` when it exists.
 - Do not run raw `npm run dev`, `next dev`, `vite`, or manually choose localhost
   ports.
 - Do not write ad hoc Playwright, Python, or Node browser scripts for routine
-  click, fill, type, wait, reload, screenshot, or inspect work unless `yverify`
+  click, fill, type, wait, reload, screenshot, or inspect work unless `browsey`
   fails first.
 - For signed-in tasks, `open --signed-in` must prove the signed-in ready
   selector. If it does not, stop.
@@ -19,11 +19,11 @@ agent.
 ## Standard Loop
 
 ```sh
-yverify --project . doctor
-yverify --project . open --signed-in --url <route>
-yverify --project . action <click|fill|type|press|wait-for-visible|wait-for-text> ...
-yverify --project . inspect --json
-yverify --project . teardown
+browsey --project . doctor
+browsey --project . open --signed-in --url <route>
+browsey --project . action <click|fill|type|press|wait-for-visible|wait-for-text> ...
+browsey --project . inspect --json
+browsey --project . teardown
 ```
 
 ## Failure Labels

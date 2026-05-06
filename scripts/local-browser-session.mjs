@@ -16,26 +16,26 @@ const command = args[0]
 const commandArgs = args.slice(1)
 
 const defaultProject =
-  process.env.YSTACK_BROWSER_DEFAULT_PROJECT ||
-  process.env.YSTACK_BROWSER_PROJECT ||
+  process.env.BROWSEY_BROWSER_DEFAULT_PROJECT ||
+  process.env.BROWSEY_BROWSER_PROJECT ||
   ''
-const defaultSessionId = process.env.YSTACK_BROWSER_DEFAULT_SESSION_ID || defaultProject
+const defaultSessionId = process.env.BROWSEY_BROWSER_DEFAULT_SESSION_ID || defaultProject
 const defaultAppUrl =
-  process.env.YSTACK_BROWSER_LOCAL_APP_URL ||
-  process.env.YSTACK_RUNTIME_PROBE_frontend_local_URL ||
-  process.env.YSTACK_BROWSER_DEFAULT_APP_URL ||
-  process.env.YSTACK_BROWSER_DEFAULT_UPSTREAM_URL ||
+  process.env.BROWSEY_BROWSER_LOCAL_APP_URL ||
+  process.env.BROWSEY_RUNTIME_PROBE_frontend_local_URL ||
+  process.env.BROWSEY_BROWSER_DEFAULT_APP_URL ||
+  process.env.BROWSEY_BROWSER_DEFAULT_UPSTREAM_URL ||
   'http://127.0.0.1:3000'
 const defaultUpstreamUrl =
-  process.env.YSTACK_RUNTIME_PROBE_frontend_local_URL ||
-  process.env.YSTACK_BROWSER_DEFAULT_UPSTREAM_URL ||
+  process.env.BROWSEY_RUNTIME_PROBE_frontend_local_URL ||
+  process.env.BROWSEY_BROWSER_DEFAULT_UPSTREAM_URL ||
   defaultAppUrl
-const defaultHeadless = parseBooleanEnv(process.env.YSTACK_BROWSER_HEADLESS, true)
-const stateRoot = process.env.YSTACK_BROWSER_LOCAL_SESSION_ROOT || path.join(os.tmpdir(), 'ystack-browser-sessions')
+const defaultHeadless = parseBooleanEnv(process.env.BROWSEY_BROWSER_HEADLESS, true)
+const stateRoot = process.env.BROWSEY_BROWSER_LOCAL_SESSION_ROOT || path.join(os.tmpdir(), 'browsey-browser-sessions')
 const sessionRoot = path.join(stateRoot, 'sessions')
 const profileRoot = path.join(stateRoot, 'profiles')
-const debugPortStart = Number(process.env.YSTACK_BROWSER_LOCAL_DEBUG_PORT_START || 9222)
-const debugPortEnd = Number(process.env.YSTACK_BROWSER_LOCAL_DEBUG_PORT_END || 9299)
+const debugPortStart = Number(process.env.BROWSEY_BROWSER_LOCAL_DEBUG_PORT_START || 9222)
+const debugPortEnd = Number(process.env.BROWSEY_BROWSER_LOCAL_DEBUG_PORT_END || 9299)
 
 await fs.mkdir(sessionRoot, { recursive: true })
 await fs.mkdir(profileRoot, { recursive: true })
@@ -54,7 +54,7 @@ try {
       await handleMcp(commandArgs)
       break
     case 'health':
-      json(200, { ok: true, service: 'ystack-browser-session-local', mode: 'local' })
+      json(200, { ok: true, service: 'browsey-browser-session-local', mode: 'local' })
       break
     case 'status':
       await handleStatus(commandArgs)
@@ -432,7 +432,7 @@ async function toSessionPayload(state) {
 async function resolveBrowserBinary() {
   const claudeBrowserCandidates = await findClaudeBrowserCandidates()
   const candidates = [
-    process.env.YSTACK_BROWSER_LOCAL_BINARY,
+    process.env.BROWSEY_BROWSER_LOCAL_BINARY,
     safePlaywrightExecutablePath(),
     ...claudeBrowserCandidates,
     '/usr/bin/chromium-browser',

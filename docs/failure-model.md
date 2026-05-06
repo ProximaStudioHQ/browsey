@@ -1,6 +1,6 @@
 # Failure Model
 
-`yverify` separates tool failures from application failures.
+`browsey` separates tool failures from application failures.
 
 ## Stack Blocked
 
@@ -17,7 +17,7 @@ stack_blocked: auth_failed
 
 Examples:
 
-- `yverify` is not installed.
+- `browsey` is not installed.
 - The frontend did not bind the configured verification port.
 - Browser session startup failed.
 - Signed-in open did not reach the signed-in ready selector.

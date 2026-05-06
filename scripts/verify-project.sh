@@ -5,16 +5,16 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 STACK_ROOT=${SCRIPT_DIR:h}
-PROJECT_ROOT_OVERRIDE=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-}
-CONFIG_FILE_OVERRIDE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT_OVERRIDE=${BROWSEY_PROJECT_ROOT:-}
+CONFIG_FILE_OVERRIDE=${BROWSEY_CONFIG_FILE:-}
 PROJECT_CONFIG_HELPER="$SCRIPT_DIR/project-config.sh"
 
-BROWSER_SESSION_WRAPPER=${YSTACK_VERIFY_BROWSER_SESSION_WRAPPER:-}
-AGENT_BROWSER_WRAPPER=${YSTACK_VERIFY_AGENT_BROWSER_WRAPPER:-}
-RUNTIME_MANAGER=${YSTACK_VERIFY_RUNTIME_MANAGER:-}
+BROWSER_SESSION_WRAPPER=${BROWSEY_BROWSER_SESSION_WRAPPER:-}
+AGENT_BROWSER_WRAPPER=${BROWSEY_AGENT_BROWSER_WRAPPER:-}
+RUNTIME_MANAGER=${BROWSEY_RUNTIME_MANAGER:-}
 BROWSER_INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
-AGENT_BROWSER_IDLE_TIMEOUT=${YSTACK_VERIFY_AGENT_IDLE_TIMEOUT_MS:-90000}
-DEFAULT_URL=${YSTACK_VERIFY_DEFAULT_URL:-}
+AGENT_BROWSER_IDLE_TIMEOUT=${BROWSEY_AGENT_IDLE_TIMEOUT_MS:-90000}
+DEFAULT_URL=${BROWSEY_DEFAULT_URL:-}
 BROWSER_SESSION_SCRIPT="$STACK_ROOT/scripts/browser-session.sh"
 AGENT_BROWSER_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
 RUNTIME_SCRIPT="$STACK_ROOT/scripts/runtime-services.sh"
@@ -51,13 +51,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if typeset -f ystack_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-  ystack_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
+if typeset -f browsey_load_project_env >/dev/null 2>&1 && [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
+  browsey_load_project_env "$PROJECT_ROOT_OVERRIDE" "$CONFIG_FILE_OVERRIDE"
 fi
 
-DEFAULT_URL=${YSTACK_VERIFY_DEFAULT_URL:-$DEFAULT_URL}
-LOCK_NAME=${YSTACK_VERIFY_LOCK_NAME:-${YSTACK_BROWSER_DEFAULT_SESSION_ID:-${YSTACK_BROWSER_DEFAULT_PROJECT:-verify}}}
-LOCK_FILE="${TMPDIR:-/tmp}/ystack-browser-session-${LOCK_NAME}.lock"
+DEFAULT_URL=${BROWSEY_DEFAULT_URL:-$DEFAULT_URL}
+LOCK_NAME=${BROWSEY_LOCK_NAME:-${BROWSEY_BROWSER_DEFAULT_SESSION_ID:-${BROWSEY_BROWSER_DEFAULT_PROJECT:-verify}}}
+LOCK_FILE="${TMPDIR:-/tmp}/browsey-browser-session-${LOCK_NAME}.lock"
 
 HOST_IP=$(getent hosts host.docker.internal 2>/dev/null | awk '{print $1}' | head -n1 || true)
 if [[ -z "$HOST_IP" ]]; then
@@ -66,19 +66,19 @@ fi
 
 usage() {
   print "Usage:"
-  print "  frontend-verification/scripts/verify-project.sh doctor"
-  print "  frontend-verification/scripts/verify-project.sh cleanup"
-  print "  frontend-verification/scripts/verify-project.sh teardown"
-  print "  frontend-verification/scripts/verify-project.sh inspect [--json]"
-  print "  frontend-verification/scripts/verify-project.sh preflight [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
-  print "  frontend-verification/scripts/verify-project.sh open [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
+  print "  browsey/scripts/verify-project.sh doctor"
+  print "  browsey/scripts/verify-project.sh cleanup"
+  print "  browsey/scripts/verify-project.sh teardown"
+  print "  browsey/scripts/verify-project.sh inspect [--json]"
+  print "  browsey/scripts/verify-project.sh preflight [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
+  print "  browsey/scripts/verify-project.sh open [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
 }
 
 status_line() {
-  if [[ "${YSTACK_VERIFY_QUIET:-0}" == "1" ]]; then
+  if [[ "${BROWSEY_QUIET:-0}" == "1" ]]; then
     return 0
   fi
-  print "[yverify] $*" >&2
+  print "[browsey] $*" >&2
 }
 
 acquire_lock() {
@@ -150,13 +150,13 @@ process.stdin.on("end", () => {
 }
 
 browser_local_env_path() {
-  if [[ -n "${YSTACK_BROWSER_LOCAL_ENV_FILE:-}" ]]; then
-    print -r -- "$YSTACK_BROWSER_LOCAL_ENV_FILE"
+  if [[ -n "${BROWSEY_BROWSER_LOCAL_ENV_FILE:-}" ]]; then
+    print -r -- "$BROWSEY_BROWSER_LOCAL_ENV_FILE"
     return 0
   fi
 
   if [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-    print -r -- "$PROJECT_ROOT_OVERRIDE/.ystack/verification/browser-manager.local.env"
+    print -r -- "$PROJECT_ROOT_OVERRIDE/.browsey/browser-manager.local.env"
   fi
 }
 
@@ -306,9 +306,9 @@ current_session_json() {
 
 agent_browser_command() {
   if [[ -n "$AGENT_BROWSER_WRAPPER" ]]; then
-    YSTACK_VERIFY_SESSION_LOCK_HELD=1 "$AGENT_BROWSER_WRAPPER" "$@"
+    BROWSEY_SESSION_LOCK_HELD=1 "$AGENT_BROWSER_WRAPPER" "$@"
   elif [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
-    YSTACK_VERIFY_SESSION_LOCK_HELD=1 "$AGENT_BROWSER_SCRIPT" --project-root "$PROJECT_ROOT_OVERRIDE" "$@"
+    BROWSEY_SESSION_LOCK_HELD=1 "$AGENT_BROWSER_SCRIPT" --project-root "$PROJECT_ROOT_OVERRIDE" "$@"
   else
     return 1
   fi
@@ -410,12 +410,12 @@ if [[ -n "$PROJECT_ROOT_OVERRIDE" ]]; then
 fi
 
 if [[ -z "$BROWSER_SESSION_WRAPPER" && -z "$PROJECT_ROOT_OVERRIDE" ]]; then
-  print "Provide either YSTACK_VERIFY_BROWSER_SESSION_WRAPPER or --project-root" >&2
+  print "Provide either BROWSEY_BROWSER_SESSION_WRAPPER or --project-root" >&2
   exit 1
 fi
 
 if [[ -z "$AGENT_BROWSER_WRAPPER" && -z "$PROJECT_ROOT_OVERRIDE" ]]; then
-  print "Provide either YSTACK_VERIFY_AGENT_BROWSER_WRAPPER or --project-root" >&2
+  print "Provide either BROWSEY_AGENT_BROWSER_WRAPPER or --project-root" >&2
   exit 1
 fi
 
@@ -452,12 +452,12 @@ case "$command" in
       print "$session_json"
       if ! printf '%s' "$session_json" | json_has_field headless 2>/dev/null; then
         print ""
-        print "warning: browser-manager is missing headless session support; restart the host LaunchAgent with ./frontend-verification/install-host-stack.sh"
+        print "warning: browser-manager is missing headless session support; restart the host LaunchAgent with ./browsey/install-host-stack.sh"
       fi
       probe_url=$(health_probe_url "$session_json")
     else
       print "none"
-      probe_url=${YSTACK_RUNTIME_PROBE_frontend_local_URL:-${YSTACK_BROWSER_DEFAULT_APP_URL:-${YSTACK_BROWSER_DEFAULT_UPSTREAM_URL:-http://127.0.0.1:3000}}}
+      probe_url=${BROWSEY_RUNTIME_PROBE_frontend_local_URL:-${BROWSEY_BROWSER_DEFAULT_APP_URL:-${BROWSEY_BROWSER_DEFAULT_UPSTREAM_URL:-http://127.0.0.1:3000}}}
     fi
     print ""
     print "probe_url: $probe_url"

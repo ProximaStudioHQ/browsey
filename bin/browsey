@@ -5,8 +5,8 @@ setopt typesetsilent 2>/dev/null || true
 
 SCRIPT_DIR=${0:A:h}
 STACK_ROOT=${SCRIPT_DIR:h}
-PROJECT_ROOT=${YSTACK_FRONTEND_VERIFY_PROJECT_ROOT:-$PWD}
-CONFIG_FILE=${YSTACK_FRONTEND_VERIFY_CONFIG_FILE:-}
+PROJECT_ROOT=${BROWSEY_PROJECT_ROOT:-$PWD}
+CONFIG_FILE=${BROWSEY_CONFIG_FILE:-}
 VERIFY_SCRIPT="$STACK_ROOT/scripts/verify-project.sh"
 ACTION_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
 AUTH_SCRIPT="$STACK_ROOT/scripts/ensure-auth.sh"
@@ -14,12 +14,12 @@ INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
 
 usage() {
   print "Usage:"
-  print "  yverify [--project <path>] [--config-file <path>] doctor"
-  print "  yverify [--project <path>] open [--signed-in] [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
-  print "  yverify [--project <path>] action <click|fill|type|press|wait-for-visible|wait-for-text|reload|snapshot|...> ..."
-  print "  yverify [--project <path>] inspect [--json]"
-  print "  yverify [--project <path>] cleanup"
-  print "  yverify [--project <path>] teardown"
+  print "  browsey [--project <path>] [--config-file <path>] doctor"
+  print "  browsey [--project <path>] open [--signed-in] [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
+  print "  browsey [--project <path>] action <click|fill|type|press|wait-for-visible|wait-for-text|reload|snapshot|...> ..."
+  print "  browsey [--project <path>] inspect [--json]"
+  print "  browsey [--project <path>] cleanup"
+  print "  browsey [--project <path>] teardown"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -49,7 +49,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 PROJECT_ROOT=$(cd "$PROJECT_ROOT" && pwd)
-export YSTACK_FRONTEND_VERIFY_STACK_ROOT="$STACK_ROOT"
+export BROWSEY_STACK_ROOT="$STACK_ROOT"
 project_args=(--project-root "$PROJECT_ROOT")
 if [[ -n "$CONFIG_FILE" ]]; then
   project_args+=(--config-file "$CONFIG_FILE")
@@ -98,7 +98,7 @@ case "$command" in
     exec "$ACTION_SCRIPT" "${project_args[@]}" "$command" "$@"
     ;;
   *)
-    print "Unknown yverify command: $command" >&2
+    print "Unknown browsey command: $command" >&2
     usage
     exit 1
     ;;
