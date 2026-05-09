@@ -1,10 +1,15 @@
 # Failure Model
 
-`browsey` separates tool failures from application failures.
+`browsey` separates tool/runtime failures from page/application/task failures.
+
+The labels below are the current frontend verification adapter labels. Generic
+remote automation should use the same idea, but will need additional labels such
+as `provider_failed`, `session_expired`, `auth_required`, `captcha_required`,
+`human_required`, `action_failed`, `postcondition_failed`, and `page_drifted`.
 
 ## Stack Blocked
 
-The verification environment did not produce a valid browser state.
+The current verification environment did not produce a valid browser state.
 
 Use one of:
 

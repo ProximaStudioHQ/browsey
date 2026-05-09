@@ -1,7 +1,10 @@
-# Project Adapter Contract
+# Frontend Project Adapter Contract
 
-A project adopts `browsey` by committing non-secret verification config and, if
-desired, thin wrapper scripts.
+A frontend project adopts the current verification adapter by committing
+non-secret config and, if desired, thin wrapper scripts.
+
+This is not the generic Browsey provider/plugin contract. For the broader core
+architecture, read `../ARCHITECTURE_NORTH_STAR.md`.
 
 ## Required Repo Files
 

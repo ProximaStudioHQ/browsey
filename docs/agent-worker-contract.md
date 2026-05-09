@@ -1,7 +1,10 @@
 # Agent Worker Contract
 
-Use this contract when delegating frontend runtime verification to another
-agent.
+Use this adapter-specific contract when delegating frontend runtime verification
+to another agent.
+
+For Browsey's broader product direction, read `../ARCHITECTURE_NORTH_STAR.md`.
+This file is not the generic remote browser automation contract.
 
 ## Hard Rules
 
@@ -13,7 +16,7 @@ agent.
   fails first.
 - For signed-in tasks, `open --signed-in` must prove the signed-in ready
   selector. If it does not, stop.
-- Report verification-stack friction separately from app behavior.
+- Report Browsey/runtime friction separately from app behavior.
 - Do not edit app code unless explicitly asked.
 
 ## Standard Loop

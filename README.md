@@ -1,17 +1,64 @@
 # Browsey
 
-Browsey is an agent-friendly browser automation and frontend verification tool.
+Browsey is an agent-friendly browser automation tool.
 
-Browsey is experimental. It exists because the old project-local
-frontend-verification stack was too brittle and too easy for agents to misuse.
-The goal is to make browser verification a boring installed tool, not a pile of
-project-specific scripts.
+Today it works mostly as a local CLI for frontend verification. The north star
+is broader: Browsey should become a general-purpose browser tool belt that
+agents can call through CLI, HTTP, or MCP, with frontend verification, Poshmark,
+and other workflows layered on top as adapters/plugins.
 
-Read `AGENTS.md` before doing serious work on this repo.
+Read:
+
+- `AGENTS.md` before doing repo work
+- `ARCHITECTURE_NORTH_STAR.md` for the product and stack direction
+
+## Architecture Direction
+
+Browsey's intended product boundary is:
+
+```text
+agent
+  -> Browsey tool contract
+    -> Agent Browser semantic control
+    -> Playwright/Patchright/Rebrowser deterministic fallback
+      -> local Chromium now
+      -> Steel as the first remote runtime target
+      -> Browserbase/Hyperbrowser adapters or benchmarks later
+```
+
+Browsey should own the stable tool interface, traces, postconditions, evidence,
+failure labels, and skill replay path. Browser providers and control engines sit
+behind that interface.
+
+The current frontend verification behavior should become one adapter over
+Browsey core, not the whole product.
+
+## Current Status
+
+Implemented today:
+
+- `browsey` CLI facade
+- local Chromium session management through CDP
+- Agent Browser command wrapper
+- Playwright-over-CDP fallback actions
+- verified click/postcondition behavior
+- DOM fallback behavior
+- runtime evidence collection through `inspect`
+- frontend verification adapter scripts
+
+Planned but not built yet:
+
+- explicit core package/interface split
+- Steel provider adapter
+- Browserbase/Hyperbrowser provider adapters
+- HTTP API
+- MCP server
+- trace-to-skill system
+- SaaS/service state, auth, billing, scheduling, and human handoff
 
 ## Install
 
-From this repo:
+From a clone:
 
 ```bash
 npm install
@@ -19,23 +66,15 @@ npm run install-local
 browsey --help
 ```
 
-From GitHub, once this repo is pushed:
-
-```bash
-git clone git@github.com:yusuf-jkhan1/browsey.git
-cd browsey
-npm install
-npm run install-local
-browsey --help
-```
-
-Future target install shape:
+Target global install shape:
 
 ```bash
 npm install -g git+ssh://git@github.com/yusuf-jkhan1/browsey.git
 ```
 
-For normal Codex/Linux use, the canonical path is the `browsey` CLI:
+## CLI Use
+
+Current canonical path:
 
 ```bash
 browsey --project <project-root> open --url /
@@ -46,74 +85,11 @@ browsey --project <project-root> inspect --json
 browsey --project <project-root> teardown
 ```
 
-That path uses a local headless browser session by default. The host
-browser-manager path is optional and should be treated as maintainer-only.
-
-## What Lives Here
-
-- `projects.json`: source of truth for named frontend projects.
-- `browser-manager/`: optional host-side service for special cases and
-  maintainer work.
-- `browser-manager/tunnel-client.mjs`: reverse HTTP tunnel client that lets a
-  host port reach a frontend running inside the container.
-- `proxy/`: Caddyfile renderer for friendly app URLs such as
-  `https://dexter.localhost`.
-- `scripts/browser-session.sh`: shared browser-session wrapper. In Codex/Linux
-  this defaults to a local headless session.
-- `scripts/agent-browser-project.sh`: shared browser-action wrapper with
-  verified click postconditions and Playwright-backed action helpers.
-- `scripts/browser-inspect.sh`: shared runtime-evidence wrapper for console,
-  network, URL, alerts, and transcript capture from the live page.
-- `scripts/ensure-auth.sh`: shared auth helper with provider adapters.
-- `scripts/project-config.sh`: shared loader for per-project verification env
-  files.
-- `scripts/start-next-frontend.sh`: generic Next.js frontend launcher.
-- `scripts/prepare-next-frontend.sh`: generic Next.js dependency sync helper.
-- `scripts/verify-project.sh`: generic verification entrypoint for direct
-  `--project-root` use.
-- `scripts/project-tunnel.sh`: generic reverse-tunnel wrapper.
-- `bin/browsey`: primary CLI surface for agents and project adapters.
-
-## Canonical Runtime Shape
-
-Preferred installed-tool path:
-
-```bash
-browsey --project . open --url /
-browsey --project . open --signed-in --url /
-browsey --project . inspect
-browsey --project . cleanup
-```
-
-Thin project wrappers may expose the same shape:
-
-```bash
-./scripts/verify-browser.sh open --url /
-./scripts/verify-browser.sh open --signed-in --url /
-./scripts/agent-browser.sh fill 'textbox "enter command..."' 'hello'
-./scripts/verify-browser.sh inspect --json
-./scripts/verify-browser.sh teardown
-```
-
-Notes:
-
-- local headless is the default on Codex/Linux
-- frontend dev servers launched by the stack use dedicated verification port
-  `43110` by default, not common app-dev ports like `3000`, `3001`, or `3002`
-- fresh browser sessions are the default
-- reuse is opt-in with `--reuse-session`
-- normal diagnosis uses `inspect`, not ad hoc host-browser or session-global MCP setup
-- prefer shared generic browser primitives over ad hoc scripts for routine actions
-- agents should not run raw `npm run dev`, `next dev`, or manually choose
-  localhost ports for verification; `browsey` owns runtime startup
-
-Common shared browser primitives:
+Common browser primitives:
 
 ```bash
 browsey --project . action click 'button[aria-label="Save"]'
 browsey --project . action fill 'textarea' 'hello'
-browsey --project . action fill 'textbox "enter command..."' 'hello'
-browsey --project . action click 'button "SEND"'
 browsey --project . action type 'input[name="email"]' 'person@example.com'
 browsey --project . action press 'textarea' Enter
 browsey --project . action wait-for-visible '.modal' --timeout-ms 8000
@@ -124,57 +100,48 @@ browsey --project . action reload
 browsey --project . action snapshot
 ```
 
-## Maintainer Commands
+Local headless Chromium is the default in Codex/Linux. The host browser-manager
+path exists for special maintainer cases and should not be treated as the normal
+agent path.
 
-These are internal/shared-layer commands, not the primary agent surface:
+## What Lives Here
 
-```bash
-./browsey/scripts/browser-session.sh ensure <project>
-./browsey/scripts/browser-session.sh status <session_id>
-./browsey/scripts/browser-session.sh reset <session_id> --wipe-profile
-./browsey/scripts/browser-session.sh mcp <project>
-```
+Core-ish pieces that should survive the refactor:
 
-## Host Setup
+- `bin/browsey`: CLI facade for agents.
+- `scripts/browser-session.sh`: session wrapper; local today, provider adapter
+  boundary later.
+- `scripts/local-browser-session.mjs`: local Chromium/CDP session runtime.
+- `scripts/agent-browser-project.sh`: Agent Browser wrapper, verified actions,
+  and fallback orchestration.
+- `scripts/playwright-action.mjs`: exact Playwright-over-CDP action helper.
+- `scripts/browser-inspect.sh` and `scripts/browser-inspect.mjs`: runtime
+  evidence capture.
 
-This is optional for the normal Codex/Linux path. It is only needed when you
-explicitly want the host browser-manager path.
+Frontend verification adapter pieces:
 
-Run this on the macOS host, not in the container:
+- `scripts/verify-project.sh`
+- `scripts/project-config.sh`
+- `scripts/start-next-frontend.sh`
+- `scripts/prepare-next-frontend.sh`
+- `scripts/ensure-auth.sh`
+- `docs/project-adapter-contract.md`
+- `docs/agent-worker-contract.md`
 
-```bash
-./browsey/install-host-stack.sh
-```
+Maintainer/special-case infrastructure:
 
-That script will:
-
-- create `browser-manager/local.env` if it does not exist
-- generate a shared manager token
-- install the `launchd` plist for the browser manager
-- load the browser manager service
-- render `proxy/Caddyfile.generated`
-
-The shared token belongs in the machine-local verification namespace:
-
-```text
-~/.browsey/browser-manager.local.env
-```
-
-In Codex/Linux, the shared browser-session wrapper uses a local headless
-Chromium session by default, so normal verification runs do not steal focus or
-depend on the host browser manager.
+- `browser-manager/`
+- `browser-manager/tunnel-client.mjs`
+- `proxy/`
+- `install-host-stack.sh`
 
 ## Project Adoption
 
-The shared scripts load standard project config from:
+Frontend projects currently adopt Browsey through `.browsey/` config:
 
 - `.browsey/frontend.config`
 - `.browsey/backend.config`
-- `.browsey/next-frontend.config` when a project needs extra
-  Next.js-specific overrides
-
-That means a new React/Next project mostly needs config plus a tiny wrapper,
-not a pile of duplicated shell logic.
+- `.browsey/next-frontend.config`
 
 Long-term, projects should run:
 
@@ -182,14 +149,8 @@ Long-term, projects should run:
 browsey init
 ```
 
-That command does not exist yet. Until it does, create `.browsey/` project
-config manually using `docs/project-adapter-contract.md`.
-
-See:
-
-- `docs/project-adapter-contract.md`
-- `docs/agent-worker-contract.md`
-- `docs/failure-model.md`
+That command does not exist yet. Until it does, use
+`docs/project-adapter-contract.md`.
 
 Secrets and mutable runtime artifacts should live outside worktrees:
 
@@ -197,15 +158,16 @@ Secrets and mutable runtime artifacts should live outside worktrees:
 ~/.browsey/projects/<project-id>/
 ```
 
-## URL Model
+## Maintainer Commands
 
-The browser session payload exposes:
+Internal/shared-layer commands:
 
-- `app_url`: the active browser URL for the project
-- `upstream_url`: the nominal upstream target
-
-Container-local HTTP clients should continue to hit the app directly on its
-local dev port.
+```bash
+./scripts/browser-session.sh ensure <project>
+./scripts/browser-session.sh status <session_id>
+./scripts/browser-session.sh reset <session_id> --wipe-profile
+./scripts/browser-session.sh mcp <project>
+```
 
 ## Development
 
@@ -218,35 +180,34 @@ npm run check
 Do not commit local secrets, `node_modules`, generated Caddy output, browser
 manager logs, or runtime artifacts.
 
-## Known Backstory
+## Failure Reporting
 
-Browsey was extracted from the Agent Dexter frontend verification stack after
-many failed attempts to make independent agents use that stack reliably. Common
-failure modes were:
+Browsey should make browser failures legible. Frontend verification currently
+uses:
 
-- agents ignored the intended tool and ran `npm run dev` manually
-- agents chose random localhost ports like `3002`
-- signed-in Clerk flows failed and agents misreported blank pages as app bugs
-- stale browser/session processes accumulated
-- project-local wrappers and docs drifted from the generic tool
-- worktrees needed local env files that did not travel with them
-- agents spent expensive reasoning context debugging the verifier instead of
-  verifying the app
-
-Browsey's job is to remove those choices from normal use.
-
-## Current Status
-
-Works enough to install and expose:
-
-```bash
-browsey --help
-npm run check
+```text
+stack_blocked: missing_tool
+stack_blocked: runtime_failed
+stack_blocked: browser_failed
+stack_blocked: auth_failed
+app_failed: reproduced
+app_passed: not_reproduced
 ```
 
-Not yet proven as a reliable delegated verification tool. Treat app-level
-verification results from Browsey carefully until it has a fixture app,
-self-test, and friction inbox.
+Generic remote automation should expand this model with labels such as:
+
+```text
+provider_failed
+session_expired
+auth_required
+captcha_required
+human_required
+action_failed
+postcondition_failed
+page_drifted
+task_failed
+task_succeeded
+```
 
 ## Planned Friction Inbox
 
@@ -257,30 +218,16 @@ Future global inbox:
 ```
 
 When an agent cannot use Browsey cleanly, it should write a short note there
-instead of silently thrashing. Planned note shape:
-
-```md
-# Browsey Friction
-
-Project:
-Task:
-Command attempted:
-Where I got stuck:
-Error/output:
-What I expected:
-What I tried next:
-Did I abandon Browsey:
-```
+instead of silently thrashing.
 
 ## High-Priority TODO
 
+- Keep the current CLI working while extracting core interfaces.
 - Add `browsey init` to generate `.browsey/` project config.
 - Add project-root discovery so `browsey doctor` works from a repo subdir.
-- Add `~/.browsey/inbox` write support and skill instructions.
-- Add a small fixture app for end-to-end self-tests.
-- Add self-test for `doctor -> open -> action -> inspect -> teardown`.
-- Remove remaining assumptions from the old Agent Dexter stack.
-- Make auth failures first-class `stack_blocked: auth_failed` results.
-- Add Browserbase/Steel provider adapters later, behind the same CLI surface.
-- Keep Browsey generic. Project-specific logic belongs in `.browsey/` config,
-  not in the core tool.
+- Add first-class `~/.browsey/inbox` support.
+- Add a small fixture app and self-test for `doctor -> open -> action -> inspect -> teardown`.
+- Split frontend verification behavior from core browser automation behavior.
+- Add a Steel provider adapter behind the same session/action surface.
+- Add HTTP and MCP interfaces over the same core.
+- Add trace recording and deterministic skill replay.
