@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check": "bash scripts/check.sh",
-    "test": "node --test test/core/*.test.mjs",
+    "test": "node --test test/core/*.test.mjs test/providers/firecrawl/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"
   },
   "dependencies": {
