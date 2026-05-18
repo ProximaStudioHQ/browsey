@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { LABEL } from "../src/core/labels.mjs";
 import { createBrowsey } from "browsey";
+import { LABEL, createReceipt, traceFilePath } from "browsey/core";
 
 function ids() {
   let next = 0;
@@ -40,23 +43,59 @@ function createFakeAdapter() {
   return adapter;
 }
 
+function createReceiptAdapter() {
+  const calls = [];
+  const adapter = {
+    calls,
+    capabilities() {
+      return { provider: "fake" };
+    },
+    async run_command(input, context) {
+      calls.push(["run_command", input]);
+      return createReceipt(
+        {
+          operation: "run_command",
+          ok: true,
+          session_id: input.session_id,
+          provider: "fake",
+        },
+        context,
+      );
+    },
+  };
+  return adapter;
+}
+
+async function tempArtifactRoot() {
+  return mkdtemp(path.join(tmpdir(), "browsey-test-"));
+}
+
+async function readTraceEvents(root, traceId) {
+  const content = await readFile(traceFilePath({ artifact_root: root }, traceId), "utf8");
+  return content.trim().split("\n").map((line) => JSON.parse(line));
+}
+
 test("createBrowsey exposes a stable provider-backed operation surface", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
+  const context = { artifact_root: await tempArtifactRoot() };
 
   assert.deepEqual(browsey.capabilities(), { provider: "fake" });
 
-  await browsey.start_session({ live_view: false, metadata: { task: "smoke" } });
+  await browsey.start_session(
+    { live_view: false, metadata: { task: "smoke" } },
+    context,
+  );
   await browsey.run_prompt({
     session_id: "bsn_1",
     prompt: "Summarize this page",
-  });
+  }, context);
   await browsey.run_command({
     session_id: "bsn_1",
     command: "click",
     target: "Save",
-  });
-  await browsey.stop_session({ session_id: "bsn_1" });
+  }, context);
+  await browsey.stop_session({ session_id: "bsn_1" }, context);
 
   assert.deepEqual(adapter.calls, [
     [
@@ -110,21 +149,31 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
 test("createBrowsey validates public input before provider calls", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
+  const artifactRoot = await tempArtifactRoot();
 
-  const receipt = await browsey.run_command(null, { idFactory: ids() });
+  const receipt = await browsey.run_command(null, {
+    artifact_root: artifactRoot,
+    idFactory: ids(),
+  });
 
   assert.equal(receipt.ok, false);
   assert.equal(receipt.operation, "run_command");
   assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
   assert.equal(receipt.action_id, "act_fixed1");
   assert.deepEqual(adapter.calls, []);
+
+  const events = await readTraceEvents(artifactRoot, receipt.trace_id);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "command.end");
+  assert.equal(events[0].label, LABEL.VALIDATION_FAILED);
 });
 
 test("createBrowsey rejects unsupported public providers before provider calls", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
+  const context = { artifact_root: await tempArtifactRoot() };
 
-  const receipt = await browsey.start_session({ provider: "steel" });
+  const receipt = await browsey.start_session({ provider: "steel" }, context);
 
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
@@ -134,13 +183,14 @@ test("createBrowsey rejects unsupported public providers before provider calls",
 test("run_command page_map routes through the page_map helper after normalization", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
+  const context = { artifact_root: await tempArtifactRoot() };
 
   const receipt = await browsey.run_command({
     session_id: "bsn_1",
     command: " page_map ",
     max_elements: 2,
     include_selectors: false,
-  });
+  }, context);
 
   assert.equal(receipt.ok, true);
   assert.equal(receipt.operation, "page_map");
@@ -167,4 +217,86 @@ test("package exports expose Browsey's public entrypoints", async () => {
   assert.equal(typeof root.createBrowsey, "function");
   assert.equal(typeof core.validateRunCommandInput, "function");
   assert.equal(typeof providers.firecrawl.createFirecrawlAdapter, "function");
+});
+
+test("createBrowsey records command traces under the artifact root", async () => {
+  const adapter = createReceiptAdapter();
+  const browsey = createBrowsey({ adapter });
+  const artifactRoot = await tempArtifactRoot();
+
+  const receipt = await browsey.run_command(
+    {
+      session_id: "bsn_1",
+      command: "fill",
+      target: "Password",
+      value: "super-secret",
+      metadata: {
+        access_token: "access-token-secret",
+        firecrawl_api_key: "fc_test_secret",
+        note: "Bearer abc123 plus fc-live-secret",
+      },
+    },
+    {
+      artifact_root: artifactRoot,
+      idFactory: ids(),
+      now: () => "2026-05-18T18:30:00.000Z",
+    },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.action_id, "act_fixed1");
+  assert.equal(receipt.trace_id, "trc_fixed2");
+
+  const events = await readTraceEvents(artifactRoot, receipt.trace_id);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["command.start", "command.end"],
+  );
+  assert.equal(events[0].timestamp, "2026-05-18T18:30:00.000Z");
+  assert.equal(events[0].operation, "run_command");
+  assert.equal(events[0].trace_id, receipt.trace_id);
+  assert.equal(events[0].action_id, receipt.action_id);
+  assert.equal(events[0].input.target, "Password");
+  assert.equal(events[0].input.value, "[redacted]");
+  assert.equal(events[0].input.metadata.access_token, "[redacted]");
+  assert.equal(events[0].input.metadata.firecrawl_api_key, "[redacted]");
+  assert.equal(events[0].input.metadata.note, "[redacted-bearer-token] plus [redacted-firecrawl-key]");
+  assert.equal(events[1].provider, "fake");
+  assert.equal(events[1].label, LABEL.TASK_SUCCEEDED);
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /super-secret|access-token-secret|fc_test_secret|abc123|fc-live-secret/,
+  );
+});
+
+test("trace write failures do not fail browser operations by default", async () => {
+  const adapter = createReceiptAdapter();
+  const browsey = createBrowsey({ adapter });
+  const artifactRoot = path.join(await tempArtifactRoot(), "not-a-directory");
+  await writeFile(artifactRoot, "blocking file", "utf8");
+
+  const receipt = await browsey.run_command(
+    {
+      session_id: "bsn_1",
+      command: "click",
+      target: "Save",
+    },
+    { artifact_root: artifactRoot },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(adapter.calls.length, 1);
+});
+
+test("trace write failures do not hide validation failures", async () => {
+  const adapter = createReceiptAdapter();
+  const browsey = createBrowsey({ adapter });
+  const artifactRoot = path.join(await tempArtifactRoot(), "not-a-directory");
+  await writeFile(artifactRoot, "blocking file", "utf8");
+
+  const receipt = await browsey.run_command(null, { artifact_root: artifactRoot });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
+  assert.equal(adapter.calls.length, 0);
 });
