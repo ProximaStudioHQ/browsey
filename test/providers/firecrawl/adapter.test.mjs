@@ -222,27 +222,320 @@ test("stop_session is deterministic for already stopped or unknown Browsey sessi
   assertNoProviderSecrets(unknown);
 });
 
-test("session-bound run_prompt and command stubs return unsupported without network calls", async () => {
+test("run_command posts allowlisted agent-browser commands to Firecrawl execute", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      cdpUrl: "wss://cdp.firecrawl.test/raw",
+      expiresAt: "2026-05-18T12:30:00Z",
+    }),
+    createJsonResponse(200, {
+      stdout: "opened",
+      stderr: "",
+      result: { ok: true },
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: "navigate",
+      url: "https://example.com/path?x='; echo nope",
+      timeout_ms: 120000,
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(
+    fetch.calls[1].url,
+    "https://api.firecrawl.test/v2/browser/fc_raw_session/execute",
+  );
+  assert.equal(fetch.calls[1].init.method, "POST");
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
+    code: "agent-browser open 'https://example.com/path?x=%27;%20echo%20nope'",
+    language: "bash",
+    timeout: 120,
+  });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.operation, "run_command");
+  assert.equal(receipt.current_url, "https://example.com/path?x=%27;%20echo%20nope");
+  assert.deepEqual(receipt.output, {
+    stdout: "opened",
+    stderr: "",
+    result: { ok: true },
+    exit_code: 0,
+    killed: false,
+  });
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command shell-quotes target and value arguments", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  await adapter.run_command({
+    session_id: start.session_id,
+    command: "fill",
+    target: "Email's input",
+    value: "a'b@example.com; rm -rf /",
+    timeout_ms: 999999,
+  });
+
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
+    code: "agent-browser fill 'Email'\"'\"'s input' 'a'\"'\"'b@example.com; rm -rf /'",
+    language: "bash",
+    timeout: 300,
+  });
+});
+
+test("run_command maps the narrowed supported command slice and keeps later commands unsupported", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  await adapter.run_command({ session_id: start.session_id, command: "observe" });
+  await adapter.run_command({ session_id: start.session_id, command: "click", target: "Buy" });
+  await adapter.run_command({ session_id: start.session_id, command: "type", target: "Search", value: "boots" });
+  await adapter.run_command({ session_id: start.session_id, command: "press", value: "Enter" });
+  await adapter.run_command({ session_id: start.session_id, command: "press", target: "Search", value: "Enter" });
+  await adapter.run_command({ session_id: start.session_id, command: "wait", timeout_ms: 1 });
+  const inspect = await adapter.run_command({ session_id: start.session_id, command: "inspect" });
+  const scroll = await adapter.run_command({ session_id: start.session_id, command: "scroll" });
+  const screenshot = await adapter.run_command({ session_id: start.session_id, command: "screenshot" });
+  const commandPageMap = await adapter.run_command({ session_id: start.session_id, command: "page_map" });
+  const operationPageMap = await adapter.page_map({ session_id: start.session_id });
+
+  assert.deepEqual(
+    fetch.calls.slice(1).map((call) => JSON.parse(call.init.body).code),
+    [
+      "agent-browser snapshot",
+      "agent-browser click 'Buy'",
+      "agent-browser type 'Search' 'boots'",
+      "agent-browser press 'Enter'",
+      "agent-browser press 'Search' 'Enter'",
+      "agent-browser wait '1000'",
+    ],
+  );
+  assert.equal(JSON.parse(fetch.calls[6].init.body).timeout, 1);
+  assert.equal(inspect.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(scroll.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(screenshot.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(commandPageMap.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(operationPageMap.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(fetch.calls.length, 7);
+  assertNoProviderSecrets(inspect);
+  assertNoProviderSecrets(scroll);
+  assertNoProviderSecrets(screenshot);
+  assertNoProviderSecrets(commandPageMap);
+  assertNoProviderSecrets(operationPageMap);
+});
+
+test("run_command returns action_failed for Firecrawl execute error or nonzero exit", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: "before",
+      stderr: "boom",
+      error: "provider details must not leak",
+      exitCode: 2,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "click",
+    target: "Buy",
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.ACTION_FAILED);
+  assert.deepEqual(receipt.output, {
+    stdout: "before",
+    stderr: "boom",
+    result: null,
+    exit_code: 2,
+    killed: false,
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), /provider details must not leak/);
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command treats Firecrawl success false as failure without changing current_url", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session", cdpUrl: "wss://cdp.firecrawl.test/raw" }),
+    createJsonResponse(200, {
+      success: false,
+      stdout: "failed in fc_raw_session",
+      stderr: "cdp was wss://cdp.firecrawl.test/raw",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "navigate",
+    url: "https://example.com/after-failure",
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.ACTION_FAILED);
+  assert.equal(receipt.current_url, null);
+  assert.deepEqual(receipt.output, {
+    stdout: "failed in [redacted-provider-value]",
+    stderr: "cdp was [redacted-provider-value]",
+    result: null,
+    exit_code: 0,
+    killed: false,
+  });
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command returns timeout for killed Firecrawl execute responses", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: "",
+      stderr: "timed out",
+      exitCode: 137,
+      killed: true,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "wait",
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.TIMEOUT);
+  assert.equal(receipt.output.killed, true);
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command returns session_expired for unknown or stopped sessions without network calls", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createNoContentResponse(),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+  await adapter.stop_session({ session_id: start.session_id });
+
+  const stopped = await adapter.run_command({
+    session_id: start.session_id,
+    command: "observe",
+  });
+  const unknown = await adapter.run_command({
+    session_id: "bsn_missing",
+    command: "observe",
+  });
+
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.label, LABEL.SESSION_EXPIRED);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.label, LABEL.SESSION_EXPIRED);
+  assertNoProviderSecrets(stopped);
+  assertNoProviderSecrets(unknown);
+});
+
+test("run_command can wait for a specific value and redacts provider fields from output", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session", cdpUrl: "wss://cdp.firecrawl.test/raw" }),
+    createJsonResponse(200, {
+      stdout: "session fc_raw_session via wss://cdp.firecrawl.test/raw",
+      stderr: "header Bearer fc_test_secret",
+      result: {
+        nested: ["Bearer fc_test_secret", "safe"],
+      },
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "wait",
+    value: "button[aria-label='Save']",
+  });
+
+  assert.equal(
+    JSON.parse(fetch.calls[1].init.body).code,
+    "agent-browser wait 'button[aria-label='\"'\"'Save'\"'\"']'",
+  );
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(receipt.output, {
+    stdout: "session [redacted-provider-value] via [redacted-provider-value]",
+    stderr: "header [redacted-bearer-token]",
+    result: {
+      nested: ["[redacted-bearer-token]", "safe"],
+    },
+    exit_code: 0,
+    killed: false,
+  });
+  assertNoProviderSecrets(receipt);
+});
+
+test("session-bound run_prompt returns unsupported without network calls", async () => {
   const fetch = createFetch([]);
   const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
 
   const prompt = await adapter.run_prompt({ session_id: "bsn_123", prompt: "Click buy" });
-  const command = await adapter.run_command({ session_id: "bsn_123", command: "inspect" });
-  const pageMap = await adapter.page_map({ session_id: "bsn_123" });
 
   assert.equal(fetch.calls.length, 0);
   assert.equal(prompt.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(command.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(pageMap.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.deepEqual(adapter.capabilities(), {
     session_prompt: false,
     sessionless_prompt: "scrape_interact_optional",
-    command: false,
+    command: "partial",
+    supported_commands: [
+      "navigate",
+      "observe",
+      "click",
+      "fill",
+      "type",
+      "press",
+      "wait",
+    ],
+    unsupported_commands: ["inspect", "scroll", "screenshot", "page_map"],
     page_map: false,
   });
   assertNoProviderSecrets(prompt);
-  assertNoProviderSecrets(command);
-  assertNoProviderSecrets(pageMap);
 });
 
 test("start_session maps Firecrawl failures to provider-neutral receipts", async (t) => {

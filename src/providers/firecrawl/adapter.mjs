@@ -2,6 +2,7 @@ import { LABEL } from "../../core/labels.mjs";
 import {
   createErrorReceipt,
   createReceipt,
+  createCommandRejectedReceipt,
   createUnsupportedCapabilityReceipt,
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
@@ -13,9 +14,21 @@ import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
 
 const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
   ...DEFAULT_FIRECRAWL_CAPABILITIES,
-  command: false,
+  command: "partial",
+  supported_commands: Object.freeze([
+    "navigate",
+    "observe",
+    "click",
+    "fill",
+    "type",
+    "press",
+    "wait",
+  ]),
+  unsupported_commands: Object.freeze(["inspect", "scroll", "screenshot", "page_map"]),
   page_map: false,
 });
+
+const UNSUPPORTED_COMMANDS = new Set(["inspect", "scroll", "screenshot", "page_map"]);
 
 export function createFirecrawlAdapter(options = {}) {
   return new FirecrawlAdapter(options);
@@ -105,7 +118,71 @@ export class FirecrawlAdapter {
   }
 
   async run_command(input = {}, context = {}) {
-    return unsupported("run_command", input.session_id, context);
+    const sessionId = input.session_id ?? null;
+    const session = this.#sessions.get(sessionId);
+
+    if (!session || session.stopped) {
+      return sessionExpiredReceipt("run_command", sessionId, context);
+    }
+
+    const command = buildAgentBrowserCommand(input);
+    if (!command.ok) {
+      if (command.unsupported) return unsupported("run_command", sessionId, context);
+      return createCommandRejectedReceipt(
+        "run_command",
+        command.message,
+        { session_id: sessionId, provider: this.name },
+        context,
+      );
+    }
+
+    try {
+      const raw = await this.#client.executeBrowserSession(session.id, {
+        code: command.code,
+        timeout_ms: input.timeout_ms,
+      });
+      const output = normalizeExecuteOutput(raw, session);
+      const failed =
+        raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
+      if (failed) {
+        return createReceipt(
+          {
+            operation: "run_command",
+            ok: false,
+            session_id: sessionId,
+            provider: this.name,
+            label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+            current_url: session.current_url,
+            output,
+            error: {
+              label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+              message: output.killed
+                ? "Firecrawl command execution timed out."
+                : "Firecrawl command execution failed.",
+            },
+          },
+          context,
+        );
+      }
+
+      if (input.command === "navigate") {
+        session.current_url = command.current_url;
+      }
+
+      return createReceipt(
+        {
+          operation: "run_command",
+          ok: true,
+          session_id: sessionId,
+          provider: this.name,
+          current_url: session.current_url,
+          output,
+        },
+        context,
+      );
+    } catch (error) {
+      return providerErrorReceipt("run_command", error, { session_id: sessionId }, context);
+    }
   }
 
   async page_map(input = {}, context = {}) {
@@ -162,6 +239,142 @@ function unsupported(operation, sessionId, context) {
     { session_id: sessionId, provider: "firecrawl" },
     context,
   );
+}
+
+function sessionExpiredReceipt(operation, sessionId, context) {
+  return createErrorReceipt(
+    operation,
+    LABEL.SESSION_EXPIRED,
+    "Browser session is unknown, stopped, or expired.",
+    {
+      session_id: sessionId,
+      provider: "firecrawl",
+      retry_hint: "Start a new browser session.",
+    },
+    context,
+  );
+}
+
+function buildAgentBrowserCommand(input) {
+  const command = input.command;
+
+  if (UNSUPPORTED_COMMANDS.has(command)) {
+    return { ok: false, unsupported: true };
+  }
+
+  if (command === "navigate") {
+    const url = normalizedHttpUrl(input.url);
+    if (!url) return rejected("url is required for navigate.");
+    return {
+      ok: true,
+      code: `agent-browser open ${shellQuote(url)}`,
+      current_url: url,
+    };
+  }
+
+  if (command === "observe") {
+    return { ok: true, code: "agent-browser snapshot" };
+  }
+
+  if (command === "click") {
+    if (!hasText(input.target)) return rejected("target is required for click.");
+    return { ok: true, code: `agent-browser click ${shellQuote(input.target.trim())}` };
+  }
+
+  if (command === "fill" || command === "type") {
+    if (!hasText(input.target)) return rejected(`target is required for ${command}.`);
+    if (!hasText(input.value)) return rejected(`value is required for ${command}.`);
+    return {
+      ok: true,
+      code: `agent-browser ${command} ${shellQuote(input.target.trim())} ${shellQuote(input.value.trim())}`,
+    };
+  }
+
+  if (command === "press") {
+    if (!hasText(input.value)) return rejected("value is required for press.");
+    if (hasText(input.target)) {
+      return {
+        ok: true,
+        code: `agent-browser press ${shellQuote(input.target.trim())} ${shellQuote(input.value.trim())}`,
+      };
+    }
+    return { ok: true, code: `agent-browser press ${shellQuote(input.value.trim())}` };
+  }
+
+  if (command === "wait") {
+    const waitTarget = hasText(input.value) ? input.value.trim() : "1000";
+    return { ok: true, code: `agent-browser wait ${shellQuote(waitTarget)}` };
+  }
+
+  return rejected(`Command is not allowlisted: ${String(command)}`);
+}
+
+function normalizeExecuteOutput(raw, session) {
+  const exitCode = Number.isInteger(raw?.exitCode) ? raw.exitCode : 0;
+  return {
+    stdout: redactProviderValue(typeof raw?.stdout === "string" ? raw.stdout : "", session),
+    stderr: redactProviderValue(typeof raw?.stderr === "string" ? raw.stderr : "", session),
+    result: raw?.result === undefined ? null : redactProviderValue(raw.result, session),
+    exit_code: exitCode,
+    killed: raw?.killed === true,
+  };
+}
+
+function normalizedHttpUrl(value) {
+  if (!hasText(value)) return null;
+  try {
+    const url = new URL(value.trim());
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function hasText(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
+function redactProviderValue(value, session) {
+  if (typeof value === "string") {
+    return redactProviderString(value, session);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactProviderValue(item, session));
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, redactProviderValue(item, session)]),
+    );
+  }
+  return value;
+}
+
+function redactProviderString(value, session) {
+  let redacted = value;
+
+  for (const secret of [
+    session?.id,
+    session?.cdpUrl,
+    session?.liveViewUrl,
+    session?.interactiveLiveViewUrl,
+  ]) {
+    if (typeof secret === "string" && secret !== "") {
+      redacted = redacted.replaceAll(secret, "[redacted-provider-value]");
+    }
+  }
+
+  return redacted
+    .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
+    .replace(/fc_[A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
+}
+
+function rejected(message) {
+  return { ok: false, message };
 }
 
 function unsupportedStartSessionOption(input, context) {

@@ -36,6 +36,15 @@ export function createFirecrawlClient(options = {}) {
         allowEmptyResponse: true,
       });
     },
+
+    async executeBrowserSession(rawSessionId, input = {}) {
+      const encoded = encodeURIComponent(rawSessionId);
+      return request(config, `/v2/browser/${encoded}/execute`, {
+        method: "POST",
+        body: buildExecuteBrowserBody(input),
+        timeout_ms: input.timeout_ms,
+      });
+    },
   };
 }
 
@@ -56,6 +65,20 @@ function buildCreateBrowserBody(input, config) {
   }
 
   return body;
+}
+
+function buildExecuteBrowserBody(input) {
+  return {
+    code: input.code,
+    language: "bash",
+    timeout: timeoutSeconds(input.timeout_ms),
+  };
+}
+
+function timeoutSeconds(timeoutMs) {
+  const seconds = Math.ceil(Number(timeoutMs) / 1000);
+  if (!Number.isFinite(seconds)) return 30;
+  return Math.min(300, Math.max(1, seconds));
 }
 
 async function request(config, path, options) {
