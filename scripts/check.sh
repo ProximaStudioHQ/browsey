@@ -17,4 +17,6 @@ zsh -n "$ROOT/scripts/verify-project.sh"
 
 node -e 'const pkg = require(process.argv[1]); if (!pkg.bin || !pkg.bin.browsey) throw new Error("package.json must expose bin.browsey");' "$ROOT/package.json"
 
+npm test --prefix "$ROOT"
+
 echo "check ok"

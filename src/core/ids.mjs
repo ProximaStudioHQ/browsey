@@ -1,0 +1,20 @@
+import { randomUUID } from "node:crypto";
+
+const NON_ID_CHARS = /[^a-z0-9]/gi;
+
+export function createId(prefix, idFactory = randomUUID) {
+  const token = String(idFactory()).replace(NON_ID_CHARS, "").toLowerCase();
+  return `${prefix}_${token}`;
+}
+
+export function createSessionId(idFactory) {
+  return createId("bsn", idFactory);
+}
+
+export function createActionId(idFactory) {
+  return createId("act", idFactory);
+}
+
+export function createTraceId(idFactory) {
+  return createId("trc", idFactory);
+}

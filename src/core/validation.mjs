@@ -1,0 +1,360 @@
+import { validateCommandInput } from "./commands.mjs";
+import { LABEL } from "./labels.mjs";
+import {
+  createCommandRejectedReceipt,
+  createUnsupportedCapabilityReceipt,
+  createValidationErrorReceipt,
+} from "./receipts.mjs";
+
+const FIRECRAWL_PROVIDER = "firecrawl";
+
+export function validateStartSessionInput(input = {}, context = {}) {
+  const object = requirePlainObject("start_session", input, context);
+  if (!object.ok) return object;
+
+  const provider = input.provider ?? FIRECRAWL_PROVIDER;
+  if (typeof provider !== "string" || provider.trim() === "") {
+    return invalid("start_session", "provider must be a non-empty string.", context);
+  }
+  if (provider !== FIRECRAWL_PROVIDER) {
+    return unsupported(
+      "start_session",
+      `Only firecrawl is supported in Browsey v0. Received: ${provider}`,
+      context,
+    );
+  }
+
+  const url = normalizeUrl(input.url, { required: false });
+  if (!url.ok) return invalid("start_session", url.message, context);
+
+  const profileKey = normalizeNullableString(input.profile_key, "profile_key");
+  if (!profileKey.ok) return invalid("start_session", profileKey.message, context);
+
+  const viewport = normalizeViewport(input.viewport);
+  if (!viewport.ok) return invalid("start_session", viewport.message, context);
+
+  const liveView = normalizeBoolean(input.live_view, true, "live_view");
+  if (!liveView.ok) return invalid("start_session", liveView.message, context);
+
+  const timeout = normalizeInteger(input.timeout_ms, {
+    field: "timeout_ms",
+    defaultValue: 60000,
+    min: 1000,
+    max: 120000,
+  });
+  if (!timeout.ok) return invalid("start_session", timeout.message, context);
+
+  const metadata = normalizeObject(input.metadata, {}, "metadata");
+  if (!metadata.ok) return invalid("start_session", metadata.message, context);
+
+  return {
+    ok: true,
+    input: {
+      provider,
+      url: url.value,
+      profile_key: profileKey.value,
+      viewport: viewport.value,
+      live_view: liveView.value,
+      timeout_ms: timeout.value,
+      metadata: metadata.value,
+    },
+  };
+}
+
+export function validateRunPromptInput(input, context = {}) {
+  const object = requirePlainObject("run_prompt", input, context);
+  if (!object.ok) return object;
+
+  const sessionId = normalizeRequiredString(input.session_id, "session_id");
+  if (!sessionId.ok) return invalid("run_prompt", sessionId.message, context);
+
+  const prompt = normalizeRequiredString(input.prompt, "prompt");
+  if (!prompt.ok) return invalid("run_prompt", prompt.message, context);
+  if (prompt.value.length > 8000) {
+    return invalid("run_prompt", "prompt must be 8000 characters or fewer.", context);
+  }
+
+  const url = normalizeUrl(input.url, { required: false });
+  if (!url.ok) return invalid("run_prompt", url.message, context);
+
+  const maxSteps = normalizeInteger(input.max_steps, {
+    field: "max_steps",
+    defaultValue: 10,
+    min: 1,
+    max: 50,
+  });
+  if (!maxSteps.ok) return invalid("run_prompt", maxSteps.message, context);
+
+  const timeout = normalizeInteger(input.timeout_ms, {
+    field: "timeout_ms",
+    defaultValue: 120000,
+    min: 1000,
+    max: 300000,
+  });
+  if (!timeout.ok) return invalid("run_prompt", timeout.message, context);
+
+  const evidence = normalizeObject(input.evidence, {}, "evidence");
+  if (!evidence.ok) return invalid("run_prompt", evidence.message, context);
+
+  const metadata = normalizeObject(input.metadata, {}, "metadata");
+  if (!metadata.ok) return invalid("run_prompt", metadata.message, context);
+
+  return {
+    ok: true,
+    input: {
+      session_id: sessionId.value,
+      prompt: prompt.value,
+      url: url.value,
+      max_steps: maxSteps.value,
+      timeout_ms: timeout.value,
+      evidence: evidence.value,
+      metadata: metadata.value,
+    },
+  };
+}
+
+export function validateRunCommandInput(input, context = {}) {
+  const object = requirePlainObject("run_command", input, context);
+  if (!object.ok) return object;
+
+  const sessionId = normalizeRequiredString(input.session_id, "session_id");
+  if (!sessionId.ok) return invalid("run_command", sessionId.message, context);
+
+  const command = validateCommandInput(input);
+  if (!command.ok) {
+    if (command.label === LABEL.COMMAND_REJECTED) {
+      return rejected("run_command", command.message, { session_id: sessionId.value }, context);
+    }
+    return invalid("run_command", command.message, context);
+  }
+
+  const timeout = normalizeInteger(input.timeout_ms, {
+    field: "timeout_ms",
+    defaultValue: 30000,
+    min: 1000,
+    max: 120000,
+  });
+  if (!timeout.ok) return invalid("run_command", timeout.message, context);
+
+  const metadata = normalizeObject(input.metadata, {}, "metadata");
+  if (!metadata.ok) return invalid("run_command", metadata.message, context);
+
+  return {
+    ok: true,
+    input: {
+      session_id: sessionId.value,
+      ...command.input,
+      timeout_ms: timeout.value,
+      metadata: metadata.value,
+    },
+  };
+}
+
+export function validateStopSessionInput(input, context = {}) {
+  const object = requirePlainObject("stop_session", input, context);
+  if (!object.ok) return object;
+
+  const sessionId = normalizeRequiredString(input.session_id, "session_id");
+  if (!sessionId.ok) return invalid("stop_session", sessionId.message, context);
+
+  const reason = normalizeNullableString(input.reason ?? "done", "reason");
+  if (!reason.ok) return invalid("stop_session", reason.message, context);
+
+  const timeout = normalizeInteger(input.timeout_ms, {
+    field: "timeout_ms",
+    defaultValue: 30000,
+    min: 1000,
+    max: 120000,
+  });
+  if (!timeout.ok) return invalid("stop_session", timeout.message, context);
+
+  return {
+    ok: true,
+    input: {
+      session_id: sessionId.value,
+      reason: reason.value,
+      timeout_ms: timeout.value,
+    },
+  };
+}
+
+export function validatePageMapInput(input, context = {}) {
+  const object = requirePlainObject("page_map", input, context);
+  if (!object.ok) return object;
+
+  const sessionId = normalizeRequiredString(input.session_id, "session_id");
+  if (!sessionId.ok) return invalid("page_map", sessionId.message, context);
+
+  const scope = input.scope ?? "viewport";
+  if (scope !== "viewport") {
+    return invalid("page_map", "scope must be viewport.", context);
+  }
+
+  const includeBounds = normalizeBoolean(input.include_bounds, true, "include_bounds");
+  if (!includeBounds.ok) return invalid("page_map", includeBounds.message, context);
+
+  const includeSelectors = normalizeBoolean(
+    input.include_selectors,
+    true,
+    "include_selectors",
+  );
+  if (!includeSelectors.ok) return invalid("page_map", includeSelectors.message, context);
+
+  const maxElements = normalizeInteger(input.max_elements, {
+    field: "max_elements",
+    defaultValue: 100,
+    min: 1,
+    max: 200,
+  });
+  if (!maxElements.ok) return invalid("page_map", maxElements.message, context);
+
+  const timeout = normalizeInteger(input.timeout_ms, {
+    field: "timeout_ms",
+    defaultValue: 15000,
+    min: 1000,
+    max: 120000,
+  });
+  if (!timeout.ok) return invalid("page_map", timeout.message, context);
+
+  return {
+    ok: true,
+    input: {
+      session_id: sessionId.value,
+      scope,
+      include_bounds: includeBounds.value,
+      include_selectors: includeSelectors.value,
+      max_elements: maxElements.value,
+      timeout_ms: timeout.value,
+    },
+  };
+}
+
+function requirePlainObject(operation, input, context) {
+  if (!isPlainObject(input)) {
+    return invalid(operation, "input must be an object.", context);
+  }
+  return { ok: true };
+}
+
+function invalid(operation, message, context) {
+  return {
+    ok: false,
+    receipt: createValidationErrorReceipt(operation, message, {}, context),
+  };
+}
+
+function rejected(operation, message, options, context) {
+  return {
+    ok: false,
+    receipt: createCommandRejectedReceipt(operation, message, options, context),
+  };
+}
+
+function unsupported(operation, message, context) {
+  return {
+    ok: false,
+    receipt: createUnsupportedCapabilityReceipt(operation, message, {}, context),
+  };
+}
+
+function normalizeUrl(value, { required }) {
+  if (value === undefined || value === null) {
+    if (required) return { ok: false, message: "url is required." };
+    return { ok: true, value: null };
+  }
+
+  if (typeof value !== "string" || value.trim() === "") {
+    return { ok: false, message: "url must be a non-empty string." };
+  }
+
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return { ok: false, message: "url must use http or https." };
+    }
+    return { ok: true, value: url.href };
+  } catch {
+    return { ok: false, message: "url must be a valid URL." };
+  }
+}
+
+function normalizeViewport(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: { width: 1440, height: 1024 } };
+  }
+
+  if (!isPlainObject(value)) {
+    return { ok: false, message: "viewport must be an object." };
+  }
+
+  for (const field of ["width", "height"]) {
+    if (!Number.isInteger(value[field]) || value[field] < 1 || value[field] > 10000) {
+      return {
+        ok: false,
+        message: `viewport.${field} must be an integer from 1 to 10000.`,
+      };
+    }
+  }
+
+  return { ok: true, value: { width: value.width, height: value.height } };
+}
+
+function normalizeInteger(value, { field, defaultValue, min, max }) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: defaultValue };
+  }
+
+  if (!Number.isInteger(value)) {
+    return { ok: false, message: `${field} must be an integer.` };
+  }
+
+  return { ok: true, value: Math.min(max, Math.max(min, value)) };
+}
+
+function normalizeBoolean(value, defaultValue, field) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: defaultValue };
+  }
+
+  if (typeof value !== "boolean") {
+    return { ok: false, message: `${field} must be a boolean.` };
+  }
+
+  return { ok: true, value };
+}
+
+function normalizeObject(value, defaultValue, field) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: defaultValue };
+  }
+
+  if (!isPlainObject(value)) {
+    return { ok: false, message: `${field} must be an object.` };
+  }
+
+  return { ok: true, value };
+}
+
+function normalizeRequiredString(value, field) {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { ok: false, message: `${field} is required.` };
+  }
+
+  return { ok: true, value: value.trim() };
+}
+
+function normalizeNullableString(value, field) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+
+  if (typeof value !== "string" || value.trim() === "") {
+    return { ok: false, message: `${field} must be a non-empty string.` };
+  }
+
+  return { ok: true, value: value.trim() };
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
