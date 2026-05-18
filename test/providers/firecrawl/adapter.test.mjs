@@ -327,8 +327,6 @@ test("run_command maps the narrowed supported command slice and keeps later comm
   const inspect = await adapter.run_command({ session_id: start.session_id, command: "inspect" });
   const scroll = await adapter.run_command({ session_id: start.session_id, command: "scroll" });
   const screenshot = await adapter.run_command({ session_id: start.session_id, command: "screenshot" });
-  const commandPageMap = await adapter.run_command({ session_id: start.session_id, command: "page_map" });
-  const operationPageMap = await adapter.page_map({ session_id: start.session_id });
 
   assert.deepEqual(
     fetch.calls.slice(1).map((call) => JSON.parse(call.init.body).code),
@@ -345,14 +343,208 @@ test("run_command maps the narrowed supported command slice and keeps later comm
   assert.equal(inspect.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.equal(scroll.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.equal(screenshot.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(commandPageMap.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(operationPageMap.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.equal(fetch.calls.length, 7);
   assertNoProviderSecrets(inspect);
   assertNoProviderSecrets(scroll);
   assertNoProviderSecrets(screenshot);
-  assertNoProviderSecrets(commandPageMap);
-  assertNoProviderSecrets(operationPageMap);
+});
+
+test("page_map executes agent-browser snapshot and returns a capped provider-neutral element map", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      cdpUrl: "wss://cdp.firecrawl.test/raw",
+      liveViewUrl: "https://live.firecrawl.test/view",
+    }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/account",
+          refs: {
+            e0: {
+              role: "heading",
+              name: "Ignored account heading",
+            },
+            e1: {
+              role: "button",
+              name: "Save changes",
+              visible: true,
+              enabled: true,
+              bounds: { x: 12, y: 20, width: 140, height: 32 },
+            },
+            e2: {
+              role: "textbox",
+              name: "Password",
+              value: "secret123",
+              visible: true,
+              enabled: true,
+            },
+            e3: {
+              role: "link",
+              name: "Account settings",
+              selector: "a[href='/settings']",
+            },
+          },
+          snapshot:
+            '- heading "Ignored account heading" [ref=e0]\n' +
+            '- button "Save changes" [ref=e1]\n' +
+            '- textbox "Password" [ref=e2]: secret123\n' +
+            '- link "Account settings" [ref=e3, url=/settings]',
+        },
+        error: null,
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.page_map(
+    {
+      session_id: start.session_id,
+      max_elements: 2,
+      timeout_ms: 120000,
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(
+    fetch.calls[1].url,
+    "https://api.firecrawl.test/v2/browser/fc_raw_session/execute",
+  );
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
+    code: "agent-browser --json snapshot -i --urls -d 5",
+    language: "bash",
+    timeout: 120,
+  });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.operation, "page_map");
+  assert.equal(receipt.current_url, "https://example.com/account");
+  assert.deepEqual(receipt.page_map, {
+    source: "agent-browser-snapshot",
+    scope: "viewport",
+    url: "https://example.com/account",
+    elements: [
+      {
+        ref: "e1",
+        role: "button",
+        label: "Save changes",
+        selectors: ["@e1"],
+        visible: true,
+        enabled: true,
+        bounds: { x: 12, y: 20, width: 140, height: 32 },
+      },
+      {
+        ref: "e2",
+        role: "textbox",
+        label: "Password",
+        selectors: ["@e2"],
+        visible: true,
+        enabled: true,
+      },
+    ],
+    element_count: 2,
+    raw_element_count: 3,
+    max_elements: 2,
+    truncated: true,
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), /secret123/);
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command routes page_map through the page_map helper", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/",
+          refs: { e1: { role: "button", name: "Save" } },
+          snapshot: '- button "Save" [ref=e1]',
+        },
+        error: null,
+      }),
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "page_map",
+  });
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.operation, "page_map");
+  assert.equal(receipt.page_map.element_count, 1);
+  assert.deepEqual(receipt.page_map.elements[0], {
+    ref: "e1",
+    role: "button",
+    label: "Save",
+    selectors: ["@e1"],
+    visible: true,
+    enabled: true,
+  });
+  assertNoProviderSecrets(receipt);
+});
+
+test("page_map validates input before calling Firecrawl execute", async () => {
+  const fetch = createFetch([createJsonResponse(200, { id: "fc_raw_session" })]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.page_map({
+    session_id: start.session_id,
+    scope: "whole_page",
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
+  assert.equal(fetch.calls.length, 1);
+  assertNoProviderSecrets(receipt);
+});
+
+test("page_map maps snapshot execute failures without leaking provider details", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      cdpUrl: "wss://cdp.firecrawl.test/raw",
+    }),
+    createJsonResponse(200, {
+      success: false,
+      stdout: "session fc_raw_session",
+      stderr: "cdp wss://cdp.firecrawl.test/raw Bearer fc_test_secret",
+      exitCode: 1,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.page_map({ session_id: start.session_id });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.operation, "page_map");
+  assert.equal(receipt.label, LABEL.ACTION_FAILED);
+  assert.deepEqual(receipt.output, {
+    stdout: "session [redacted-provider-value]",
+    stderr: "cdp [redacted-provider-value] [redacted-bearer-token]",
+    result: null,
+    exit_code: 1,
+    killed: false,
+  });
+  assertNoProviderSecrets(receipt);
 });
 
 test("run_command returns action_failed for Firecrawl execute error or nonzero exit", async () => {
@@ -531,9 +723,10 @@ test("session-bound run_prompt returns unsupported without network calls", async
       "type",
       "press",
       "wait",
+      "page_map",
     ],
-    unsupported_commands: ["inspect", "scroll", "screenshot", "page_map"],
-    page_map: false,
+    unsupported_commands: ["inspect", "scroll", "screenshot"],
+    page_map: true,
   });
   assertNoProviderSecrets(prompt);
 });
