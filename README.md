@@ -1,11 +1,12 @@
 # Browsey
 
-Browsey is an agent-friendly browser automation tool.
+Browsey is an agent-friendly browser automation tool contract.
 
-Today it works mostly as a local CLI for frontend verification. The north star
-is broader: Browsey should become a general-purpose browser tool belt that
-agents can call through CLI, HTTP, or MCP, with frontend verification, Poshmark,
-and other workflows layered on top as adapters/plugins.
+Today it works mostly as a local CLI for frontend verification. The v0 product
+direction is Firecrawl-first with Dexter as the first customer. The durable
+north star is broader: Browsey should become a general-purpose browser tool belt
+that agents can call through CLI, HTTP, or MCP, with frontend verification,
+Poshmark, and other workflows layered on top as adapters/plugins.
 
 Read:
 
@@ -19,19 +20,27 @@ Browsey's intended product boundary is:
 ```text
 agent
   -> Browsey tool contract
-    -> Agent Browser semantic control
-    -> Playwright/Patchright/Rebrowser deterministic fallback
-      -> local Chromium now
-      -> Steel as the first remote runtime target
-      -> Browserbase/Hyperbrowser adapters or benchmarks later
+    -> provider adapter
+      -> Firecrawl as the v0 primary provider/runtime
+      -> local Chromium / Agent Browser / Playwright assets as useful local and future adapters
+      -> Steel / Browserbase / Hyperbrowser / self-hosted providers later
 ```
 
-Browsey should own the stable tool interface, traces, postconditions, evidence,
-failure labels, and skill replay path. Browser providers and control engines sit
-behind that interface.
+Browsey should own the stable tool interface, receipts, traces, evidence,
+failure labels, command allowlists, and skill replay path. Browser providers and
+control engines sit behind that interface.
 
 The current frontend verification behavior should become one adapter over
 Browsey core, not the whole product.
+
+For v0, Dexter should call a thin native Hermes wrapper over Browsey tools such
+as `browsey_start_session`, `browsey_run_prompt`, `browsey_run_command`, and
+`browsey_stop_session`. Firecrawl Browser Sandbox is the v0 session backend for
+start, command, page-map, and stop behavior. Native Firecrawl prompting is
+scrape-bound Interact, not reusable Browser Sandbox session control, so
+session-bound `run_prompt` must return `unsupported_capability` in v0 unless
+Browsey later owns the prompt loop. `run_command` runs explicit allowlisted
+browser commands for more inspectable and replayable flows.
 
 ## Current Status
 
@@ -46,11 +55,18 @@ Implemented today:
 - runtime evidence collection through `inspect`
 - frontend verification adapter scripts
 
+Documented/decided:
+
+- Firecrawl Provider API Spike / Decision Gate
+
 Planned but not built yet:
 
+- Firecrawl Browser Sandbox provider adapter
+- Dexter native Hermes integration
+- explicit Browsey result models for receipts, traces, evidence, challenges,
+  and normalized failures
 - explicit core package/interface split
-- Steel provider adapter
-- Browserbase/Hyperbrowser provider adapters
+- Steel/Browserbase/Hyperbrowser provider adapters
 - HTTP API
 - MCP server
 - trace-to-skill system
@@ -198,16 +214,26 @@ Generic remote automation should expand this model with labels such as:
 
 ```text
 provider_failed
+unsupported_capability
 session_expired
 auth_required
+email_verification_required
+mfa_required
 captcha_required
 human_required
 action_failed
 postcondition_failed
 page_drifted
+rate_limited
+timeout
 task_failed
 task_succeeded
 ```
+
+Composio is currently a fallback/benchmark for the parent agent layer, not a
+Browsey v0 provider fallback. AgentMail also stays separate: Browsey should
+report auth and challenge states, then Dexter or the parent agent decides what
+to do next.
 
 ## Planned Friction Inbox
 
@@ -223,11 +249,21 @@ instead of silently thrashing.
 ## High-Priority TODO
 
 - Keep the current CLI working while extracting core interfaces.
+- Implement Firecrawl Browser Sandbox from the closed Provider API Spike /
+  Decision Gate.
+- Add Firecrawl-backed Browsey v0 primitives for `start_session`,
+  `run_command`, `page_map`, and `stop_session`.
+- Make session-bound `run_prompt` return `unsupported_capability` for native
+  Firecrawl prompt mode; keep any scrape/interact prompt path explicit and
+  sessionless.
+- Add mocked Firecrawl tests and result-shape contract tests before Dexter
+  integration.
+- Add redacted receipts, JSON traces, evidence, and normalized challenge/failure
+  labels.
 - Add `browsey init` to generate `.browsey/` project config.
 - Add project-root discovery so `browsey doctor` works from a repo subdir.
 - Add first-class `~/.browsey/inbox` support.
 - Add a small fixture app and self-test for `doctor -> open -> action -> inspect -> teardown`.
 - Split frontend verification behavior from core browser automation behavior.
-- Add a Steel provider adapter behind the same session/action surface.
 - Add HTTP and MCP interfaces over the same core.
 - Add trace recording and deterministic skill replay.
