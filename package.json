@@ -7,9 +7,14 @@
   "bin": {
     "browsey": "bin/browsey"
   },
+  "exports": {
+    ".": "./src/browsey.mjs",
+    "./core": "./src/core/index.mjs",
+    "./providers": "./src/providers/index.mjs"
+  },
   "scripts": {
     "check": "bash scripts/check.sh",
-    "test": "node --test test/core/*.test.mjs test/providers/firecrawl/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/core/*.test.mjs test/providers/firecrawl/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"
   },
   "dependencies": {
