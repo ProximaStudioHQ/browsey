@@ -216,6 +216,7 @@ test("package exports expose Browsey's public entrypoints", async () => {
 
   assert.equal(typeof root.createBrowsey, "function");
   assert.equal(typeof core.createFileArtifactStore, "function");
+  assert.equal(typeof core.evaluatePostcondition, "function");
   assert.equal(typeof core.writeEvidenceArtifact, "function");
   assert.equal(typeof core.validateRunCommandInput, "function");
   assert.equal(typeof providers.firecrawl.createFirecrawlAdapter, "function");

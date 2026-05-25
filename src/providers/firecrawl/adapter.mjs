@@ -6,6 +6,7 @@ import {
   createUnsupportedCapabilityReceipt,
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
+import { evaluatePostcondition } from "../../core/postconditions.mjs";
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
@@ -190,6 +191,26 @@ export class FirecrawlAdapter {
     });
 
     try {
+      let beforeState = { url: session.current_url };
+      if (input.postcondition?.kind === "page_changed") {
+        const observation = await observePostconditionState(
+          this.#client,
+          session,
+          input,
+          context,
+        );
+        if (!observation.ok) {
+          return postconditionObservationFailedReceipt(
+            "run_command",
+            session,
+            null,
+            observation,
+            context,
+          );
+        }
+        beforeState = observation.state;
+      }
+
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: command.code,
         timeout_ms: input.timeout_ms,
@@ -224,6 +245,33 @@ export class FirecrawlAdapter {
 
       if (input.command === "navigate") {
         session.current_url = command.current_url;
+      }
+
+      const postcondition = await evaluateCommandPostcondition(
+        this.#client,
+        session,
+        input,
+        context,
+        beforeState,
+        output,
+      );
+      if (!postcondition.ok) {
+        if (postcondition.observation_failed) {
+          return postconditionObservationFailedReceipt(
+            "run_command",
+            session,
+            output,
+            postcondition,
+            context,
+          );
+        }
+        return postconditionFailedReceipt(
+          "run_command",
+          session,
+          output,
+          postcondition.result,
+          context,
+        );
       }
 
       return createReceipt(
@@ -335,6 +383,176 @@ export class FirecrawlAdapter {
       return providerErrorReceipt("page_map", error, { session_id: sessionId }, context);
     }
   }
+}
+
+async function evaluateCommandPostcondition(
+  client,
+  session,
+  input,
+  context,
+  beforeState,
+  commandOutput,
+) {
+  const postcondition = input.postcondition ?? { kind: "none" };
+  const kind = postcondition.kind ?? "none";
+  if (kind === "none") {
+    return { ok: true, result: evaluatePostcondition(postcondition) };
+  }
+
+  let afterState = {
+    url: session.current_url,
+    text: commandOutput?.stdout ?? "",
+  };
+
+  if (needsPostconditionObservation(kind)) {
+    const observation = await observePostconditionState(client, session, input, context);
+    if (!observation.ok) return { ok: false, observation_failed: true, ...observation };
+    afterState = observation.state;
+  }
+
+  const result = evaluatePostcondition(postcondition, {
+    before: beforeState,
+    after: afterState,
+  });
+  await recordPostconditionTrace(context, "run_command", postcondition, result);
+  return { ok: result.ok, result };
+}
+
+async function observePostconditionState(client, session, input, context) {
+  const providerSummary = createProviderSummary({
+    provider_operation: "browser.execute",
+    method: "POST",
+    session_id: session.session_id,
+    request: {
+      command: "postcondition.observe",
+      timeout_ms: input.timeout_ms,
+    },
+  });
+
+  try {
+    const raw = await client.executeBrowserSession(session.id, {
+      code: PAGE_MAP_SNAPSHOT_COMMAND,
+      timeout_ms: input.timeout_ms,
+    });
+    const output = normalizeExecuteOutput(raw, session);
+    await recordProviderCall(context, "run_command", {
+      ...providerSummary,
+      response: executeResponseSummary(output),
+    });
+
+    const failed =
+      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
+    if (failed) {
+      return {
+        ok: false,
+        label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+        message: output.killed
+          ? "Postcondition observation timed out."
+          : "Postcondition observation failed.",
+        output,
+      };
+    }
+
+    const pageMap = normalizePageMap(raw, output, session, {
+      scope: "viewport",
+      include_bounds: true,
+      include_selectors: true,
+      include_values: true,
+      max_elements: 100,
+    });
+    if (!pageMap.ok) {
+      return {
+        ok: false,
+        label: LABEL.POSTCONDITION_FAILED,
+        message: pageMap.message,
+        output,
+      };
+    }
+
+    if (pageMap.page_map.url) {
+      session.current_url = pageMap.page_map.url;
+    }
+
+    return {
+      ok: true,
+      state: {
+        url: session.current_url,
+        text: snapshotText(raw, output),
+        page_map: pageMap.page_map,
+      },
+      output,
+    };
+  } catch (error) {
+    await recordProviderError(context, "run_command", providerSummary, error);
+    return { ok: false, error };
+  }
+}
+
+async function recordPostconditionTrace(context, operation, postcondition, result) {
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.POSTCONDITION,
+    operation,
+    provider: "firecrawl",
+    input: {
+      postcondition,
+      details: result.details,
+    },
+    ok: result.ok,
+    label: result.label,
+  });
+}
+
+function needsPostconditionObservation(kind) {
+  return !["none", "url_contains", "url_changed"].includes(kind);
+}
+
+function postconditionFailedReceipt(operation, session, output, postcondition, context) {
+  return createReceipt(
+    {
+      operation,
+      ok: false,
+      session_id: session.session_id,
+      provider: "firecrawl",
+      label: LABEL.POSTCONDITION_FAILED,
+      current_url: session.current_url,
+      output,
+      error: {
+        label: LABEL.POSTCONDITION_FAILED,
+        message: postcondition.message,
+      },
+    },
+    context,
+  );
+}
+
+function postconditionObservationFailedReceipt(
+  operation,
+  session,
+  output,
+  observation,
+  context,
+) {
+  return createReceipt(
+    {
+      operation,
+      ok: false,
+      session_id: session.session_id,
+      provider: "firecrawl",
+      label: observation.label ?? LABEL.PROVIDER_FAILED,
+      current_url: session.current_url,
+      output: {
+        command: output,
+        observation: observation.output
+          ? executeResponseSummary(observation.output)
+          : null,
+      },
+      error: {
+        label: observation.label ?? LABEL.PROVIDER_FAILED,
+        message: observation.message ?? "Postcondition observation failed.",
+      },
+    },
+    context,
+  );
 }
 
 function createProviderSummary(fields) {
@@ -606,6 +824,15 @@ function extractAgentBrowserSnapshotPayload(raw, output) {
   return { ok: false };
 }
 
+function snapshotText(raw, output) {
+  const extracted = extractAgentBrowserSnapshotPayload(raw, output);
+  if (!extracted.ok) return output?.stdout ?? "";
+
+  const payload = extracted.payload;
+  const data = isPlainObject(payload?.data) ? payload.data : payload;
+  return firstString(data?.snapshot, data?.text, output?.stdout) ?? "";
+}
+
 function parseMaybeJson(value) {
   if (isPlainObject(value)) return { ok: true, value };
 
@@ -684,14 +911,18 @@ function normalizePageMapElement(entry, session, options) {
     : [];
   const visible = firstBoolean(raw.visible, raw.isVisible) ?? true;
   const enabled = normalizeEnabled(raw);
+  const checked = firstBoolean(raw.checked, raw.isChecked);
+  const value = options.include_values ? firstString(raw.value) : null;
   const bounds = options.include_bounds ? normalizeBounds(raw.bounds ?? raw.boundingBox ?? raw.box) : null;
 
   if (role) element.role = redactProviderString(role, session);
   if (label) element.label = redactProviderString(label, session);
   if (text && text !== label) element.text = redactProviderString(text, session);
+  if (value) element.value = value;
   if (selectors.length > 0) element.selectors = selectors;
   if (visible !== null) element.visible = visible;
   if (enabled !== null) element.enabled = enabled;
+  if (checked !== null) element.checked = checked;
   if (bounds) element.bounds = bounds;
 
   return element;

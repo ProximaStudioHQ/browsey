@@ -24,6 +24,7 @@ export const TRACE_EVENT = Object.freeze({
   COMMAND_START: "command.start",
   COMMAND_END: "command.end",
   PAGE_MAP: "page_map",
+  POSTCONDITION: "postcondition",
   PROVIDER_CALL: "provider.call",
   PROVIDER_ERROR: "provider.error",
 });

@@ -439,6 +439,176 @@ test("run_command posts allowlisted agent-browser commands to Firecrawl execute"
   assertNoProviderSecrets(receipt);
 });
 
+test("run_command evaluates URL postconditions without extra observation calls", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const passed = await adapter.run_command({
+    session_id: start.session_id,
+    command: "navigate",
+    url: "https://example.com/account",
+    postcondition: { kind: "url_contains", text: "/account" },
+  });
+  const failed = await adapter.run_command({
+    session_id: start.session_id,
+    command: "navigate",
+    url: "https://example.com/account",
+    postcondition: { kind: "url_contains", text: "/checkout" },
+  });
+
+  assert.equal(fetch.calls.length, 3);
+  assert.equal(passed.ok, true);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.label, LABEL.POSTCONDITION_FAILED);
+  assertNoProviderSecrets(failed);
+});
+
+test("run_command observes page state for text postconditions", async () => {
+  const trace = createTraceStore();
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/account",
+          refs: {},
+          snapshot: '- text "Saved successfully"',
+        },
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const context = {
+    trace_id: "trc_postcondition",
+    action_id: "act_postcondition",
+    artifact_store: trace.store,
+    idFactory: ids(),
+  };
+  const start = await adapter.start_session({}, context);
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: "click",
+      target: "Save",
+      postcondition: { kind: "text_visible", text: "Saved" },
+    },
+    context,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(fetch.calls.length, 3);
+  assert.deepEqual(
+    trace.writes.map((write) => write.event.type),
+    ["provider.call", "provider.call", "provider.call", "postcondition"],
+  );
+  assert.equal(trace.writes[2].event.input.request.command, "postcondition.observe");
+  assert.equal(trace.writes[3].event.ok, true);
+  assertNoProviderSecrets(trace.writes);
+});
+
+test("run_command returns postcondition_failed when observed state does not match", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/account",
+          refs: {},
+          snapshot: '- text "Still editing"',
+        },
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "click",
+    target: "Save",
+    postcondition: { kind: "text_visible", text: "Saved" },
+  });
+
+  assert.equal(fetch.calls.length, 3);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
+  assert.match(receipt.error.message, /Expected visible text/);
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command evaluates value postconditions without leaking observed values", async () => {
+  const trace = createTraceStore();
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/account",
+          refs: {
+            e1: {
+              role: "textbox",
+              name: "Password",
+              value: "super-secret",
+              visible: true,
+              enabled: true,
+            },
+          },
+          snapshot: '- textbox "Password" [ref=e1]: super-secret',
+        },
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const context = {
+    trace_id: "trc_value_postcondition",
+    action_id: "act_value_postcondition",
+    artifact_store: trace.store,
+    idFactory: ids(),
+  };
+  const start = await adapter.start_session({}, context);
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: "fill",
+      target: "Password",
+      value: "super-secret",
+      postcondition: {
+        kind: "value_equals",
+        target: "Password",
+        value: "super-secret",
+      },
+    },
+    context,
+  );
+
+  assert.equal(receipt.ok, true);
+  assertNoProviderSecrets(trace.writes);
+  assert.doesNotMatch(JSON.stringify(trace.writes), /super-secret/);
+  assert.doesNotMatch(JSON.stringify(receipt), /super-secret/);
+});
+
 test("run_command shell-quotes target and value arguments", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
