@@ -1,10 +1,11 @@
-import { mkdir, appendFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import path from "node:path";
-
+import {
+  browseyRoot,
+  traceFilePath,
+  traceRoot,
+  writeTraceEvent,
+} from "./artifacts.mjs";
 import { createActionId, createTraceId } from "./ids.mjs";
 
-const DEFAULT_BROWSEY_HOME = ".browsey";
 const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
   "apikey",
   "authorization",
@@ -39,7 +40,6 @@ export async function recordTraceEvent(context = {}, fields = {}) {
   const traceId = fields.trace_id ?? context.trace_id;
   if (!traceId) return null;
 
-  const filePath = traceFilePath(context, traceId);
   const event = {
     timestamp: traceTimestamp(context),
     type: fields.type,
@@ -55,27 +55,11 @@ export async function recordTraceEvent(context = {}, fields = {}) {
     evidence_paths: evidencePaths(fields.receipt),
   };
 
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await appendFile(filePath, `${JSON.stringify(event)}\n`, "utf8");
-  return { path: filePath, event };
+  const result = await writeTraceEvent(context, traceId, event);
+  return { ...(result ?? {}), event };
 }
 
-export function traceFilePath(context = {}, traceId) {
-  return path.join(traceRoot(context), `${safeFileName(traceId)}.jsonl`);
-}
-
-export function traceRoot(context = {}) {
-  return path.join(browseyRoot(context), "traces");
-}
-
-export function browseyRoot(context = {}) {
-  return (
-    context.artifact_root ??
-    context.trace?.artifact_root ??
-    process.env.BROWSEY_ARTIFACT_ROOT ??
-    path.join(homedir(), DEFAULT_BROWSEY_HOME)
-  );
-}
+export { browseyRoot, traceFilePath, traceRoot };
 
 function summarizeTraceInput(operation, input) {
   if (!input || typeof input !== "object") return null;
@@ -129,8 +113,4 @@ function traceTimestamp(context) {
   const now = typeof context.now === "function" ? context.now() : new Date();
   if (now instanceof Date) return now.toISOString();
   return new Date(now).toISOString();
-}
-
-function safeFileName(value) {
-  return String(value).replace(/[^A-Za-z0-9_.-]/g, "_");
 }

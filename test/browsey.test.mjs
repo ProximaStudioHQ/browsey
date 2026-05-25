@@ -215,6 +215,7 @@ test("package exports expose Browsey's public entrypoints", async () => {
   const providers = await import("browsey/providers");
 
   assert.equal(typeof root.createBrowsey, "function");
+  assert.equal(typeof core.createFileArtifactStore, "function");
   assert.equal(typeof core.validateRunCommandInput, "function");
   assert.equal(typeof providers.firecrawl.createFirecrawlAdapter, "function");
 });
@@ -267,6 +268,43 @@ test("createBrowsey records command traces under the artifact root", async () =>
     JSON.stringify(events),
     /super-secret|access-token-secret|fc_test_secret|abc123|fc-live-secret/,
   );
+});
+
+test("createBrowsey can write traces through an injected artifact store", async () => {
+  const adapter = createReceiptAdapter();
+  const browsey = createBrowsey({ adapter });
+  const writes = [];
+  const artifactStore = {
+    async appendTraceEvent(traceId, event) {
+      writes.push({ traceId, event });
+      return { kind: "memory", ref: `trace:${traceId}:${writes.length}` };
+    },
+  };
+
+  const receipt = await browsey.run_command(
+    {
+      session_id: "bsn_1",
+      command: "click",
+      target: "Continue",
+    },
+    {
+      artifact_store: artifactStore,
+      idFactory: ids(),
+      now: () => "2026-05-25T00:00:00.000Z",
+    },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.action_id, "act_fixed1");
+  assert.equal(receipt.trace_id, "trc_fixed2");
+  assert.deepEqual(
+    writes.map((write) => write.event.type),
+    ["command.start", "command.end"],
+  );
+  assert.equal(writes[0].traceId, receipt.trace_id);
+  assert.equal(writes[0].event.timestamp, "2026-05-25T00:00:00.000Z");
+  assert.equal(writes[0].event.input.target, "Continue");
+  assert.equal(writes[1].event.provider, "fake");
 });
 
 test("trace write failures do not fail browser operations by default", async () => {
