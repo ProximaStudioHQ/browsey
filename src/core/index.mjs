@@ -1,5 +1,6 @@
 export * from "./artifacts.mjs";
 export * from "./commands.mjs";
+export * from "./evidence.mjs";
 export * from "./ids.mjs";
 export * from "./labels.mjs";
 export * from "./receipts.mjs";

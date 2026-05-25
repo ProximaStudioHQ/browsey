@@ -18,3 +18,7 @@ export function createActionId(idFactory) {
 export function createTraceId(idFactory) {
   return createId("trc", idFactory);
 }
+
+export function createEvidenceId(idFactory) {
+  return createId("evd", idFactory);
+}

@@ -1,4 +1,4 @@
-import { mkdir, appendFile } from "node:fs/promises";
+import { mkdir, appendFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -19,12 +19,35 @@ export function createFileArtifactStore(options = {}) {
       await appendFile(filePath, `${JSON.stringify(event)}\n`, "utf8");
       return { kind: "file", path: filePath, trace_id: traceId };
     },
+    async writeEvidenceArtifact(artifact) {
+      const filePath = evidenceFilePath({ artifact_root: root }, artifact);
+      await mkdir(path.dirname(filePath), { recursive: true });
+      await writeFile(filePath, serializeEvidenceData(artifact), writeFileEncoding(artifact));
+      return {
+        kind: "file",
+        path: filePath,
+        evidence_id: artifact.evidence_id,
+        trace_id: artifact.trace_id ?? null,
+        content_type: artifact.content_type,
+      };
+    },
   };
 }
 
 export async function writeTraceEvent(context = {}, traceId, event = {}) {
   const store = resolveArtifactStore(context);
+  if (typeof store.writeTraceEvent !== "function") {
+    throw new TypeError("Browsey artifact store must implement writeTraceEvent.");
+  }
   return store.writeTraceEvent(traceId, event, context);
+}
+
+export async function persistEvidenceArtifact(context = {}, artifact = {}) {
+  const store = resolveArtifactStore(context);
+  if (typeof store.writeEvidenceArtifact !== "function") {
+    throw new TypeError("Browsey artifact store must implement writeEvidenceArtifact.");
+  }
+  return store.writeEvidenceArtifact(artifact, context);
 }
 
 export function resolveArtifactStore(context = {}) {
@@ -39,6 +62,14 @@ export function resolveArtifactStore(context = {}) {
 
 export function traceFilePath(context = {}, traceId) {
   return path.join(traceRoot(context), `${safeFileName(traceId)}.jsonl`);
+}
+
+export function evidenceFilePath(context = {}, artifact = {}) {
+  const traceDir = safeFileName(artifact.trace_id ?? "untraced");
+  const evidenceId = safeFileName(artifact.evidence_id ?? "evidence");
+  const name = safeFileName(artifact.name ?? artifact.kind ?? "artifact");
+  const extension = extensionForContentType(artifact.content_type);
+  return path.join(evidenceRoot(context), traceDir, `${evidenceId}-${name}${extension}`);
 }
 
 export function traceRoot(context = {}) {
@@ -64,6 +95,9 @@ function normalizeArtifactStore(store) {
       writeTraceEvent(traceId, event, context) {
         return store({ type: "trace", trace_id: traceId, event }, context);
       },
+      writeEvidenceArtifact(artifact, context) {
+        return store({ type: "evidence", artifact }, context);
+      },
     };
   }
 
@@ -71,18 +105,30 @@ function normalizeArtifactStore(store) {
     throw new TypeError("Browsey artifact store must be an object or function.");
   }
 
-  if (typeof store.writeTraceEvent === "function") return store;
+  const normalized = { ...store };
 
   if (typeof store.appendTraceEvent === "function") {
-    return {
-      ...store,
-      writeTraceEvent(traceId, event, context) {
-        return store.appendTraceEvent(traceId, event, context);
-      },
+    normalized.writeTraceEvent = function writeTraceEvent(traceId, event, context) {
+      return store.appendTraceEvent(traceId, event, context);
     };
   }
 
-  throw new TypeError("Browsey artifact store must implement writeTraceEvent.");
+  if (typeof store.writeEvidence === "function") {
+    normalized.writeEvidenceArtifact = function writeEvidenceArtifact(artifact, context) {
+      return store.writeEvidence(artifact, context);
+    };
+  }
+
+  if (
+    typeof normalized.writeTraceEvent !== "function" &&
+    typeof normalized.writeEvidenceArtifact !== "function"
+  ) {
+    throw new TypeError(
+      "Browsey artifact store must implement trace or evidence writing.",
+    );
+  }
+
+  return normalized;
 }
 
 function normalizeTraceSink(sink) {
@@ -119,4 +165,23 @@ function normalizeTraceSink(sink) {
 
 function safeFileName(value) {
   return String(value).replace(/[^A-Za-z0-9_.-]/g, "_");
+}
+
+function serializeEvidenceData(artifact) {
+  if (artifact.data instanceof Uint8Array) return artifact.data;
+  if (typeof artifact.data === "string") return artifact.data;
+  return `${JSON.stringify(artifact.data ?? null, null, 2)}\n`;
+}
+
+function writeFileEncoding(artifact) {
+  return artifact.data instanceof Uint8Array ? undefined : "utf8";
+}
+
+function extensionForContentType(contentType) {
+  const normalized = String(contentType ?? "").toLowerCase();
+  if (normalized.includes("json")) return ".json";
+  if (normalized.startsWith("text/")) return ".txt";
+  if (normalized === "image/png") return ".png";
+  if (normalized === "image/jpeg") return ".jpg";
+  return ".bin";
 }
