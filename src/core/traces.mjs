@@ -24,6 +24,8 @@ export const TRACE_EVENT = Object.freeze({
   COMMAND_START: "command.start",
   COMMAND_END: "command.end",
   PAGE_MAP: "page_map",
+  PROVIDER_CALL: "provider.call",
+  PROVIDER_ERROR: "provider.error",
 });
 
 export function createTraceContext(context = {}) {
@@ -49,9 +51,9 @@ export async function recordTraceEvent(context = {}, fields = {}) {
     session_id: fields.session_id ?? fields.receipt?.session_id ?? null,
     provider: fields.provider ?? fields.receipt?.provider ?? null,
     input: summarizeTraceInput(fields.operation, fields.input),
-    ok: fields.receipt?.ok ?? null,
-    status: fields.receipt?.status ?? null,
-    label: fields.receipt?.label ?? null,
+    ok: fields.receipt?.ok ?? fields.ok ?? null,
+    status: fields.receipt?.status ?? fields.status ?? null,
+    label: fields.receipt?.label ?? fields.label ?? null,
     evidence_paths: evidencePaths(fields.receipt),
   };
 

@@ -55,6 +55,18 @@ function createFetch(responses = []) {
   return fetch;
 }
 
+function createTraceStore() {
+  const writes = [];
+  return {
+    writes,
+    store: {
+      async appendTraceEvent(traceId, event) {
+        writes.push({ traceId, event });
+      },
+    },
+  };
+}
+
 test("start_session posts to Firecrawl Browser Sandbox with explicit lifecycle fields", async () => {
   const fetch = createFetch([
     createJsonResponse(200, {
@@ -109,6 +121,155 @@ test("start_session posts to Firecrawl Browser Sandbox with explicit lifecycle f
     capabilities: adapter.capabilities(),
   });
   assertNoProviderSecrets(receipt);
+});
+
+test("start_session records redacted provider call traces", async () => {
+  const trace = createTraceStore();
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      cdpUrl: "wss://cdp.firecrawl.test/raw",
+      liveViewUrl: "https://live.firecrawl.test/view",
+      interactiveLiveViewUrl: "https://live.firecrawl.test/interactive",
+      expiresAt: "2026-05-18T12:30:00Z",
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+
+  const receipt = await adapter.start_session(
+    { live_view: true, profile_key: "buyer-account" },
+    {
+      trace_id: "trc_provider",
+      action_id: "act_provider",
+      artifact_store: trace.store,
+      idFactory: ids(),
+    },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(trace.writes.length, 1);
+  assert.equal(trace.writes[0].traceId, "trc_provider");
+  assert.equal(trace.writes[0].event.type, "provider.call");
+  assert.equal(trace.writes[0].event.operation, "start_session");
+  assert.equal(trace.writes[0].event.provider, "firecrawl");
+  assert.equal(trace.writes[0].event.ok, true);
+  assert.deepEqual(trace.writes[0].event.input, {
+    provider_operation: "browser.create",
+    method: "POST",
+    request: {
+      live_view: true,
+      has_profile: true,
+      timeout_ms: null,
+    },
+    response: {
+      has_cdp_url: true,
+      has_live_view_url: true,
+      has_interactive_live_view_url: true,
+      has_expires_at: true,
+    },
+  });
+  assertNoProviderSecrets(trace.writes);
+});
+
+test("start_session records redacted provider error traces", async () => {
+  const trace = createTraceStore();
+  const fetch = createFetch([
+    createJsonResponse(500, { error: "server exploded", token: "fc_test_secret" }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+
+  const receipt = await adapter.start_session(
+    {},
+    {
+      trace_id: "trc_provider_error",
+      action_id: "act_provider_error",
+      artifact_store: trace.store,
+    },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  assert.equal(trace.writes.length, 1);
+  assert.equal(trace.writes[0].event.type, "provider.error");
+  assert.equal(trace.writes[0].event.operation, "start_session");
+  assert.equal(trace.writes[0].event.label, LABEL.PROVIDER_FAILED);
+  assert.deepEqual(trace.writes[0].event.input, {
+    provider_operation: "browser.create",
+    method: "POST",
+    request: {
+      live_view: null,
+      has_profile: false,
+      timeout_ms: null,
+    },
+    error: {
+      label: LABEL.PROVIDER_FAILED,
+      status: 500,
+      has_retry_hint: true,
+    },
+  });
+  assertNoProviderSecrets(trace.writes);
+  assert.doesNotMatch(JSON.stringify(trace.writes), /server exploded/);
+});
+
+test("run_command records provider execution traces without command secrets", async () => {
+  const trace = createTraceStore();
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: "filled password",
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const context = {
+    trace_id: "trc_execute",
+    action_id: "act_execute",
+    artifact_store: trace.store,
+    idFactory: ids(),
+  };
+  const start = await adapter.start_session({}, context);
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: "fill",
+      target: "Password",
+      value: "super-secret",
+      timeout_ms: 120000,
+    },
+    context,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(trace.writes.length, 2);
+  assert.deepEqual(
+    trace.writes.map((write) => write.event.input.provider_operation),
+    ["browser.create", "browser.execute"],
+  );
+  assert.deepEqual(trace.writes[1].event.input, {
+    provider_operation: "browser.execute",
+    method: "POST",
+    session_id: start.session_id,
+    request: {
+      command: "fill",
+      timeout_ms: 120000,
+    },
+    response: {
+      exit_code: 0,
+      killed: false,
+      stdout_length: 15,
+      stderr_length: 0,
+      has_result: false,
+    },
+  });
+  assertNoProviderSecrets(trace.writes);
+  assert.doesNotMatch(JSON.stringify(trace.writes), /super-secret|Password/);
 });
 
 test("start_session rejects initial navigation and viewport until command support lands", async () => {

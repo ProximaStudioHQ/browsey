@@ -9,6 +9,7 @@ import {
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
+import { TRACE_EVENT, recordTraceEvent } from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
 import { createFirecrawlClient } from "./client.mjs";
 import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
@@ -73,9 +74,19 @@ export class FirecrawlAdapter {
     const unsupportedRequest = unsupportedStartSessionOption(input, context);
     if (unsupportedRequest) return unsupportedRequest;
 
+    const providerSummary = createProviderSummary({
+      provider_operation: "browser.create",
+      method: "POST",
+      request: createSessionRequestSummary(input),
+    });
+
     try {
       const raw = await this.#client.createBrowserSession(input);
       const providerSession = normalizeStartedSession(raw);
+      await recordProviderCall(context, "start_session", {
+        ...providerSummary,
+        response: createSessionResponseSummary(providerSession),
+      });
       const sessionId = createSessionId(context.idFactory);
       const publicSession = createSession({
         session_id: sessionId,
@@ -105,6 +116,7 @@ export class FirecrawlAdapter {
         context,
       );
     } catch (error) {
+      await recordProviderError(context, "start_session", providerSummary, error);
       return providerErrorReceipt("start_session", error, {}, context);
     }
   }
@@ -117,11 +129,20 @@ export class FirecrawlAdapter {
       return stoppedReceipt(sessionId, context);
     }
 
+    const providerSummary = createProviderSummary({
+      provider_operation: "browser.delete",
+      method: "DELETE",
+      session_id: sessionId,
+      request: timeoutRequestSummary(input),
+    });
+
     try {
       await this.#client.deleteBrowserSession(session.id, input);
+      await recordProviderCall(context, "stop_session", providerSummary);
       session.stopped = true;
       return stoppedReceipt(sessionId, context);
     } catch (error) {
+      await recordProviderError(context, "stop_session", providerSummary, error);
       const normalized = normalizeFirecrawlError(error);
       if (normalized.label === LABEL.SESSION_EXPIRED) {
         session.stopped = true;
@@ -161,12 +182,23 @@ export class FirecrawlAdapter {
       );
     }
 
+    const providerSummary = createProviderSummary({
+      provider_operation: "browser.execute",
+      method: "POST",
+      session_id: sessionId,
+      request: executeRequestSummary(input),
+    });
+
     try {
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: command.code,
         timeout_ms: input.timeout_ms,
       });
       const output = normalizeExecuteOutput(raw, session);
+      await recordProviderCall(context, "run_command", {
+        ...providerSummary,
+        response: executeResponseSummary(output),
+      });
       const failed =
         raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       if (failed) {
@@ -206,6 +238,7 @@ export class FirecrawlAdapter {
         context,
       );
     } catch (error) {
+      await recordProviderError(context, "run_command", providerSummary, error);
       return providerErrorReceipt("run_command", error, { session_id: sessionId }, context);
     }
   }
@@ -222,12 +255,23 @@ export class FirecrawlAdapter {
       return sessionExpiredReceipt("page_map", sessionId, context);
     }
 
+    const providerSummary = createProviderSummary({
+      provider_operation: "browser.execute",
+      method: "POST",
+      session_id: sessionId,
+      request: executeRequestSummary({ ...options, command: "page_map" }),
+    });
+
     try {
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: PAGE_MAP_SNAPSHOT_COMMAND,
         timeout_ms: options.timeout_ms,
       });
       const output = normalizeExecuteOutput(raw, session);
+      await recordProviderCall(context, "page_map", {
+        ...providerSummary,
+        response: executeResponseSummary(output),
+      });
       const failed =
         raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       if (failed) {
@@ -287,9 +331,95 @@ export class FirecrawlAdapter {
         context,
       );
     } catch (error) {
+      await recordProviderError(context, "page_map", providerSummary, error);
       return providerErrorReceipt("page_map", error, { session_id: sessionId }, context);
     }
   }
+}
+
+function createProviderSummary(fields) {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  );
+}
+
+async function recordProviderCall(context, operation, summary) {
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.PROVIDER_CALL,
+    operation,
+    provider: "firecrawl",
+    input: summary,
+    ok: true,
+  });
+}
+
+async function recordProviderError(context, operation, summary, error) {
+  const normalized = normalizeFirecrawlError(error);
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.PROVIDER_ERROR,
+    operation,
+    provider: "firecrawl",
+    input: {
+      ...summary,
+      error: {
+        label: normalized.label,
+        status: Number.isInteger(error?.status) ? error.status : null,
+        has_retry_hint: Boolean(normalized.retry_hint),
+      },
+    },
+    ok: false,
+    label: normalized.label,
+  });
+}
+
+async function safeRecordProviderTrace(context, fields) {
+  try {
+    await recordTraceEvent(context, fields);
+  } catch (error) {
+    if (context.trace?.strict === true) throw error;
+  }
+}
+
+function createSessionRequestSummary(input = {}) {
+  return {
+    live_view: Object.hasOwn(input, "live_view") ? Boolean(input.live_view) : null,
+    has_profile: hasText(input.profile_key),
+    timeout_ms: numberOrNull(input.timeout_ms),
+  };
+}
+
+function createSessionResponseSummary(session) {
+  return {
+    has_cdp_url: Boolean(session.cdpUrl),
+    has_live_view_url: Boolean(session.liveViewUrl),
+    has_interactive_live_view_url: Boolean(session.interactiveLiveViewUrl),
+    has_expires_at: Boolean(session.expiresAt),
+  };
+}
+
+function timeoutRequestSummary(input = {}) {
+  return {
+    timeout_ms: numberOrNull(input.timeout_ms),
+  };
+}
+
+function executeRequestSummary(input = {}) {
+  return {
+    command: input.command ?? null,
+    timeout_ms: numberOrNull(input.timeout_ms),
+  };
+}
+
+function executeResponseSummary(output = {}) {
+  const stdout = typeof output.stdout === "string" ? output.stdout : "";
+  const stderr = typeof output.stderr === "string" ? output.stderr : "";
+  return {
+    exit_code: Number.isInteger(output.exit_code) ? output.exit_code : null,
+    killed: output.killed === true,
+    stdout_length: stdout.length,
+    stderr_length: stderr.length,
+    has_result: output.result !== null && output.result !== undefined,
+  };
 }
 
 function normalizeStartedSession(raw) {
