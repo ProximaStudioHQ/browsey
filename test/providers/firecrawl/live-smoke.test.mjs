@@ -41,6 +41,27 @@ test(
       );
       assert.equal(navigate.ok, true);
       assert.equal(navigate.current_url, "https://example.com/");
+
+      const scroll = await browsey.run_command(
+        {
+          session_id: sessionId,
+          command: "scroll",
+          value: "down 500",
+          timeout_ms: 60000,
+        },
+        context,
+      );
+      assert.equal(scroll.ok, true);
+
+      const inspect = await browsey.run_command(
+        {
+          session_id: sessionId,
+          command: "inspect",
+          timeout_ms: 60000,
+        },
+        context,
+      );
+      assert.equal(inspect.ok, true);
     } finally {
       if (sessionId) {
         const stopped = await browsey.stop_session(

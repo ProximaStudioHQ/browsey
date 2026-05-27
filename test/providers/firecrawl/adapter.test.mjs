@@ -636,9 +636,11 @@ test("run_command shell-quotes target and value arguments", async () => {
   });
 });
 
-test("run_command maps the narrowed supported command slice and keeps later commands unsupported", async () => {
+test("run_command maps the narrowed supported command slice and keeps screenshot unsupported", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
@@ -655,8 +657,8 @@ test("run_command maps the narrowed supported command slice and keeps later comm
   await adapter.run_command({ session_id: start.session_id, command: "press", value: "Enter" });
   await adapter.run_command({ session_id: start.session_id, command: "press", target: "Search", value: "Enter" });
   await adapter.run_command({ session_id: start.session_id, command: "wait", timeout_ms: 1 });
-  const inspect = await adapter.run_command({ session_id: start.session_id, command: "inspect" });
-  const scroll = await adapter.run_command({ session_id: start.session_id, command: "scroll" });
+  await adapter.run_command({ session_id: start.session_id, command: "inspect" });
+  await adapter.run_command({ session_id: start.session_id, command: "scroll", value: "down 500" });
   const screenshot = await adapter.run_command({ session_id: start.session_id, command: "screenshot" });
 
   assert.deepEqual(
@@ -668,16 +670,30 @@ test("run_command maps the narrowed supported command slice and keeps later comm
       "agent-browser press 'Enter'",
       "agent-browser press 'Search' 'Enter'",
       "agent-browser wait '1000'",
+      "agent-browser --json snapshot -i --urls -d 5",
+      "agent-browser scroll down 500",
     ],
   );
   assert.equal(JSON.parse(fetch.calls[6].init.body).timeout, 1);
-  assert.equal(inspect.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(scroll.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.equal(screenshot.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(fetch.calls.length, 7);
-  assertNoProviderSecrets(inspect);
-  assertNoProviderSecrets(scroll);
+  assert.equal(fetch.calls.length, 9);
   assertNoProviderSecrets(screenshot);
+});
+
+test("run_command rejects unsafe scroll values before provider execute", async () => {
+  const fetch = createFetch([createJsonResponse(200, { id: "fc_raw_session" })]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: "scroll",
+    value: "down; rm -rf /",
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
+  assert.equal(fetch.calls.length, 1);
 });
 
 test("page_map executes agent-browser snapshot and returns a capped provider-neutral element map", async () => {
@@ -1058,10 +1074,12 @@ test("session-bound run_prompt returns unsupported without network calls", async
       "fill",
       "type",
       "press",
+      "scroll",
       "wait",
+      "inspect",
       "page_map",
     ],
-    unsupported_commands: ["inspect", "scroll", "screenshot"],
+    unsupported_commands: ["screenshot"],
     page_map: true,
   });
   assertNoProviderSecrets(prompt);

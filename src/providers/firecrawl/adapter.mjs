@@ -25,14 +25,17 @@ const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
     "fill",
     "type",
     "press",
+    "scroll",
     "wait",
+    "inspect",
     "page_map",
   ]),
-  unsupported_commands: Object.freeze(["inspect", "scroll", "screenshot"]),
+  unsupported_commands: Object.freeze(["screenshot"]),
   page_map: true,
 });
 
-const UNSUPPORTED_COMMANDS = new Set(["inspect", "scroll", "screenshot"]);
+const UNSUPPORTED_COMMANDS = new Set(["screenshot"]);
+const SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
 const RAW_PROVIDER_OUTPUT_KEYS = new Set([
   "raw",
   "rawProvider",
@@ -744,6 +747,10 @@ function buildAgentBrowserCommand(input) {
     return { ok: true, code: "agent-browser snapshot" };
   }
 
+  if (command === "inspect") {
+    return { ok: true, code: PAGE_MAP_SNAPSHOT_COMMAND };
+  }
+
   if (command === "click") {
     if (!hasText(input.target)) return rejected("target is required for click.");
     return { ok: true, code: `agent-browser click ${shellQuote(input.target.trim())}` };
@@ -772,6 +779,12 @@ function buildAgentBrowserCommand(input) {
   if (command === "wait") {
     const waitTarget = hasText(input.value) ? input.value.trim() : "1000";
     return { ok: true, code: `agent-browser wait ${shellQuote(waitTarget)}` };
+  }
+
+  if (command === "scroll") {
+    const scroll = normalizeScrollCommand(input.value);
+    if (!scroll.ok) return rejected(scroll.message);
+    return { ok: true, code: `agent-browser scroll ${scroll.args.join(" ")}` };
   }
 
   return rejected(`Command is not allowlisted: ${String(command)}`);
@@ -1026,6 +1039,27 @@ function normalizedHttpUrl(value) {
   } catch {
     return null;
   }
+}
+
+function normalizeScrollCommand(value) {
+  const parts = (hasText(value) ? value.trim() : "down").split(/\s+/);
+  if (parts.length > 2 || !SCROLL_DIRECTIONS.has(parts[0])) {
+    return {
+      ok: false,
+      message: "scroll value must be up, down, left, right, or direction plus pixels.",
+    };
+  }
+
+  if (parts.length === 1) {
+    return { ok: true, args: [parts[0]] };
+  }
+
+  const pixels = Number(parts[1]);
+  if (!Number.isInteger(pixels) || pixels < 1 || pixels > 10000) {
+    return { ok: false, message: "scroll pixels must be an integer from 1 to 10000." };
+  }
+
+  return { ok: true, args: [parts[0], String(pixels)] };
 }
 
 function hasText(value) {
