@@ -33,6 +33,24 @@ const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
 });
 
 const UNSUPPORTED_COMMANDS = new Set(["inspect", "scroll", "screenshot"]);
+const RAW_PROVIDER_OUTPUT_KEYS = new Set([
+  "raw",
+  "rawProvider",
+  "raw_provider",
+  "providerResponse",
+  "provider_response",
+  "providerSession",
+  "provider_session",
+  "sdkResponse",
+  "sdk_response",
+  "firecrawl",
+  "firecrawlSession",
+  "firecrawl_session",
+  "cdpUrl",
+  "liveViewUrl",
+  "interactiveLiveViewUrl",
+  "expiresAt",
+]);
 const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot -i --urls -d 5";
 const PAGE_MAP_SOURCE = "agent-browser-snapshot";
 const INTERACTIVE_PAGE_MAP_ROLES = new Set([
@@ -1027,7 +1045,9 @@ function redactProviderValue(value, session) {
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, redactProviderValue(item, session)]),
+      Object.entries(value)
+        .filter(([key]) => !RAW_PROVIDER_OUTPUT_KEYS.has(key))
+        .map(([key, item]) => [key, redactProviderValue(item, session)]),
     );
   }
   return value;
@@ -1049,7 +1069,7 @@ function redactProviderString(value, session) {
 
   return redacted
     .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
-    .replace(/fc_[A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
+    .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
 }
 
 function rejected(message) {

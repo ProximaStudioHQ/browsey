@@ -999,10 +999,15 @@ test("run_command can wait for a specific value and redacts provider fields from
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session", cdpUrl: "wss://cdp.firecrawl.test/raw" }),
     createJsonResponse(200, {
-      stdout: "session fc_raw_session via wss://cdp.firecrawl.test/raw",
-      stderr: "header Bearer fc_test_secret",
+      stdout: "session fc_raw_session via wss://cdp.firecrawl.test/raw plus fc-live-secret",
+      stderr: "header Bearer fc_test_secret and fc-live-secret",
       result: {
-        nested: ["Bearer fc_test_secret", "safe"],
+        nested: ["Bearer fc_test_secret", "fc-live-secret", "safe"],
+        providerResponse: {
+          id: "fc_raw_session",
+          cdpUrl: "wss://cdp.firecrawl.test/raw",
+        },
+        cdpUrl: "wss://cdp.firecrawl.test/raw",
       },
       exitCode: 0,
       killed: false,
@@ -1023,10 +1028,10 @@ test("run_command can wait for a specific value and redacts provider fields from
   );
   assert.equal(receipt.ok, true);
   assert.deepEqual(receipt.output, {
-    stdout: "session [redacted-provider-value] via [redacted-provider-value]",
-    stderr: "header [redacted-bearer-token]",
+    stdout: "session [redacted-provider-value] via [redacted-provider-value] plus [redacted-firecrawl-key]",
+    stderr: "header [redacted-bearer-token] and [redacted-firecrawl-key]",
     result: {
-      nested: ["[redacted-bearer-token]", "safe"],
+      nested: ["[redacted-bearer-token]", "[redacted-firecrawl-key]", "safe"],
     },
     exit_code: 0,
     killed: false,
