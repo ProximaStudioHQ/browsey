@@ -1,4 +1,5 @@
 import { LABEL } from "../../core/labels.mjs";
+import { writeEvidenceArtifact } from "../../core/evidence.mjs";
 import {
   createErrorReceipt,
   createReceipt,
@@ -29,12 +30,13 @@ const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
     "wait",
     "inspect",
     "page_map",
+    "screenshot",
   ]),
-  unsupported_commands: Object.freeze(["screenshot"]),
+  unsupported_commands: Object.freeze([]),
   page_map: true,
 });
 
-const UNSUPPORTED_COMMANDS = new Set(["screenshot"]);
+const UNSUPPORTED_COMMANDS = new Set([]);
 const SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
 const RAW_PROVIDER_OUTPUT_KEYS = new Set([
   "raw",
@@ -55,6 +57,8 @@ const RAW_PROVIDER_OUTPUT_KEYS = new Set([
   "expiresAt",
 ]);
 const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot -i --urls -d 5";
+const SCREENSHOT_COMMAND =
+  'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"; agent-browser screenshot "$tmp" >/dev/null; base64 "$tmp"; rm -f "$tmp"';
 const PAGE_MAP_SOURCE = "agent-browser-snapshot";
 const INTERACTIVE_PAGE_MAP_ROLES = new Set([
   "button",
@@ -237,6 +241,10 @@ export class FirecrawlAdapter {
         timeout_ms: input.timeout_ms,
       });
       const output = normalizeExecuteOutput(raw, session);
+      let receiptOutput = command.evidence_kind === "screenshot"
+        ? summarizeScreenshotExecuteOutput(output)
+        : output;
+      let evidence = {};
       await recordProviderCall(context, "run_command", {
         ...providerSummary,
         response: executeResponseSummary(output),
@@ -252,7 +260,7 @@ export class FirecrawlAdapter {
             provider: this.name,
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
-            output,
+            output: receiptOutput,
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
@@ -268,20 +276,26 @@ export class FirecrawlAdapter {
         session.current_url = command.current_url;
       }
 
+      if (command.evidence_kind === "screenshot") {
+        const screenshot = await writeScreenshotEvidence(raw, session, context);
+        evidence = { screenshot };
+        receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
+      }
+
       const postcondition = await evaluateCommandPostcondition(
         this.#client,
         session,
         input,
         context,
         beforeState,
-        output,
+        receiptOutput,
       );
       if (!postcondition.ok) {
         if (postcondition.observation_failed) {
           return postconditionObservationFailedReceipt(
             "run_command",
             session,
-            output,
+            receiptOutput,
             postcondition,
             context,
           );
@@ -289,7 +303,7 @@ export class FirecrawlAdapter {
         return postconditionFailedReceipt(
           "run_command",
           session,
-          output,
+          receiptOutput,
           postcondition.result,
           context,
         );
@@ -302,7 +316,8 @@ export class FirecrawlAdapter {
           session_id: sessionId,
           provider: this.name,
           current_url: session.current_url,
-          output,
+          evidence,
+          output: receiptOutput,
         },
         context,
       );
@@ -751,6 +766,10 @@ function buildAgentBrowserCommand(input) {
     return { ok: true, code: PAGE_MAP_SNAPSHOT_COMMAND };
   }
 
+  if (command === "screenshot") {
+    return { ok: true, code: SCREENSHOT_COMMAND, evidence_kind: "screenshot" };
+  }
+
   if (command === "click") {
     if (!hasText(input.target)) return rejected("target is required for click.");
     return { ok: true, code: `agent-browser click ${shellQuote(input.target.trim())}` };
@@ -798,6 +817,45 @@ function normalizeExecuteOutput(raw, session) {
     result: raw?.result === undefined ? null : redactProviderValue(raw.result, session),
     exit_code: exitCode,
     killed: raw?.killed === true,
+  };
+}
+
+async function writeScreenshotEvidence(raw, session, context) {
+  const bytes = decodeScreenshotBytes(raw?.stdout);
+  const artifact = await writeEvidenceArtifact(context, {
+    kind: "screenshot",
+    name: "screenshot",
+    session_id: session.session_id,
+    content_type: "image/png",
+    data: bytes,
+    metadata: {
+      provider: "firecrawl",
+      source: "agent-browser-screenshot",
+    },
+  });
+  return { ...artifact, byte_length: bytes.byteLength };
+}
+
+function decodeScreenshotBytes(stdout) {
+  const base64 = typeof stdout === "string" ? stdout.replace(/\s+/g, "") : "";
+  if (base64 === "") {
+    throw new FirecrawlProviderError("Firecrawl screenshot output was empty.");
+  }
+
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.byteLength === 0) {
+    throw new FirecrawlProviderError("Firecrawl screenshot output was malformed.");
+  }
+  return bytes;
+}
+
+function summarizeScreenshotExecuteOutput(output, byteLength = null) {
+  return {
+    ...output,
+    stdout: byteLength === null
+      ? `[screenshot-output:${String(output.stdout ?? "").length}]`
+      : `[screenshot-bytes:${byteLength}]`,
+    result: null,
   };
 }
 

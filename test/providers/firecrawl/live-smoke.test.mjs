@@ -16,8 +16,21 @@ test(
       return;
     }
 
+    const evidenceWrites = [];
     const browsey = createBrowsey({ firecrawl: { apiKey } });
-    const context = { trace: false };
+    const context = {
+      trace: false,
+      artifact_store: {
+        async writeEvidenceArtifact(artifact) {
+          evidenceWrites.push(artifact);
+          return {
+            kind: "memory",
+            id: artifact.evidence_id,
+            content_type: artifact.content_type,
+          };
+        },
+      },
+    };
     let sessionId = null;
 
     try {
@@ -62,6 +75,20 @@ test(
         context,
       );
       assert.equal(inspect.ok, true);
+
+      const screenshot = await browsey.run_command(
+        {
+          session_id: sessionId,
+          command: "screenshot",
+          timeout_ms: 60000,
+        },
+        context,
+      );
+      assert.equal(screenshot.ok, true);
+      assert.equal(screenshot.evidence.screenshot.content_type, "image/png");
+      assert.equal(evidenceWrites.length, 1);
+      assert.equal(evidenceWrites[0].kind, "screenshot");
+      assert.equal(evidenceWrites[0].content_type, "image/png");
     } finally {
       if (sessionId) {
         const stopped = await browsey.stop_session(

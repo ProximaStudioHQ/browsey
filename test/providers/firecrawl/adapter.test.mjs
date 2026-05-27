@@ -636,7 +636,19 @@ test("run_command shell-quotes target and value arguments", async () => {
   });
 });
 
-test("run_command maps the narrowed supported command slice and keeps screenshot unsupported", async () => {
+test("run_command maps the narrowed supported command slice and writes screenshot evidence", async () => {
+  const screenshotBytes = Buffer.from("fake-png");
+  const evidenceWrites = [];
+  const artifactStore = {
+    async writeEvidenceArtifact(artifact) {
+      evidenceWrites.push(artifact);
+      return {
+        kind: "memory",
+        id: artifact.evidence_id,
+        content_type: artifact.content_type,
+      };
+    },
+  };
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
@@ -647,6 +659,12 @@ test("run_command maps the narrowed supported command slice and keeps screenshot
     createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, { exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: screenshotBytes.toString("base64"),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
   ]);
   const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
   const start = await adapter.start_session({}, { idFactory: ids() });
@@ -659,24 +677,39 @@ test("run_command maps the narrowed supported command slice and keeps screenshot
   await adapter.run_command({ session_id: start.session_id, command: "wait", timeout_ms: 1 });
   await adapter.run_command({ session_id: start.session_id, command: "inspect" });
   await adapter.run_command({ session_id: start.session_id, command: "scroll", value: "down 500" });
-  const screenshot = await adapter.run_command({ session_id: start.session_id, command: "screenshot" });
-
-  assert.deepEqual(
-    fetch.calls.slice(1).map((call) => JSON.parse(call.init.body).code),
-    [
-      "agent-browser snapshot",
-      "agent-browser click 'Buy'",
-      "agent-browser type 'Search' 'boots'",
-      "agent-browser press 'Enter'",
-      "agent-browser press 'Search' 'Enter'",
-      "agent-browser wait '1000'",
-      "agent-browser --json snapshot -i --urls -d 5",
-      "agent-browser scroll down 500",
-    ],
+  const screenshot = await adapter.run_command(
+    { session_id: start.session_id, command: "screenshot" },
+    {
+      artifact_store: artifactStore,
+      trace_id: "trc_screenshot",
+      action_id: "act_screenshot",
+      idFactory: ids(),
+    },
   );
+
+  const commands = fetch.calls.slice(1).map((call) => JSON.parse(call.init.body).code);
+  assert.deepEqual(commands.slice(0, 8), [
+    "agent-browser snapshot",
+    "agent-browser click 'Buy'",
+    "agent-browser type 'Search' 'boots'",
+    "agent-browser press 'Enter'",
+    "agent-browser press 'Search' 'Enter'",
+    "agent-browser wait '1000'",
+    "agent-browser --json snapshot -i --urls -d 5",
+    "agent-browser scroll down 500",
+  ]);
+  assert.match(commands[8], /agent-browser screenshot "\$tmp"/);
   assert.equal(JSON.parse(fetch.calls[6].init.body).timeout, 1);
-  assert.equal(screenshot.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(fetch.calls.length, 9);
+  assert.equal(screenshot.ok, true);
+  assert.equal(screenshot.evidence.screenshot.kind, "screenshot");
+  assert.equal(screenshot.evidence.screenshot.content_type, "image/png");
+  assert.equal(screenshot.evidence.screenshot.byte_length, screenshotBytes.byteLength);
+  assert.equal(screenshot.output.stdout, `[screenshot-bytes:${screenshotBytes.byteLength}]`);
+  assert.equal(evidenceWrites.length, 1);
+  assert.equal(evidenceWrites[0].kind, "screenshot");
+  assert.equal(evidenceWrites[0].content_type, "image/png");
+  assert.equal(Buffer.from(evidenceWrites[0].data).toString("utf8"), "fake-png");
+  assert.equal(fetch.calls.length, 10);
   assertNoProviderSecrets(screenshot);
 });
 
@@ -1078,8 +1111,9 @@ test("session-bound run_prompt returns unsupported without network calls", async
       "wait",
       "inspect",
       "page_map",
+      "screenshot",
     ],
-    unsupported_commands: ["screenshot"],
+    unsupported_commands: [],
     page_map: true,
   });
   assertNoProviderSecrets(prompt);
