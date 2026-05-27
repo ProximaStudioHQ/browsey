@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import { createBrowsey } from "browsey";
+
+const RUN_LIVE = process.env.BROWSEY_FIRECRAWL_E2E === "1";
+
+test(
+  "live Firecrawl smoke starts, navigates, and stops a Browser Sandbox session",
+  { skip: RUN_LIVE ? false : "set BROWSEY_FIRECRAWL_E2E=1 to run live" },
+  async (t) => {
+    const apiKey = await firecrawlApiKey();
+    if (!apiKey) {
+      t.skip("FIRECRAWL_API_KEY is required for live Firecrawl smoke");
+      return;
+    }
+
+    const browsey = createBrowsey({ firecrawl: { apiKey } });
+    const context = { trace: false };
+    let sessionId = null;
+
+    try {
+      const start = await browsey.start_session(
+        { live_view: false, timeout_ms: 60000 },
+        context,
+      );
+      assert.equal(start.ok, true);
+      assert.equal(start.provider, "firecrawl");
+      sessionId = start.session_id;
+
+      const navigate = await browsey.run_command(
+        {
+          session_id: sessionId,
+          command: "navigate",
+          url: "https://example.com/",
+          postcondition: { kind: "url_contains", text: "example.com" },
+          timeout_ms: 60000,
+        },
+        context,
+      );
+      assert.equal(navigate.ok, true);
+      assert.equal(navigate.current_url, "https://example.com/");
+    } finally {
+      if (sessionId) {
+        const stopped = await browsey.stop_session(
+          { session_id: sessionId, timeout_ms: 60000 },
+          context,
+        );
+        assert.equal(stopped.ok, true);
+      }
+    }
+  },
+);
+
+async function firecrawlApiKey() {
+  if (process.env.FIRECRAWL_API_KEY) return process.env.FIRECRAWL_API_KEY;
+
+  try {
+    const env = await readFile(".env", "utf8");
+    for (const line of env.split(/\r?\n/)) {
+      const match = line.match(/^\s*FIRECRAWL_API_KEY\s*=\s*(.+?)\s*$/);
+      if (!match) continue;
+      return match[1].replace(/^['"]|['"]$/g, "");
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
