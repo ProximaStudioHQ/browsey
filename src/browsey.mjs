@@ -11,6 +11,10 @@ import {
   recordTraceEvent,
 } from "./core/traces.mjs";
 import { createFirecrawlAdapter } from "./providers/firecrawl/adapter.mjs";
+import {
+  assertProviderAdapter,
+  enforceProviderReceiptBoundary,
+} from "./providers/provider.mjs";
 
 export function createBrowsey(options = {}) {
   const adapter = options.adapter ?? createFirecrawlAdapter(options.firecrawl ?? options);
@@ -21,10 +25,7 @@ export class BrowseyClient {
   #adapter;
 
   constructor(adapter) {
-    if (!adapter || typeof adapter !== "object") {
-      throw new TypeError("BrowseyClient requires a provider adapter.");
-    }
-    this.#adapter = adapter;
+    this.#adapter = assertProviderAdapter(adapter);
   }
 
   capabilities() {
@@ -33,9 +34,15 @@ export class BrowseyClient {
 
   async start_session(input = {}, context = {}) {
     const traceContext = createTraceContext(context);
-    const validation = validateStartSessionInput(input, traceContext);
+    const validation = validateStartSessionInput(input, traceContext, {
+      provider: this.#adapter.name,
+    });
     const receipt = validation.ok
-      ? await this.#adapter.start_session(validation.input, traceContext)
+      ? enforceProviderReceiptBoundary(
+          "start_session",
+          await this.#adapter.start_session(validation.input, traceContext),
+          traceContext,
+        )
       : validation.receipt;
     await traceFinal(traceContext, TRACE_EVENT.SESSION_START, "start_session", input, receipt);
     return receipt;
@@ -47,7 +54,11 @@ export class BrowseyClient {
 
     const validation = validateRunPromptInput(input, traceContext);
     const receipt = validation.ok
-      ? await this.#adapter.run_prompt(validation.input, traceContext)
+      ? enforceProviderReceiptBoundary(
+          "run_prompt",
+          await this.#adapter.run_prompt(validation.input, traceContext),
+          traceContext,
+        )
       : validation.receipt;
     await traceFinal(traceContext, TRACE_EVENT.PROMPT_END, "run_prompt", input, receipt);
     return receipt;
@@ -71,7 +82,11 @@ export class BrowseyClient {
     }
 
     await traceStart(traceContext, TRACE_EVENT.COMMAND_START, "run_command", input);
-    const receipt = await this.#adapter.run_command(validation.input, traceContext);
+    const receipt = enforceProviderReceiptBoundary(
+      "run_command",
+      await this.#adapter.run_command(validation.input, traceContext),
+      traceContext,
+    );
     await traceFinal(traceContext, TRACE_EVENT.COMMAND_END, "run_command", input, receipt);
     return receipt;
   }
@@ -80,7 +95,11 @@ export class BrowseyClient {
     const traceContext = createTraceContext(context);
     const validation = validatePageMapInput(input, traceContext);
     const receipt = validation.ok
-      ? await this.#adapter.page_map(validation.input, traceContext)
+      ? enforceProviderReceiptBoundary(
+          "page_map",
+          await this.#adapter.page_map(validation.input, traceContext),
+          traceContext,
+        )
       : validation.receipt;
     await traceFinal(traceContext, TRACE_EVENT.PAGE_MAP, "page_map", input, receipt);
     return receipt;
@@ -90,7 +109,11 @@ export class BrowseyClient {
     const traceContext = createTraceContext(context);
     const validation = validateStopSessionInput(input, traceContext);
     const receipt = validation.ok
-      ? await this.#adapter.stop_session(validation.input, traceContext)
+      ? enforceProviderReceiptBoundary(
+          "stop_session",
+          await this.#adapter.stop_session(validation.input, traceContext),
+          traceContext,
+        )
       : validation.receipt;
     await traceFinal(traceContext, TRACE_EVENT.SESSION_STOP, "stop_session", input, receipt);
     return receipt;

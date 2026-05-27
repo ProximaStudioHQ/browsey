@@ -809,7 +809,17 @@ function normalizePageMap(raw, output, session, options) {
 
 function isInteractivePageMapEntry(entry) {
   const role = firstString(entry.raw.role, entry.role);
-  return role ? INTERACTIVE_PAGE_MAP_ROLES.has(role.toLowerCase()) : false;
+  return role
+    ? INTERACTIVE_PAGE_MAP_ROLES.has(role.toLowerCase()) && isVisiblePageMapEntry(entry.raw)
+    : false;
+}
+
+function isVisiblePageMapEntry(raw) {
+  const hidden = firstBoolean(raw.hidden, raw.isHidden, raw.ariaHidden, raw["aria-hidden"]);
+  if (hidden === true) return false;
+
+  const visible = firstBoolean(raw.visible, raw.isVisible);
+  return visible ?? true;
 }
 
 function extractAgentBrowserSnapshotPayload(raw, output) {

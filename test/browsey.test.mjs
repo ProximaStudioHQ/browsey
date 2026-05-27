@@ -15,6 +15,7 @@ function ids() {
 function createFakeAdapter() {
   const calls = [];
   const adapter = {
+    name: "fake",
     calls,
     capabilities() {
       return { provider: "fake" };
@@ -46,15 +47,65 @@ function createFakeAdapter() {
 function createReceiptAdapter() {
   const calls = [];
   const adapter = {
+    name: "fake",
     calls,
     capabilities() {
       return { provider: "fake" };
+    },
+    async start_session(input, context) {
+      calls.push(["start_session", input]);
+      return createReceipt(
+        {
+          operation: "start_session",
+          ok: true,
+          session_id: "bsn_1",
+          provider: "fake",
+        },
+        context,
+      );
+    },
+    async run_prompt(input, context) {
+      calls.push(["run_prompt", input]);
+      return createReceipt(
+        {
+          operation: "run_prompt",
+          ok: true,
+          session_id: input.session_id,
+          provider: "fake",
+        },
+        context,
+      );
     },
     async run_command(input, context) {
       calls.push(["run_command", input]);
       return createReceipt(
         {
           operation: "run_command",
+          ok: true,
+          session_id: input.session_id,
+          provider: "fake",
+        },
+        context,
+      );
+    },
+    async page_map(input, context) {
+      calls.push(["page_map", input]);
+      return createReceipt(
+        {
+          operation: "page_map",
+          ok: true,
+          session_id: input.session_id,
+          provider: "fake",
+          page_map: { source: "fake", elements: [] },
+        },
+        context,
+      );
+    },
+    async stop_session(input, context) {
+      calls.push(["stop_session", input]);
+      return createReceipt(
+        {
+          operation: "stop_session",
           ok: true,
           session_id: input.session_id,
           provider: "fake",
@@ -98,10 +149,10 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   await browsey.stop_session({ session_id: "bsn_1" }, context);
 
   assert.deepEqual(adapter.calls, [
-    [
-      "start_session",
-      {
-        provider: "firecrawl",
+        [
+          "start_session",
+          {
+        provider: "fake",
         url: null,
         profile_key: null,
         viewport: { width: 1440, height: 1024 },
@@ -146,6 +197,20 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   ]);
 });
 
+test("createBrowsey requires the full provider adapter contract", () => {
+  assert.throws(
+    () => createBrowsey({ adapter: { name: "incomplete", capabilities() {} } }),
+    /Provider adapter is missing method: start_session/,
+  );
+});
+
+test("createBrowsey requires provider adapters to name themselves", () => {
+  assert.throws(
+    () => createBrowsey({ adapter: { capabilities() {} } }),
+    /Provider adapter is missing name/,
+  );
+});
+
 test("createBrowsey validates public input before provider calls", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
@@ -177,6 +242,7 @@ test("createBrowsey rejects unsupported public providers before provider calls",
 
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.match(receipt.error.message, /Only fake is supported/);
   assert.deepEqual(adapter.calls, []);
 });
 
@@ -219,7 +285,59 @@ test("package exports expose Browsey's public entrypoints", async () => {
   assert.equal(typeof core.evaluatePostcondition, "function");
   assert.equal(typeof core.writeEvidenceArtifact, "function");
   assert.equal(typeof core.validateRunCommandInput, "function");
+  assert.equal(typeof providers.assertProviderAdapter, "function");
   assert.equal(typeof providers.firecrawl.createFirecrawlAdapter, "function");
+});
+
+test("createBrowsey strips raw provider objects from adapter receipts", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) =>
+    createReceipt(
+      {
+        operation: "run_command",
+        ok: true,
+        session_id: input.session_id,
+        provider: "fake",
+        output: {
+          stdout: "done",
+          providerResponse: {
+            id: "fc_raw_session",
+            cdpUrl: "wss://cdp.firecrawl.test/raw",
+          },
+        },
+        session: {
+          session_id: input.session_id,
+          provider: "fake",
+          status: "running",
+          live_view_url: "https://safe.example/view",
+          providerSession: {
+            id: "fc_raw_session",
+            interactiveLiveViewUrl: "https://live.firecrawl.test/interactive",
+          },
+        },
+        raw_provider: {
+          id: "fc_raw_session",
+          cdpUrl: "wss://cdp.firecrawl.test/raw",
+        },
+      },
+      context,
+    );
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.run_command(
+    { session_id: "bsn_1", command: "observe" },
+    { artifact_root: await tempArtifactRoot() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.raw_provider, undefined);
+  assert.equal(receipt.output.providerResponse, undefined);
+  assert.equal(receipt.session.providerSession, undefined);
+  assert.equal(receipt.session.live_view_url, "https://safe.example/view");
+  assert.doesNotMatch(
+    JSON.stringify(receipt),
+    /fc_raw_session|cdp\.firecrawl|live\.firecrawl\.test/,
+  );
 });
 
 test("createBrowsey records command traces under the artifact root", async () => {

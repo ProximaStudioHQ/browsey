@@ -8,18 +8,19 @@ import {
 
 const FIRECRAWL_PROVIDER = "firecrawl";
 
-export function validateStartSessionInput(input = {}, context = {}) {
+export function validateStartSessionInput(input = {}, context = {}, options = {}) {
   const object = requirePlainObject("start_session", input, context);
   if (!object.ok) return object;
 
-  const provider = input.provider ?? FIRECRAWL_PROVIDER;
+  const expectedProvider = options.provider ?? FIRECRAWL_PROVIDER;
+  const provider = input.provider ?? expectedProvider;
   if (typeof provider !== "string" || provider.trim() === "") {
     return invalid("start_session", "provider must be a non-empty string.", context);
   }
-  if (provider !== FIRECRAWL_PROVIDER) {
+  if (provider !== expectedProvider) {
     return unsupported(
       "start_session",
-      `Only firecrawl is supported in Browsey v0. Received: ${provider}`,
+      `Only ${expectedProvider} is supported by this Browsey client. Received: ${provider}`,
       context,
     );
   }

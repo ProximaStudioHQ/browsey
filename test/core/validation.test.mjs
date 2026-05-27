@@ -57,6 +57,23 @@ test("returns unsupported_capability for unsupported providers", () => {
   assert.match(result.receipt.error.message, /Only firecrawl is supported/);
 });
 
+test("validates start_session against an explicit active provider", () => {
+  const accepted = validateStartSessionInput({}, {}, { provider: "fake" });
+
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.input.provider, "fake");
+
+  const rejected = validateStartSessionInput(
+    { provider: "firecrawl" },
+    { idFactory: ids },
+    { provider: "fake" },
+  );
+
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.match(rejected.receipt.error.message, /Only fake is supported/);
+});
+
 test("validates session-bound run_prompt inputs", () => {
   assert.equal(
     validateRunPromptInput({
