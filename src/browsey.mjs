@@ -5,6 +5,7 @@ import {
   validateStartSessionInput,
   validateStopSessionInput,
 } from "./core/validation.mjs";
+import { isChallengeLabel } from "./core/labels.mjs";
 import {
   TRACE_EVENT,
   createTraceContext,
@@ -131,6 +132,14 @@ async function traceFinal(context, type, operation, input, receipt) {
     input,
     receipt,
   });
+  if (isChallengeReceipt(receipt)) {
+    await safeRecordTraceEvent(context, {
+      type: TRACE_EVENT.CHALLENGE_DETECTED,
+      operation,
+      input,
+      receipt,
+    });
+  }
 }
 
 async function safeRecordTraceEvent(context, fields) {
@@ -139,4 +148,12 @@ async function safeRecordTraceEvent(context, fields) {
   } catch (error) {
     if (context.trace?.strict === true) throw error;
   }
+}
+
+function isChallengeReceipt(receipt) {
+  return Boolean(
+    receipt?.challenge ||
+      receipt?.human_required ||
+      (typeof receipt?.label === "string" && isChallengeLabel(receipt.label)),
+  );
 }

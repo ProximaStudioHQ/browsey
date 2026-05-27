@@ -25,6 +25,7 @@ export const TRACE_EVENT = Object.freeze({
   COMMAND_END: "command.end",
   PAGE_MAP: "page_map",
   POSTCONDITION: "postcondition",
+  CHALLENGE_DETECTED: "challenge.detected",
   PROVIDER_CALL: "provider.call",
   PROVIDER_ERROR: "provider.error",
 });
@@ -55,6 +56,7 @@ export async function recordTraceEvent(context = {}, fields = {}) {
     ok: fields.receipt?.ok ?? fields.ok ?? null,
     status: fields.receipt?.status ?? fields.status ?? null,
     label: fields.receipt?.label ?? fields.label ?? null,
+    challenge: challengeSummary(fields.receipt),
     evidence_paths: evidencePaths(fields.receipt),
   };
 
@@ -110,6 +112,11 @@ function evidencePaths(receipt) {
   return Object.values(receipt.evidence)
     .flat()
     .filter((value) => typeof value === "string");
+}
+
+function challengeSummary(receipt) {
+  if (!receipt?.challenge || typeof receipt.challenge !== "object") return null;
+  return redactTraceValue(receipt.challenge);
 }
 
 function traceTimestamp(context) {

@@ -5,7 +5,12 @@ import path from "node:path";
 import test from "node:test";
 
 import { createBrowsey } from "browsey";
-import { LABEL, createReceipt, traceFilePath } from "browsey/core";
+import {
+  LABEL,
+  createChallengeReceipt,
+  createReceipt,
+  traceFilePath,
+} from "browsey/core";
 
 function ids() {
   let next = 0;
@@ -149,9 +154,9 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   await browsey.stop_session({ session_id: "bsn_1" }, context);
 
   assert.deepEqual(adapter.calls, [
-        [
-          "start_session",
-          {
+    [
+      "start_session",
+      {
         provider: "fake",
         url: null,
         profile_key: null,
@@ -425,6 +430,52 @@ test("createBrowsey can write traces through an injected artifact store", async 
   assert.equal(writes[0].event.timestamp, "2026-05-25T00:00:00.000Z");
   assert.equal(writes[0].event.input.target, "Continue");
   assert.equal(writes[1].event.provider, "fake");
+});
+
+test("createBrowsey records challenge detected traces", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) =>
+    createChallengeReceipt(
+      "run_command",
+      LABEL.CAPTCHA_REQUIRED,
+      "Captcha or bot challenge detected",
+      { session_id: input.session_id, provider: "fake" },
+      context,
+    );
+  const browsey = createBrowsey({ adapter });
+  const writes = [];
+  const artifactStore = {
+    async appendTraceEvent(traceId, event) {
+      writes.push({ traceId, event });
+    },
+  };
+
+  const receipt = await browsey.run_command(
+    {
+      session_id: "bsn_1",
+      command: "click",
+      target: "Continue",
+    },
+    {
+      artifact_store: artifactStore,
+      idFactory: ids(),
+      now: () => "2026-05-27T19:45:00.000Z",
+    },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.CAPTCHA_REQUIRED);
+  assert.deepEqual(
+    writes.map((write) => write.event.type),
+    ["command.start", "command.end", "challenge.detected"],
+  );
+  assert.equal(writes[2].traceId, receipt.trace_id);
+  assert.equal(writes[2].event.operation, "run_command");
+  assert.equal(writes[2].event.label, LABEL.CAPTCHA_REQUIRED);
+  assert.deepEqual(writes[2].event.challenge, {
+    label: LABEL.CAPTCHA_REQUIRED,
+    description: "Captcha or bot challenge detected",
+  });
 });
 
 test("trace write failures do not fail browser operations by default", async () => {
