@@ -57,6 +57,13 @@ test("returns unsupported_capability for unsupported providers", () => {
   assert.match(result.receipt.error.message, /Only firecrawl is supported/);
 });
 
+test("leaves start_session viewport unset unless the caller asks for it", () => {
+  const result = validateStartSessionInput({});
+
+  assert.equal(result.ok, true);
+  assert.equal(result.input.viewport, null);
+});
+
 test("validates start_session against an explicit active provider", () => {
   const accepted = validateStartSessionInput({}, {}, { provider: "fake" });
 

@@ -281,7 +281,7 @@ function normalizeUrl(value, { required }) {
 
 function normalizeViewport(value) {
   if (value === undefined || value === null) {
-    return { ok: true, value: { width: 1440, height: 1024 } };
+    return { ok: true, value: null };
   }
 
   if (!isPlainObject(value)) {

@@ -49,6 +49,27 @@ function createFakeAdapter() {
   return adapter;
 }
 
+function createJsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => "application/json" },
+    async json() {
+      return body;
+    },
+  };
+}
+
+function createFetch(responses = []) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return responses.shift() ?? createJsonResponse(200, {});
+  };
+  fetch.calls = calls;
+  return fetch;
+}
+
 function createReceiptAdapter() {
   const calls = [];
   const adapter = {
@@ -160,7 +181,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
         provider: "fake",
         url: null,
         profile_key: null,
-        viewport: { width: 1440, height: 1024 },
+        viewport: null,
         live_view: false,
         timeout_ms: 60000,
         metadata: { task: "smoke" },
@@ -200,6 +221,32 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
       },
     ],
   ]);
+});
+
+test("createBrowsey default Firecrawl start_session does not request viewport", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      liveViewUrl: "https://live.firecrawl.test/view",
+    }),
+  ]);
+  const browsey = createBrowsey({
+    firecrawl: {
+      apiKey: "fc_test_secret",
+      fetch,
+      baseUrl: "https://api.firecrawl.test",
+    },
+  });
+
+  const receipt = await browsey.start_session({}, { trace: false, idFactory: ids() });
+
+  assert.equal(receipt.ok, true);
+  assert.equal(fetch.calls.length, 1);
+  assert.deepEqual(JSON.parse(fetch.calls[0].init.body), {
+    ttl: 600,
+    activityTtl: 300,
+    streamWebView: true,
+  });
 });
 
 test("createBrowsey requires the full provider adapter contract", () => {
