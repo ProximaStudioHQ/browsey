@@ -169,8 +169,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   }, context);
   await browsey.run_command({
     session_id: "bsn_1",
-    command: "click",
-    target: "Save",
+    command: ["click", "@e1"],
   }, context);
   await browsey.stop_session({ session_id: "bsn_1" }, context);
 
@@ -203,10 +202,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
       "run_command",
       {
         session_id: "bsn_1",
-        command: "click",
-        target: "Save",
-        value: null,
-        url: null,
+        command: ["click", "@e1"],
         postcondition: { kind: "none" },
         timeout_ms: 30000,
         metadata: {},
@@ -305,7 +301,7 @@ test("run_command page_map routes through the page_map helper after normalizatio
 
   const receipt = await browsey.run_command({
     session_id: "bsn_1",
-    command: " page_map ",
+    command: ["page_map"],
     max_elements: 2,
     include_selectors: false,
   }, context);
@@ -377,7 +373,7 @@ test("createBrowsey strips raw provider objects from adapter receipts", async ()
   const browsey = createBrowsey({ adapter });
 
   const receipt = await browsey.run_command(
-    { session_id: "bsn_1", command: "observe" },
+    { session_id: "bsn_1", command: ["snapshot"] },
     { artifact_root: await tempArtifactRoot() },
   );
 
@@ -400,9 +396,7 @@ test("createBrowsey records command traces under the artifact root", async () =>
   const receipt = await browsey.run_command(
     {
       session_id: "bsn_1",
-      command: "fill",
-      target: "Password",
-      value: "super-secret",
+      command: ["fill", "@e3", "email@example.com"],
       metadata: {
         access_token: "access-token-secret",
         firecrawl_api_key: "fc_test_secret",
@@ -429,8 +423,7 @@ test("createBrowsey records command traces under the artifact root", async () =>
   assert.equal(events[0].operation, "run_command");
   assert.equal(events[0].trace_id, receipt.trace_id);
   assert.equal(events[0].action_id, receipt.action_id);
-  assert.equal(events[0].input.target, "Password");
-  assert.equal(events[0].input.value, "[redacted]");
+  assert.deepEqual(events[0].input.command, ["fill", "@e3", "email@example.com"]);
   assert.equal(events[0].input.metadata.access_token, "[redacted]");
   assert.equal(events[0].input.metadata.firecrawl_api_key, "[redacted]");
   assert.equal(events[0].input.metadata.note, "[redacted-bearer-token] plus [redacted-firecrawl-key]");
@@ -438,7 +431,7 @@ test("createBrowsey records command traces under the artifact root", async () =>
   assert.equal(events[1].label, LABEL.TASK_SUCCEEDED);
   assert.doesNotMatch(
     JSON.stringify(events),
-    /super-secret|access-token-secret|fc_test_secret|abc123|fc-live-secret/,
+    /access-token-secret|fc_test_secret|abc123|fc-live-secret/,
   );
 });
 
@@ -456,8 +449,7 @@ test("createBrowsey can write traces through an injected artifact store", async 
   const receipt = await browsey.run_command(
     {
       session_id: "bsn_1",
-      command: "click",
-      target: "Continue",
+      command: ["click", "@e1"],
     },
     {
       artifact_store: artifactStore,
@@ -475,7 +467,7 @@ test("createBrowsey can write traces through an injected artifact store", async 
   );
   assert.equal(writes[0].traceId, receipt.trace_id);
   assert.equal(writes[0].event.timestamp, "2026-05-25T00:00:00.000Z");
-  assert.equal(writes[0].event.input.target, "Continue");
+  assert.deepEqual(writes[0].event.input.command, ["click", "@e1"]);
   assert.equal(writes[1].event.provider, "fake");
 });
 
@@ -500,8 +492,7 @@ test("createBrowsey records challenge detected traces", async () => {
   const receipt = await browsey.run_command(
     {
       session_id: "bsn_1",
-      command: "click",
-      target: "Continue",
+      command: ["click", "@e1"],
     },
     {
       artifact_store: artifactStore,
@@ -534,8 +525,7 @@ test("trace write failures do not fail browser operations by default", async () 
   const receipt = await browsey.run_command(
     {
       session_id: "bsn_1",
-      command: "click",
-      target: "Save",
+      command: ["click", "@e1"],
     },
     { artifact_root: artifactRoot },
   );

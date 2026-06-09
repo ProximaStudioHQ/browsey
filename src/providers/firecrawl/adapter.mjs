@@ -13,31 +13,16 @@ import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
 import { TRACE_EVENT, recordTraceEvent } from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
+import { denyFilterCommand } from "../../core/commands.mjs";
 import { createFirecrawlClient } from "./client.mjs";
 import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
 
 const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
   ...DEFAULT_FIRECRAWL_CAPABILITIES,
-  command: "partial",
-  supported_commands: Object.freeze([
-    "navigate",
-    "observe",
-    "click",
-    "fill",
-    "type",
-    "press",
-    "scroll",
-    "wait",
-    "inspect",
-    "page_map",
-    "screenshot",
-  ]),
-  unsupported_commands: Object.freeze([]),
+  command: "raw_passthrough",
   page_map: true,
 });
 
-const UNSUPPORTED_COMMANDS = new Set([]);
-const SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
 const RAW_PROVIDER_OUTPUT_KEYS = new Set([
   "raw",
   "rawProvider",
@@ -186,7 +171,7 @@ export class FirecrawlAdapter {
   }
 
   async run_command(input = {}, context = {}) {
-    if (input.command === "page_map") {
+    if (commandVerb(input.command) === "page_map") {
       return this.page_map(input, context);
     }
 
@@ -197,16 +182,17 @@ export class FirecrawlAdapter {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
-    const command = buildAgentBrowserCommand(input);
-    if (!command.ok) {
-      if (command.unsupported) return unsupported("run_command", sessionId, context);
+    const denied = denyFilterCommand(input.command);
+    if (!denied.ok) {
       return createCommandRejectedReceipt(
         "run_command",
-        command.message,
+        denied.message,
         { session_id: sessionId, provider: this.name },
         context,
       );
     }
+
+    const command = buildExecuteCode(input.command);
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.execute",
@@ -272,8 +258,9 @@ export class FirecrawlAdapter {
         );
       }
 
-      if (input.command === "navigate") {
-        session.current_url = command.current_url;
+      if (command.verb === "open") {
+        const openedUrl = parseOpenUrl(input.command);
+        if (openedUrl) session.current_url = openedUrl;
       }
 
       if (command.evidence_kind === "screenshot") {
@@ -718,15 +705,6 @@ function providerErrorReceipt(operation, error, options, context) {
   );
 }
 
-function unsupported(operation, sessionId, context) {
-  return createUnsupportedCapabilityReceipt(
-    operation,
-    `${operation} is not implemented for Firecrawl Browser Sandbox in this slice.`,
-    { session_id: sessionId, provider: "firecrawl" },
-    context,
-  );
-}
-
 function sessionExpiredReceipt(operation, sessionId, context) {
   return createErrorReceipt(
     operation,
@@ -741,72 +719,34 @@ function sessionExpiredReceipt(operation, sessionId, context) {
   );
 }
 
-function buildAgentBrowserCommand(input) {
-  const command = input.command;
+function commandVerb(command) {
+  return Array.isArray(command) && typeof command[0] === "string"
+    ? command[0].toLowerCase()
+    : null;
+}
 
-  if (UNSUPPORTED_COMMANDS.has(command)) {
-    return { ok: false, unsupported: true };
+function buildExecuteCode(command) {
+  const verb = commandVerb(command);
+
+  if (verb === "screenshot") {
+    return { code: SCREENSHOT_COMMAND, verb, evidence_kind: "screenshot" };
   }
 
-  if (command === "navigate") {
-    const url = normalizedHttpUrl(input.url);
-    if (!url) return rejected("url is required for navigate.");
-    return {
-      ok: true,
-      code: `agent-browser open ${shellQuote(url)}`,
-      current_url: url,
-    };
-  }
+  return { code: `agent-browser ${command.map(shellQuote).join(" ")}`, verb };
+}
 
-  if (command === "observe") {
-    return { ok: true, code: "agent-browser snapshot" };
+function parseOpenUrl(command) {
+  const token = command[1];
+  if (!hasText(token)) return null;
+  try {
+    return new URL(token).href;
+  } catch {
+    return null;
   }
+}
 
-  if (command === "inspect") {
-    return { ok: true, code: PAGE_MAP_SNAPSHOT_COMMAND };
-  }
-
-  if (command === "screenshot") {
-    return { ok: true, code: SCREENSHOT_COMMAND, evidence_kind: "screenshot" };
-  }
-
-  if (command === "click") {
-    if (!hasText(input.target)) return rejected("target is required for click.");
-    return { ok: true, code: `agent-browser click ${shellQuote(input.target.trim())}` };
-  }
-
-  if (command === "fill" || command === "type") {
-    if (!hasText(input.target)) return rejected(`target is required for ${command}.`);
-    if (!hasText(input.value)) return rejected(`value is required for ${command}.`);
-    return {
-      ok: true,
-      code: `agent-browser ${command} ${shellQuote(input.target.trim())} ${shellQuote(input.value.trim())}`,
-    };
-  }
-
-  if (command === "press") {
-    if (!hasText(input.value)) return rejected("value is required for press.");
-    if (hasText(input.target)) {
-      return {
-        ok: true,
-        code: `agent-browser press ${shellQuote(input.target.trim())} ${shellQuote(input.value.trim())}`,
-      };
-    }
-    return { ok: true, code: `agent-browser press ${shellQuote(input.value.trim())}` };
-  }
-
-  if (command === "wait") {
-    const waitTarget = hasText(input.value) ? input.value.trim() : "1000";
-    return { ok: true, code: `agent-browser wait ${shellQuote(waitTarget)}` };
-  }
-
-  if (command === "scroll") {
-    const scroll = normalizeScrollCommand(input.value);
-    if (!scroll.ok) return rejected(scroll.message);
-    return { ok: true, code: `agent-browser scroll ${scroll.args.join(" ")}` };
-  }
-
-  return rejected(`Command is not allowlisted: ${String(command)}`);
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
 }
 
 function normalizeExecuteOutput(raw, session) {
@@ -1088,44 +1028,8 @@ function isPlainObject(value) {
   return Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function normalizedHttpUrl(value) {
-  if (!hasText(value)) return null;
-  try {
-    const url = new URL(value.trim());
-    if (!["http:", "https:"].includes(url.protocol)) return null;
-    return url.href;
-  } catch {
-    return null;
-  }
-}
-
-function normalizeScrollCommand(value) {
-  const parts = (hasText(value) ? value.trim() : "down").split(/\s+/);
-  if (parts.length > 2 || !SCROLL_DIRECTIONS.has(parts[0])) {
-    return {
-      ok: false,
-      message: "scroll value must be up, down, left, right, or direction plus pixels.",
-    };
-  }
-
-  if (parts.length === 1) {
-    return { ok: true, args: [parts[0]] };
-  }
-
-  const pixels = Number(parts[1]);
-  if (!Number.isInteger(pixels) || pixels < 1 || pixels > 10000) {
-    return { ok: false, message: "scroll pixels must be an integer from 1 to 10000." };
-  }
-
-  return { ok: true, args: [parts[0], String(pixels)] };
-}
-
 function hasText(value) {
   return typeof value === "string" && value.trim() !== "";
-}
-
-function shellQuote(value) {
-  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
 }
 
 function redactProviderValue(value, session) {
@@ -1162,10 +1066,6 @@ function redactProviderString(value, session) {
   return redacted
     .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
     .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
-}
-
-function rejected(message) {
-  return { ok: false, message };
 }
 
 function unsupportedStartSessionOption(input, context) {

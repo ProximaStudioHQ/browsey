@@ -45,8 +45,7 @@ test(
       const navigate = await browsey.run_command(
         {
           session_id: sessionId,
-          command: "navigate",
-          url: "https://example.com/",
+          command: ["open", "https://example.com/"],
           postcondition: { kind: "url_contains", text: "example.com" },
           timeout_ms: 60000,
         },
@@ -58,28 +57,27 @@ test(
       const scroll = await browsey.run_command(
         {
           session_id: sessionId,
-          command: "scroll",
-          value: "down 500",
+          command: ["scroll", "down", "500"],
           timeout_ms: 60000,
         },
         context,
       );
       assert.equal(scroll.ok, true);
 
-      const inspect = await browsey.run_command(
+      const url = await browsey.run_command(
         {
           session_id: sessionId,
-          command: "inspect",
+          command: ["get", "url"],
           timeout_ms: 60000,
         },
         context,
       );
-      assert.equal(inspect.ok, true);
+      assert.equal(url.ok, true);
 
       const screenshot = await browsey.run_command(
         {
           session_id: sessionId,
-          command: "screenshot",
+          command: ["screenshot"],
           timeout_ms: 60000,
         },
         context,

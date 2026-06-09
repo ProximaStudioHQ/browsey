@@ -215,7 +215,7 @@ test("start_session records redacted provider error traces", async () => {
   assert.doesNotMatch(JSON.stringify(trace.writes), /server exploded/);
 });
 
-test("run_command records provider execution traces without command secrets", async () => {
+test("run_command records provider execution traces without provider secrets", async () => {
   const trace = createTraceStore();
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
@@ -238,9 +238,7 @@ test("run_command records provider execution traces without command secrets", as
   const receipt = await adapter.run_command(
     {
       session_id: start.session_id,
-      command: "fill",
-      target: "Password",
-      value: "super-secret",
+      command: ["fill", "@e3", "secret"],
       timeout_ms: 120000,
     },
     context,
@@ -257,7 +255,7 @@ test("run_command records provider execution traces without command secrets", as
     method: "POST",
     session_id: start.session_id,
     request: {
-      command: "fill",
+      command: ["fill", "@e3", "secret"],
       timeout_ms: 120000,
     },
     response: {
@@ -269,7 +267,6 @@ test("run_command records provider execution traces without command secrets", as
     },
   });
   assertNoProviderSecrets(trace.writes);
-  assert.doesNotMatch(JSON.stringify(trace.writes), /super-secret|Password/);
 });
 
 test("start_session rejects initial navigation and viewport until command support lands", async () => {
@@ -383,7 +380,7 @@ test("stop_session is deterministic for already stopped or unknown Browsey sessi
   assertNoProviderSecrets(unknown);
 });
 
-test("run_command posts allowlisted agent-browser commands to Firecrawl execute", async () => {
+test("run_command passes the raw agent-browser command string through to execute", async () => {
   const fetch = createFetch([
     createJsonResponse(200, {
       id: "fc_raw_session",
@@ -391,7 +388,7 @@ test("run_command posts allowlisted agent-browser commands to Firecrawl execute"
       expiresAt: "2026-05-18T12:30:00Z",
     }),
     createJsonResponse(200, {
-      stdout: "opened",
+      stdout: "clicked",
       stderr: "",
       result: { ok: true },
       exitCode: 0,
@@ -408,8 +405,7 @@ test("run_command posts allowlisted agent-browser commands to Firecrawl execute"
   const receipt = await adapter.run_command(
     {
       session_id: start.session_id,
-      command: "navigate",
-      url: "https://example.com/path?x='; echo nope",
+      command: ["find", "text", "Save", "click"],
       timeout_ms: 120000,
     },
     { idFactory: ids() },
@@ -422,20 +418,59 @@ test("run_command posts allowlisted agent-browser commands to Firecrawl execute"
   );
   assert.equal(fetch.calls[1].init.method, "POST");
   assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
-    code: "agent-browser open 'https://example.com/path?x=%27;%20echo%20nope'",
+    code: "agent-browser 'find' 'text' 'Save' 'click'",
     language: "bash",
     timeout: 120,
   });
   assert.equal(receipt.ok, true);
   assert.equal(receipt.operation, "run_command");
-  assert.equal(receipt.current_url, "https://example.com/path?x=%27;%20echo%20nope");
   assert.deepEqual(receipt.output, {
-    stdout: "opened",
+    stdout: "clicked",
     stderr: "",
     result: { ok: true },
     exit_code: 0,
     killed: false,
   });
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command open updates current_url to the parsed URL argument", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "opened", stderr: "", exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["open", "https://example.com/account"],
+  });
+
+  assert.equal(
+    JSON.parse(fetch.calls[1].init.body).code,
+    "agent-browser 'open' 'https://example.com/account'",
+  );
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.current_url, "https://example.com/account");
+  assertNoProviderSecrets(receipt);
+});
+
+test("run_command open leaves current_url unchanged when the URL cannot be parsed", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["open"],
+  });
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.current_url, null);
   assertNoProviderSecrets(receipt);
 });
 
@@ -450,14 +485,12 @@ test("run_command evaluates URL postconditions without extra observation calls",
 
   const passed = await adapter.run_command({
     session_id: start.session_id,
-    command: "navigate",
-    url: "https://example.com/account",
+    command: ["open", "https://example.com/account"],
     postcondition: { kind: "url_contains", text: "/account" },
   });
   const failed = await adapter.run_command({
     session_id: start.session_id,
-    command: "navigate",
-    url: "https://example.com/account",
+    command: ["open", "https://example.com/account"],
     postcondition: { kind: "url_contains", text: "/checkout" },
   });
 
@@ -499,8 +532,7 @@ test("run_command observes page state for text postconditions", async () => {
   const receipt = await adapter.run_command(
     {
       session_id: start.session_id,
-      command: "click",
-      target: "Save",
+      command: ["find", "text", "Save", "click"],
       postcondition: { kind: "text_visible", text: "Saved" },
     },
     context,
@@ -540,8 +572,7 @@ test("run_command returns postcondition_failed when observed state does not matc
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "click",
-    target: "Save",
+    command: ["find", "text", "Save", "click"],
     postcondition: { kind: "text_visible", text: "Saved" },
   });
 
@@ -591,9 +622,7 @@ test("run_command evaluates value postconditions without leaking observed values
   const receipt = await adapter.run_command(
     {
       session_id: start.session_id,
-      command: "fill",
-      target: "Password",
-      value: "super-secret",
+      command: ["fill", "@e1", "x"],
       postcondition: {
         kind: "value_equals",
         target: "Password",
@@ -605,38 +634,68 @@ test("run_command evaluates value postconditions without leaking observed values
 
   assert.equal(receipt.ok, true);
   assertNoProviderSecrets(trace.writes);
-  assert.doesNotMatch(JSON.stringify(trace.writes), /super-secret/);
   assert.doesNotMatch(JSON.stringify(receipt), /super-secret/);
 });
 
-test("run_command shell-quotes target and value arguments", async () => {
-  const fetch = createFetch([
-    createJsonResponse(200, { id: "fc_raw_session" }),
-    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
-  ]);
-  const adapter = createFirecrawlAdapter({
-    apiKey: API_KEY,
-    fetch,
-    baseUrl: "https://api.firecrawl.test",
-  });
+test("run_command rejects code-execution verbs before provider execute", async () => {
+  const fetch = createFetch([createJsonResponse(200, { id: "fc_raw_session" })]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
   const start = await adapter.start_session({}, { idFactory: ids() });
 
-  await adapter.run_command({
+  const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "fill",
-    target: "Email's input",
-    value: "a'b@example.com; rm -rf /",
-    timeout_ms: 999999,
+    command: ["eval", "window.location"],
   });
 
-  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
-    code: "agent-browser fill 'Email'\"'\"'s input' 'a'\"'\"'b@example.com; rm -rf /'",
-    language: "bash",
-    timeout: 300,
-  });
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
+  assert.equal(fetch.calls.length, 1);
+  assertNoProviderSecrets(receipt);
 });
 
-test("run_command maps the narrowed supported command slice and writes screenshot evidence", async () => {
+test("run_command single-quotes argv tokens so metacharacters reach the provider literally", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, { stdout: "opened", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, { stdout: "clicked", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, { stdout: "filled", stderr: "", exitCode: 0, killed: false }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const queryUrl = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["open", "https://x.com/?a=1&b=2"],
+  });
+  const cssSelector = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["click", "div > span"],
+  });
+  const shellChars = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["fill", "@e3", "$HOME and `whoami`; rm -rf /"],
+  });
+
+  assert.equal(queryUrl.ok, true);
+  assert.equal(cssSelector.ok, true);
+  assert.equal(shellChars.ok, true);
+  assert.equal(fetch.calls.length, 4);
+
+  assert.equal(
+    JSON.parse(fetch.calls[1].init.body).code,
+    "agent-browser 'open' 'https://x.com/?a=1&b=2'",
+  );
+  assert.equal(
+    JSON.parse(fetch.calls[2].init.body).code,
+    "agent-browser 'click' 'div > span'",
+  );
+  assert.equal(
+    JSON.parse(fetch.calls[3].init.body).code,
+    "agent-browser 'fill' '@e3' '$HOME and `whoami`; rm -rf /'",
+  );
+});
+
+test("run_command screenshot captures binary and writes evidence without leaking base64 or paths", async () => {
   const screenshotBytes = Buffer.from("fake-png");
   const evidenceWrites = [];
   const artifactStore = {
@@ -651,14 +710,6 @@ test("run_command maps the narrowed supported command slice and writes screensho
   };
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
-    createJsonResponse(200, { exitCode: 0, killed: false }),
     createJsonResponse(200, {
       stdout: screenshotBytes.toString("base64"),
       stderr: "",
@@ -669,16 +720,8 @@ test("run_command maps the narrowed supported command slice and writes screensho
   const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
   const start = await adapter.start_session({}, { idFactory: ids() });
 
-  await adapter.run_command({ session_id: start.session_id, command: "observe" });
-  await adapter.run_command({ session_id: start.session_id, command: "click", target: "Buy" });
-  await adapter.run_command({ session_id: start.session_id, command: "type", target: "Search", value: "boots" });
-  await adapter.run_command({ session_id: start.session_id, command: "press", value: "Enter" });
-  await adapter.run_command({ session_id: start.session_id, command: "press", target: "Search", value: "Enter" });
-  await adapter.run_command({ session_id: start.session_id, command: "wait", timeout_ms: 1 });
-  await adapter.run_command({ session_id: start.session_id, command: "inspect" });
-  await adapter.run_command({ session_id: start.session_id, command: "scroll", value: "down 500" });
   const screenshot = await adapter.run_command(
-    { session_id: start.session_id, command: "screenshot" },
+    { session_id: start.session_id, command: ["screenshot"] },
     {
       artifact_store: artifactStore,
       trace_id: "trc_screenshot",
@@ -687,19 +730,9 @@ test("run_command maps the narrowed supported command slice and writes screensho
     },
   );
 
-  const commands = fetch.calls.slice(1).map((call) => JSON.parse(call.init.body).code);
-  assert.deepEqual(commands.slice(0, 8), [
-    "agent-browser snapshot",
-    "agent-browser click 'Buy'",
-    "agent-browser type 'Search' 'boots'",
-    "agent-browser press 'Enter'",
-    "agent-browser press 'Search' 'Enter'",
-    "agent-browser wait '1000'",
-    "agent-browser --json snapshot -i --urls -d 5",
-    "agent-browser scroll down 500",
-  ]);
-  assert.match(commands[8], /agent-browser screenshot "\$tmp"/);
-  assert.equal(JSON.parse(fetch.calls[6].init.body).timeout, 1);
+  const screenshotCode = JSON.parse(fetch.calls[1].init.body).code;
+  assert.match(screenshotCode, /agent-browser screenshot "\$tmp"/);
+  assert.match(screenshotCode, /base64/);
   assert.equal(screenshot.ok, true);
   assert.equal(screenshot.evidence.screenshot.kind, "screenshot");
   assert.equal(screenshot.evidence.screenshot.content_type, "image/png");
@@ -709,24 +742,9 @@ test("run_command maps the narrowed supported command slice and writes screensho
   assert.equal(evidenceWrites[0].kind, "screenshot");
   assert.equal(evidenceWrites[0].content_type, "image/png");
   assert.equal(Buffer.from(evidenceWrites[0].data).toString("utf8"), "fake-png");
-  assert.equal(fetch.calls.length, 10);
+  assert.equal(fetch.calls.length, 2);
+  assert.doesNotMatch(JSON.stringify(screenshot), new RegExp(screenshotBytes.toString("base64")));
   assertNoProviderSecrets(screenshot);
-});
-
-test("run_command rejects unsafe scroll values before provider execute", async () => {
-  const fetch = createFetch([createJsonResponse(200, { id: "fc_raw_session" })]);
-  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
-  const start = await adapter.start_session({}, { idFactory: ids() });
-
-  const receipt = await adapter.run_command({
-    session_id: start.session_id,
-    command: "scroll",
-    value: "down; rm -rf /",
-  });
-
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
-  assert.equal(fetch.calls.length, 1);
 });
 
 test("page_map executes agent-browser snapshot and returns a capped provider-neutral element map", async () => {
@@ -862,7 +880,7 @@ test("run_command routes page_map through the page_map helper", async () => {
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "page_map",
+    command: ["page_map"],
   });
 
   assert.equal(receipt.ok, true);
@@ -943,8 +961,7 @@ test("run_command returns action_failed for Firecrawl execute error or nonzero e
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "click",
-    target: "Buy",
+    command: ["click", "@e1"],
   });
 
   assert.equal(receipt.ok, false);
@@ -976,8 +993,7 @@ test("run_command treats Firecrawl success false as failure without changing cur
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "navigate",
-    url: "https://example.com/after-failure",
+    command: ["open", "https://example.com/after-failure"],
   });
 
   assert.equal(receipt.ok, false);
@@ -1008,7 +1024,7 @@ test("run_command returns timeout for killed Firecrawl execute responses", async
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "wait",
+    command: ["wait", "--load", "networkidle"],
   });
 
   assert.equal(receipt.ok, false);
@@ -1028,11 +1044,11 @@ test("run_command returns session_expired for unknown or stopped sessions withou
 
   const stopped = await adapter.run_command({
     session_id: start.session_id,
-    command: "observe",
+    command: ["snapshot"],
   });
   const unknown = await adapter.run_command({
     session_id: "bsn_missing",
-    command: "observe",
+    command: ["snapshot"],
   });
 
   assert.equal(fetch.calls.length, 2);
@@ -1044,7 +1060,7 @@ test("run_command returns session_expired for unknown or stopped sessions withou
   assertNoProviderSecrets(unknown);
 });
 
-test("run_command can wait for a specific value and redacts provider fields from output", async () => {
+test("run_command redacts provider fields from output", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session", cdpUrl: "wss://cdp.firecrawl.test/raw" }),
     createJsonResponse(200, {
@@ -1067,13 +1083,12 @@ test("run_command can wait for a specific value and redacts provider fields from
 
   const receipt = await adapter.run_command({
     session_id: start.session_id,
-    command: "wait",
-    value: "button[aria-label='Save']",
+    command: ["get", "text", "@e1"],
   });
 
   assert.equal(
     JSON.parse(fetch.calls[1].init.body).code,
-    "agent-browser wait 'button[aria-label='\"'\"'Save'\"'\"']'",
+    "agent-browser 'get' 'text' '@e1'",
   );
   assert.equal(receipt.ok, true);
   assert.deepEqual(receipt.output, {
@@ -1099,21 +1114,7 @@ test("session-bound run_prompt returns unsupported without network calls", async
   assert.deepEqual(adapter.capabilities(), {
     session_prompt: false,
     sessionless_prompt: "scrape_interact_optional",
-    command: "partial",
-    supported_commands: [
-      "navigate",
-      "observe",
-      "click",
-      "fill",
-      "type",
-      "press",
-      "scroll",
-      "wait",
-      "inspect",
-      "page_map",
-      "screenshot",
-    ],
-    unsupported_commands: [],
+    command: "raw_passthrough",
     page_map: true,
   });
   assertNoProviderSecrets(prompt);

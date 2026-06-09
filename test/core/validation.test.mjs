@@ -103,14 +103,13 @@ test("validates session-bound run_prompt inputs", () => {
 test("validates run_command input and maps command rejection to receipts", () => {
   const accepted = validateRunCommandInput({
     session_id: "bsn_123",
-    command: "click",
-    target: 'button "Save"',
+    command: ["find", "text", "Save", "click"],
   });
   assert.equal(accepted.ok, true);
-  assert.equal(accepted.input.command, "click");
+  assert.deepEqual(accepted.input.command, ["find", "text", "Save", "click"]);
 
   const rejected = validateRunCommandInput(
-    { session_id: "bsn_123", command: "evaluate" },
+    { session_id: "bsn_123", command: ["eval", "window.location"] },
     { idFactory: ids },
   );
   assert.equal(rejected.ok, false);

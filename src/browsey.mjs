@@ -78,7 +78,7 @@ export class BrowseyClient {
       );
       return validation.receipt;
     }
-    if (validation.input.command === "page_map") {
+    if (validation.input.command[0] === "page_map") {
       return this.page_map(input, traceContext);
     }
 
