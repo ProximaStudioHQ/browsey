@@ -1,0 +1,578 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { LABEL } from "../../../src/core/labels.mjs";
+import { STATUS } from "../../../src/core/statuses.mjs";
+import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
+
+function ids() {
+  let next = 0;
+  return () => `fixed-${++next}`;
+}
+
+// A fake shell that records every command string and answers based on the verb
+// embedded in it. Mirrors how the Firecrawl test injects a fake fetch.
+function createShell(overrides = {}) {
+  const calls = [];
+  const shell = async (code, options = {}) => {
+    calls.push({ code, options });
+
+    for (const [match, response] of Object.entries(overrides)) {
+      if (code.includes(match)) {
+        return { stdout: "", stderr: "", exit_code: 0, killed: false, ...response };
+      }
+    }
+
+    if (code.includes("--json snapshot")) {
+      return {
+        stdout: JSON.stringify({
+          data: { origin: "https://example.com/", refs: {}, snapshot: "" },
+        }),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    if (code.includes("base64")) {
+      return {
+        stdout: Buffer.from("fake-png").toString("base64"),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    if (code.includes("__BROWSEY_BROWSER_OBSERVER__")) {
+      return {
+        stdout: JSON.stringify({ console: [], network: [] }),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  shell.calls = calls;
+  return shell;
+}
+
+function evidenceStore() {
+  const writes = [];
+  return {
+    writes,
+    store: {
+      async writeEvidenceArtifact(artifact) {
+        writes.push(artifact);
+        return { kind: "memory", evidence_id: artifact.evidence_id };
+      },
+      async writeTraceEvent() {},
+    },
+  };
+}
+
+function codesOf(shell) {
+  return shell.calls.map((call) => call.code);
+}
+
+test("capabilities is a sync plain object with raw_passthrough command", () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const caps = adapter.capabilities();
+  assert.equal(adapter.name, "local");
+  assert.equal(caps.command, "raw_passthrough");
+  assert.equal(caps.page_map, true);
+  assert.equal(Object.getPrototypeOf(caps), Object.prototype);
+});
+
+test("start_session mints a session, sets a unique AGENT_BROWSER_SESSION_NAME, and labels receipts local", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  const receipt = await adapter.start_session(
+    {},
+    { idFactory: ids(), trace_id: "trc_1", action_id: "act_1" },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "local");
+  assert.match(receipt.session_id, /^bsn_/);
+  assert.equal(receipt.session.provider, "local");
+  assert.equal(receipt.session.capabilities.command, "raw_passthrough");
+
+  // Every command string carries the per-session env name.
+  const second = createShell();
+  const adapter2 = createLocalAdapter({ runShell: second });
+  await adapter2.start_session({ url: "https://example.com" }, { idFactory: ids() });
+  const envName = codesOf(second)
+    .map((c) => c.match(/AGENT_BROWSER_SESSION_NAME='([^']+)'/)?.[1])
+    .find(Boolean);
+  assert.ok(envName, "command strings carry AGENT_BROWSER_SESSION_NAME");
+});
+
+test("start_session honors input.url via open and updates current_url", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com/start" },
+    { idFactory: ids() },
+  );
+
+  const openCall = codesOf(shell).find((c) => c.includes("'open' 'https://example.com/start'"));
+  assert.ok(openCall, "issued agent-browser open with the url");
+  assert.equal(receipt.session.current_url, "https://example.com/start");
+});
+
+test("start_session honors input.viewport via a viewport command", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  await adapter.start_session(
+    { url: "https://example.com", viewport: { width: 1280, height: 720 } },
+    { idFactory: ids() },
+  );
+
+  const viewportCall = codesOf(shell).find((c) => c.includes("'viewport'") && c.includes("1280"));
+  assert.ok(viewportCall, "issued a viewport command with the requested size");
+});
+
+test("start_session injects the observer after navigation via base64 eval", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const injectCall = codesOf(shell).find((c) => c.includes("eval") && c.includes(" -b "));
+  assert.ok(injectCall, "observer injected via `agent-browser eval -b <base64>`");
+  const b64 = injectCall.match(/ -b '([^']+)'/)?.[1];
+  assert.ok(b64, "base64 payload present");
+  assert.match(Buffer.from(b64, "base64").toString("utf8"), /__BROWSEY_BROWSER_OBSERVER__/);
+});
+
+test("run_command builds the agent-browser command string and runs it through the shell", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Save", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "local");
+  const commandCall = codesOf(shell).find((c) =>
+    c.includes("agent-browser 'find' 'text' 'Save' 'click'"),
+  );
+  assert.ok(commandCall, "built the quoted agent-browser command string");
+});
+
+test("run_command open updates current_url and re-injects the observer", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const before = shell.calls.length;
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["open", "https://example.com/next"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.current_url, "https://example.com/next");
+  const afterOpen = codesOf(shell).slice(before);
+  assert.ok(
+    afterOpen.some((c) => c.includes("eval") && c.includes(" -b ")),
+    "observer re-injected after navigation",
+  );
+});
+
+test("run_command deny-filter rejects code-execution verbs without touching the shell", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const before = shell.calls.length;
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["eval", "alert(1)"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
+  assert.equal(receipt.provider, "local");
+  assert.equal(shell.calls.length, before, "no shell call issued for a denied verb");
+});
+
+test("run_command screenshot writes evidence without leaking base64", async () => {
+  const screenshotBytes = Buffer.from("local-png-payload");
+  const screenshotBase64 = screenshotBytes.toString("base64");
+  // Tie the asserted bytes to the fake shell's screenshot output explicitly.
+  const shell = createShell({ base64: { stdout: screenshotBase64 } });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, {
+    idFactory: ids(),
+    artifact_store: evidence.store,
+  });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["screenshot"] },
+    { idFactory: ids(), artifact_store: evidence.store, trace_id: "trc_s", action_id: "act_s" },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.evidence.screenshot.content_type, "image/png");
+  assert.equal(receipt.evidence.screenshot.byte_length, screenshotBytes.byteLength);
+  assert.equal(receipt.output.stdout, `[screenshot-bytes:${screenshotBytes.byteLength}]`);
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(screenshotBase64));
+  assert.ok(evidence.writes.some((w) => w.kind === "screenshot"));
+});
+
+test("run_command evaluates a url_contains postcondition", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com/login" }, { idFactory: ids() });
+
+  const pass = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["open", "https://example.com/dashboard"],
+      postcondition: { kind: "url_contains", text: "/dashboard" },
+    },
+    { idFactory: ids() },
+  );
+  assert.equal(pass.ok, true);
+
+  const fail = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["open", "https://example.com/settings"],
+      postcondition: { kind: "url_contains", text: "/dashboard" },
+    },
+    { idFactory: ids() },
+  );
+  assert.equal(fail.ok, false);
+  assert.equal(fail.label, LABEL.POSTCONDITION_FAILED);
+});
+
+test("run_command writes console/network evidence from the observer readback", async () => {
+  const shell = createShell({
+    "__BROWSEY_BROWSER_OBSERVER__": {
+      stdout: JSON.stringify({
+        console: [{ level: "error", text: "boom" }],
+        network: [{ kind: "fetch", method: "GET", url: "/x", status: 500 }],
+      }),
+    },
+  });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, {
+    idFactory: ids(),
+    artifact_store: evidence.store,
+  });
+
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids(), artifact_store: evidence.store, trace_id: "trc_o", action_id: "act_o" },
+  );
+
+  const kinds = evidence.writes.map((w) => w.kind);
+  assert.ok(kinds.includes("console_log"), "wrote console_log evidence");
+  assert.ok(kinds.includes("network_log"), "wrote network_log evidence");
+});
+
+test("page_map returns a provider-neutral element map labeled local", async () => {
+  const shell = createShell({
+    "--json snapshot": {
+      stdout: JSON.stringify({
+        data: {
+          origin: "https://example.com/",
+          snapshot: '- button "Save" [ref=e1]',
+          refs: { e1: { role: "button", name: "Save", visible: true } },
+        },
+      }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.page_map(
+    { session_id: start.session_id },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "local");
+  assert.equal(receipt.page_map.source, "agent-browser-snapshot");
+  assert.equal(receipt.page_map.elements[0].label, "Save");
+});
+
+test("run_command via page_map verb delegates to page_map", async () => {
+  const shell = createShell({
+    "--json snapshot": {
+      stdout: JSON.stringify({
+        data: { origin: "https://example.com/", snapshot: "", refs: {} },
+      }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["page_map"] },
+    { idFactory: ids() },
+  );
+  assert.equal(receipt.operation, "page_map");
+  assert.equal(receipt.provider, "local");
+});
+
+test("run_prompt returns unsupported_capability labeled local", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_prompt(
+    { session_id: start.session_id, prompt: "do a thing" },
+    { idFactory: ids() },
+  );
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(receipt.provider, "local");
+});
+
+test("run_command on an unknown session returns session_expired labeled local", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const receipt = await adapter.run_command(
+    { session_id: "bsn_nope", command: ["click", "@e1"] },
+    { idFactory: ids() },
+  );
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.SESSION_EXPIRED);
+  assert.equal(receipt.provider, "local");
+});
+
+test("stop_session closes the daemon and is idempotent", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const stop = await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
+  assert.equal(stop.ok, true);
+  assert.equal(stop.status, STATUS.STOPPED);
+  assert.ok(codesOf(shell).some((c) => c.includes("'close'") || c.includes(" close")));
+
+  const again = await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
+  assert.equal(again.ok, true);
+  assert.equal(again.status, STATUS.STOPPED);
+});
+
+test("stop_session for an unknown session is a no-op success", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const receipt = await adapter.stop_session({ session_id: "bsn_unknown" }, { idFactory: ids() });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.status, STATUS.STOPPED);
+});
+
+// --- snapshot-observation postconditions (text_visible / page_changed) ----
+
+function snapshotResponse(snapshot, refs = {}, origin = "https://example.com/") {
+  return {
+    stdout: JSON.stringify({ data: { origin, snapshot, refs } }),
+    stderr: "",
+    exit_code: 0,
+    killed: false,
+  };
+}
+
+// A fake shell that returns a queue of distinct snapshot payloads for each
+// `--json snapshot` call (before-state, then after-state), so the before/after
+// observation machinery is actually exercised.
+function createSnapshotSequenceShell(snapshotQueue, options = {}) {
+  const calls = [];
+  let snapshotIndex = 0;
+  const observerStdout =
+    options.observerStdout ?? JSON.stringify({ console: [], network: [] });
+  const shell = async (code) => {
+    calls.push(code);
+    if (code.includes("__BROWSEY_BROWSER_OBSERVER__")) {
+      return { stdout: observerStdout, stderr: "", exit_code: 0, killed: false };
+    }
+    if (code.includes("--json snapshot")) {
+      if (options.snapshotFails) {
+        return { stdout: "", stderr: "boom", exit_code: 1, killed: false };
+      }
+      const next = snapshotQueue[Math.min(snapshotIndex, snapshotQueue.length - 1)];
+      snapshotIndex += 1;
+      return next;
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  shell.calls = calls;
+  shell.snapshotCount = () => snapshotIndex;
+  return shell;
+}
+
+test("run_command text_visible passes against the after-action snapshot", async () => {
+  const shell = createSnapshotSequenceShell([
+    snapshotResponse('- text "Loading"'),
+  ]);
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["find", "text", "Go", "click"],
+      postcondition: { kind: "text_visible", text: "Loading" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "local");
+  // text_visible requires an observation snapshot after the command.
+  assert.ok(shell.calls.some((c) => c.includes("--json snapshot")));
+});
+
+test("run_command text_visible fails and yields a postcondition_failed receipt", async () => {
+  const shell = createSnapshotSequenceShell([
+    snapshotResponse('- text "Something else"'),
+  ]);
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["find", "text", "Go", "click"],
+      postcondition: { kind: "text_visible", text: "Loading" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
+  assert.equal(receipt.provider, "local");
+});
+
+test("run_command page_changed captures a before snapshot and compares to after", async () => {
+  // Distinct before/after snapshots -> page changed -> passes.
+  const shell = createSnapshotSequenceShell([
+    snapshotResponse('- button "Before" [ref=e1]', { e1: { role: "button", name: "Before", visible: true } }),
+    snapshotResponse('- button "After" [ref=e2]', { e2: { role: "button", name: "After", visible: true } }),
+  ]);
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["click", "@e1"],
+      postcondition: { kind: "page_changed" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  // page_changed needs a before-snapshot AND an after-snapshot: two observations.
+  assert.equal(shell.snapshotCount(), 2, "captured a before and an after snapshot");
+});
+
+test("run_command page_changed fails when before and after snapshots match", async () => {
+  const same = () => snapshotResponse('- button "Same" [ref=e1]', { e1: { role: "button", name: "Same", visible: true } });
+  const shell = createSnapshotSequenceShell([same(), same()]);
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["click", "@e1"],
+      postcondition: { kind: "page_changed" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
+});
+
+test("run_command yields an observation-failed receipt when the after snapshot errors", async () => {
+  const shell = createSnapshotSequenceShell([], { snapshotFails: true });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["find", "text", "Go", "click"],
+      postcondition: { kind: "text_visible", text: "Loading" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.ACTION_FAILED);
+  assert.equal(receipt.provider, "local");
+  // The observation-failed receipt nests the command output + observation.
+  assert.ok(receipt.output && Object.hasOwn(receipt.output, "observation"));
+});
+
+// --- per-action observer reset (finding 4) --------------------------------
+
+test("run_command resets the observer at the start of each capture", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const before = shell.calls.length;
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  const afterCommand = codesOf(shell).slice(before);
+  const resetIdx = afterCommand.findIndex((c) => c.includes("eval") && c.includes("resetAt"));
+  // Readback is the eval that serializes the global but is NOT the reset.
+  const readbackIdx = afterCommand.findIndex(
+    (c) => c.includes("eval") && c.includes("JSON.stringify") && !c.includes("resetAt"),
+  );
+  assert.ok(resetIdx >= 0, "issued an observer reset before the action");
+  assert.ok(readbackIdx >= 0, "issued an observer readback after the action");
+  assert.ok(resetIdx < readbackIdx, "reset precedes the readback within the same action");
+});
+
+// --- structural trace redaction (finding 2) -------------------------------
+
+function traceCapturingStore() {
+  const events = [];
+  return {
+    events,
+    store: {
+      async writeEvidenceArtifact(artifact) {
+        return { kind: "memory", evidence_id: artifact.evidence_id };
+      },
+      async writeTraceEvent(traceId, event) {
+        events.push(event);
+      },
+    },
+  };
+}
+
+test("the base64 observer source never appears in the recorded trace", async () => {
+  const trace = traceCapturingStore();
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = { idFactory: ids(), artifact_store: trace.store, trace_id: "trc_obs" };
+
+  await adapter.start_session({ url: "https://app.local" }, context);
+  await adapter.run_command(
+    { session_id: "ignored", command: ["open", "https://app.local/next"] },
+    { ...context, idFactory: ids() },
+  ).catch(() => {});
+
+  const serialized = JSON.stringify(trace.events);
+  const { buildObserverSource } = await import("../../../src/core/browser-observer.mjs");
+  const observerB64 = Buffer.from(buildObserverSource(80, 120), "utf8").toString("base64");
+  assert.ok(serialized.length > 0, "traces were recorded");
+  assert.ok(!serialized.includes(observerB64), "observer base64 must not appear in trace");
+  // The recorded eval-inject command is structurally redacted, not the payload.
+  assert.ok(serialized.includes("[observer-source]"), "observer command recorded as a placeholder");
+});

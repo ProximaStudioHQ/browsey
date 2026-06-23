@@ -1,4 +1,4 @@
-import { mkdir, appendFile, writeFile } from "node:fs/promises";
+import { mkdir, appendFile, writeFile, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -30,6 +30,21 @@ export function createFileArtifactStore(options = {}) {
         trace_id: artifact.trace_id ?? null,
         content_type: artifact.content_type,
       };
+    },
+    async writeProfile(profileKey, state) {
+      const filePath = profileFilePath({ artifact_root: root }, profileKey);
+      await mkdir(path.dirname(filePath), { recursive: true });
+      await writeFile(filePath, `${JSON.stringify(state ?? {}, null, 2)}\n`, "utf8");
+      return { kind: "file", path: filePath, profile_key: profileKey };
+    },
+    async readProfile(profileKey) {
+      const filePath = profileFilePath({ artifact_root: root }, profileKey);
+      try {
+        return JSON.parse(await readFile(filePath, "utf8"));
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+        throw error;
+      }
     },
   };
 }
@@ -78,6 +93,14 @@ export function traceRoot(context = {}) {
 
 export function evidenceRoot(context = {}) {
   return path.join(browseyRoot(context), "evidence");
+}
+
+export function profileRoot(context = {}) {
+  return path.join(browseyRoot(context), "profiles");
+}
+
+export function profileFilePath(context = {}, profileKey) {
+  return path.join(profileRoot(context), `${safeFileName(profileKey)}.json`);
 }
 
 export function browseyRoot(context = {}) {

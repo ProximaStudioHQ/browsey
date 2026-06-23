@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { runShell } from "../../../src/providers/local/exec.mjs";
+
+test("runShell runs a command through /bin/sh and returns stdout + exit_code", async () => {
+  const result = await runShell("printf 'hello'");
+  assert.equal(result.stdout, "hello");
+  assert.equal(result.stderr, "");
+  assert.equal(result.exit_code, 0);
+  assert.equal(result.killed, false);
+});
+
+test("runShell captures stderr and a non-zero exit code", async () => {
+  const result = await runShell("printf 'oops' 1>&2; exit 3");
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, "oops");
+  assert.equal(result.exit_code, 3);
+  assert.equal(result.killed, false);
+});
+
+test("runShell evaluates a multi-command shell pipeline", async () => {
+  const result = await runShell("a=1; b=2; printf '%s' \"$((a + b))\"");
+  assert.equal(result.stdout, "3");
+  assert.equal(result.exit_code, 0);
+});
+
+test("runShell kills a command that exceeds the timeout", async () => {
+  const result = await runShell("sleep 5", { timeout_ms: 50 });
+  assert.equal(result.killed, true);
+  assert.notEqual(result.exit_code, 0);
+});

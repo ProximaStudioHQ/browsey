@@ -1,0 +1,765 @@
+import { LABEL } from "../../core/labels.mjs";
+import { writeEvidenceArtifact } from "../../core/evidence.mjs";
+import {
+  createErrorReceipt,
+  createReceipt,
+  createCommandRejectedReceipt,
+  createUnsupportedCapabilityReceipt,
+  createUnsupportedSessionPromptReceipt,
+} from "../../core/receipts.mjs";
+import { evaluatePostcondition } from "../../core/postconditions.mjs";
+import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
+import { STATUS } from "../../core/statuses.mjs";
+import { createSessionId, createId } from "../../core/ids.mjs";
+import { TRACE_EVENT, recordTraceEvent } from "../../core/traces.mjs";
+import { validatePageMapInput } from "../../core/validation.mjs";
+import { denyFilterCommand } from "../../core/commands.mjs";
+import {
+  PAGE_MAP_SNAPSHOT_COMMAND,
+  buildExecuteCode,
+  commandVerb,
+  decodeScreenshotBytes,
+  normalizePageMap,
+  parseOpenUrl,
+  shellQuote,
+  snapshotText,
+  summarizeScreenshotExecuteOutput,
+} from "../agent-browser-commands.mjs";
+import {
+  OBSERVER_GLOBAL_KEY,
+  buildObserverReadbackSource,
+  buildObserverResetSource,
+  buildObserverSource,
+  scrubNetworkOrigins,
+  shapeObserverReport,
+} from "../../core/browser-observer.mjs";
+import { readProfile, writeProfile } from "../../core/profiles.mjs";
+import { runShell as defaultRunShell } from "./exec.mjs";
+
+const PROVIDER = "local";
+
+const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
+  ...DEFAULT_FIRECRAWL_CAPABILITIES,
+  command: "raw_passthrough",
+  page_map: true,
+  session_prompt: false,
+  sessionless_prompt: false,
+});
+
+const OBSERVER_MAX_CONSOLE = 80;
+const OBSERVER_MAX_NETWORK = 120;
+
+export function createLocalAdapter(options = {}) {
+  return new LocalAdapter(options);
+}
+
+export class LocalAdapter {
+  name = PROVIDER;
+
+  #runShell;
+  #sessions = new Map();
+
+  constructor(options = {}) {
+    this.#runShell = options.runShell ?? defaultRunShell;
+  }
+
+  capabilities() {
+    return LOCAL_LIFECYCLE_CAPABILITIES;
+  }
+
+  async start_session(input = {}, context = {}) {
+    const sessionId = createSessionId(context.idFactory);
+    const sessionName = createId("abx", context.idFactory);
+    const session = {
+      session_id: sessionId,
+      session_name: sessionName,
+      current_url: null,
+      profile_key: input.profile_key ?? null,
+      stopped: false,
+    };
+    this.#sessions.set(sessionId, session);
+
+    try {
+      const profileState = session.profile_key
+        ? await readProfile(context, session.profile_key)
+        : null;
+
+      // Navigate first: agent-browser self-launches its Chromium on `open`, so
+      // the browser does not exist before it. Apply viewport afterwards.
+      if (input.url) {
+        const opened = await this.#navigate(
+          session,
+          ["open", input.url],
+          input.timeout_ms,
+          context,
+          profileState,
+        );
+        if (!opened.ok) {
+          return navigationFailedReceipt("start_session", session, opened, context);
+        }
+      }
+
+      if (input.viewport) {
+        await this.#exec(session, viewportCommand(input.viewport), input.timeout_ms, context);
+      }
+
+      const publicSession = createSession({
+        session_id: sessionId,
+        provider: PROVIDER,
+        current_url: session.current_url,
+        live_view_url: null,
+        capabilities: this.capabilities(),
+      });
+
+      return createReceipt(
+        {
+          operation: "start_session",
+          ok: true,
+          session_id: sessionId,
+          provider: PROVIDER,
+          current_url: session.current_url,
+          session: publicSession,
+        },
+        context,
+      );
+    } catch (error) {
+      await recordProviderError(context, "start_session", error);
+      return providerErrorReceipt("start_session", { session_id: sessionId }, context);
+    }
+  }
+
+  async stop_session(input = {}, context = {}) {
+    const sessionId = input.session_id ?? null;
+    const session = this.#sessions.get(sessionId);
+
+    if (!session || session.stopped) {
+      return stoppedReceipt(sessionId, context);
+    }
+
+    try {
+      if (session.profile_key) {
+        const capture = await this.#captureStorageState(session, input.timeout_ms, context);
+        // Only persist a real capture. Never overwrite an existing profile with
+        // empty/failed state — a transient capture failure must not clobber a
+        // good login (see .ystack/notes/local-agent-browser-spike.md).
+        if (capture.ok && !capture.degenerate) {
+          await writeProfile(context, session.profile_key, capture.state);
+        }
+      }
+      await this.#exec(session, ["close"], input.timeout_ms, context);
+      session.stopped = true;
+      return stoppedReceipt(sessionId, context);
+    } catch (error) {
+      await recordProviderError(context, "stop_session", error);
+      session.stopped = true;
+      return stoppedReceipt(sessionId, context);
+    }
+  }
+
+  async run_prompt(input = {}, context = {}) {
+    return createUnsupportedSessionPromptReceipt(
+      { session_id: input.session_id, provider: PROVIDER },
+      context,
+    );
+  }
+
+  async run_command(input = {}, context = {}) {
+    if (commandVerb(input.command) === "page_map") {
+      return this.page_map(input, context);
+    }
+
+    const sessionId = input.session_id ?? null;
+    const session = this.#sessions.get(sessionId);
+
+    if (!session || session.stopped) {
+      return sessionExpiredReceipt("run_command", sessionId, context);
+    }
+
+    const denied = denyFilterCommand(input.command);
+    if (!denied.ok) {
+      return createCommandRejectedReceipt(
+        "run_command",
+        denied.message,
+        { session_id: sessionId, provider: PROVIDER },
+        context,
+      );
+    }
+
+    const command = buildExecuteCode(input.command);
+
+    try {
+      let beforeState = { url: session.current_url };
+      if (input.postcondition?.kind === "page_changed") {
+        const observation = await this.#observeState(session, input.timeout_ms, context);
+        if (!observation.ok) {
+          return postconditionObservationFailedReceipt("run_command", session, null, observation, context);
+        }
+        beforeState = observation.state;
+      }
+
+      // Reset the observer at the per-action boundary so this action's
+      // console/network evidence reflects only this action, not a prior one on
+      // the same page. No-op if the observer is not installed.
+      if (command.evidence_kind !== "screenshot") {
+        await this.#resetObserver(session, input.timeout_ms, context);
+      }
+
+      const output = await this.#exec(session, input.command, input.timeout_ms, context, command);
+      let receiptOutput =
+        command.evidence_kind === "screenshot"
+          ? summarizeScreenshotExecuteOutput(output)
+          : output;
+      let evidence = {};
+
+      if (output.exit_code !== 0 || output.killed) {
+        return createReceipt(
+          {
+            operation: "run_command",
+            ok: false,
+            session_id: sessionId,
+            provider: PROVIDER,
+            label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+            current_url: session.current_url,
+            output: receiptOutput,
+            error: {
+              label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+              message: output.killed
+                ? "Local command execution timed out."
+                : "Local command execution failed.",
+            },
+          },
+          context,
+        );
+      }
+
+      if (command.verb === "open") {
+        const openedUrl = parseOpenUrl(input.command);
+        if (openedUrl) session.current_url = openedUrl;
+        await this.#injectObserver(session, input.timeout_ms, context);
+      }
+
+      if (command.evidence_kind === "screenshot") {
+        const screenshot = await this.#writeScreenshotEvidence(output, session, context);
+        evidence = { screenshot };
+        receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
+      } else {
+        const captured = await this.#captureObserverEvidence(session, input.timeout_ms, context);
+        evidence = { ...evidence, ...captured };
+      }
+
+      const postcondition = await this.#evaluatePostcondition(
+        session,
+        input,
+        context,
+        beforeState,
+        receiptOutput,
+      );
+      if (!postcondition.ok) {
+        if (postcondition.observation_failed) {
+          return postconditionObservationFailedReceipt(
+            "run_command",
+            session,
+            receiptOutput,
+            postcondition,
+            context,
+          );
+        }
+        return postconditionFailedReceipt("run_command", session, receiptOutput, postcondition.result, context);
+      }
+
+      return createReceipt(
+        {
+          operation: "run_command",
+          ok: true,
+          session_id: sessionId,
+          provider: PROVIDER,
+          current_url: session.current_url,
+          evidence,
+          output: receiptOutput,
+        },
+        context,
+      );
+    } catch (error) {
+      await recordProviderError(context, "run_command", error);
+      return providerErrorReceipt("run_command", { session_id: sessionId }, context);
+    }
+  }
+
+  async page_map(input = {}, context = {}) {
+    const validation = validatePageMapInput(input, context);
+    if (!validation.ok) return validation.receipt;
+
+    const options = validation.input;
+    const sessionId = options.session_id;
+    const session = this.#sessions.get(sessionId);
+
+    if (!session || session.stopped) {
+      return sessionExpiredReceipt("page_map", sessionId, context);
+    }
+
+    try {
+      const output = await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, options.timeout_ms, context);
+
+      if (output.exit_code !== 0 || output.killed) {
+        return createReceipt(
+          {
+            operation: "page_map",
+            ok: false,
+            session_id: sessionId,
+            provider: PROVIDER,
+            label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+            current_url: session.current_url,
+            output,
+            error: {
+              label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+              message: output.killed
+                ? "Local page_map execution timed out."
+                : "Local page_map execution failed.",
+            },
+          },
+          context,
+        );
+      }
+
+      const normalized = normalizePageMap(output, output, session, options);
+      if (!normalized.ok) {
+        return createReceipt(
+          {
+            operation: "page_map",
+            ok: false,
+            session_id: sessionId,
+            provider: PROVIDER,
+            label: LABEL.ACTION_FAILED,
+            current_url: session.current_url,
+            output,
+            error: { label: LABEL.ACTION_FAILED, message: normalized.message },
+          },
+          context,
+        );
+      }
+
+      if (normalized.page_map.url) {
+        session.current_url = normalized.page_map.url;
+      }
+
+      return createReceipt(
+        {
+          operation: "page_map",
+          ok: true,
+          session_id: sessionId,
+          provider: PROVIDER,
+          current_url: session.current_url,
+          page_map: normalized.page_map,
+        },
+        context,
+      );
+    } catch (error) {
+      await recordProviderError(context, "page_map", error);
+      return providerErrorReceipt("page_map", { session_id: sessionId }, context);
+    }
+  }
+
+  // --- internal transport -------------------------------------------------
+
+  // Run a public agent-browser argv command (built via the shared helper).
+  async #exec(session, argv, timeoutMs, context, prebuilt) {
+    const command = prebuilt ?? buildExecuteCode(argv);
+    return this.#execRaw(session, command.code, timeoutMs, context);
+  }
+
+  // Run a raw agent-browser command string, prefixed with the per-session env.
+  // `traceCommand` is the string recorded in the trace; sensitive call-sites
+  // (observer inject, cookies/storage set) pass a fixed placeholder so the
+  // payload bytes NEVER reach the trace log — redaction is structural, not a
+  // regex over an already shell-quoted blob.
+  async #execRaw(session, code, timeoutMs, context, traceCommand = code) {
+    const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${code}`;
+    const raw = await this.#runShell(prefixed, { timeout_ms: timeoutMs });
+    const output = normalizeExecuteOutput(raw);
+    await recordProviderCall(context, traceCommand, output);
+    return output;
+  }
+
+  async #navigate(session, argv, timeoutMs, context, profileState) {
+    const output = await this.#exec(session, argv, timeoutMs, context);
+    if (output.exit_code !== 0 || output.killed) {
+      return { ok: false, output };
+    }
+    const openedUrl = parseOpenUrl(argv);
+    if (openedUrl) session.current_url = openedUrl;
+
+    if (profileState) {
+      await this.#reseedStorageState(session, profileState, timeoutMs, context);
+    }
+    await this.#injectObserver(session, timeoutMs, context);
+    return { ok: true, output };
+  }
+
+  async #injectObserver(session, timeoutMs, context) {
+    const source = buildObserverSource(OBSERVER_MAX_CONSOLE, OBSERVER_MAX_NETWORK);
+    const base64 = Buffer.from(source, "utf8").toString("base64");
+    await this.#execRaw(
+      session,
+      `agent-browser eval -b ${shellQuote(base64)}`,
+      timeoutMs,
+      context,
+      "agent-browser eval -b '[observer-source]'",
+    );
+  }
+
+  async #resetObserver(session, timeoutMs, context) {
+    await this.#execRaw(
+      session,
+      `agent-browser eval ${shellQuote(buildObserverResetSource())}`,
+      timeoutMs,
+      context,
+    );
+  }
+
+  async #captureObserverEvidence(session, timeoutMs, context) {
+    const output = await this.#execRaw(
+      session,
+      `agent-browser eval ${shellQuote(buildObserverReadbackSource())}`,
+      timeoutMs,
+      context,
+    );
+    if (output.exit_code !== 0 || output.killed) return {};
+
+    const report = shapeObserverReport(output.stdout);
+    // Local has no provider cdp/live-view origin to scrub (unlike Firecrawl's
+    // cdpUrl), so the origins list is empty by design; the call documents that
+    // the same shaping path can scrub remote origins when wired to CDP later.
+    const network = scrubNetworkOrigins(report.network, []);
+    const evidence = {};
+
+    const consoleArtifact = await writeEvidenceArtifact(context, {
+      kind: "console_log",
+      name: "console_log",
+      session_id: session.session_id,
+      content_type: "application/json",
+      data: { console: report.console, issues: report.consoleIssues },
+      metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
+    });
+    evidence.console_log = consoleArtifact;
+
+    const networkArtifact = await writeEvidenceArtifact(context, {
+      kind: "network_log",
+      name: "network_log",
+      session_id: session.session_id,
+      content_type: "application/json",
+      data: { network, failing: report.failingNetwork },
+      metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
+    });
+    evidence.network_log = networkArtifact;
+
+    return evidence;
+  }
+
+  async #observeState(session, timeoutMs, context) {
+    try {
+      const output = await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, timeoutMs, context);
+      if (output.exit_code !== 0 || output.killed) {
+        return {
+          ok: false,
+          label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
+          message: output.killed
+            ? "Postcondition observation timed out."
+            : "Postcondition observation failed.",
+          output,
+        };
+      }
+
+      const pageMap = normalizePageMap(output, output, session, {
+        scope: "viewport",
+        include_bounds: true,
+        include_selectors: true,
+        include_values: true,
+        max_elements: 100,
+      });
+      if (!pageMap.ok) {
+        return { ok: false, label: LABEL.POSTCONDITION_FAILED, message: pageMap.message, output };
+      }
+
+      if (pageMap.page_map.url) session.current_url = pageMap.page_map.url;
+
+      return {
+        ok: true,
+        state: { url: session.current_url, text: snapshotText(output, output), page_map: pageMap.page_map },
+        output,
+      };
+    } catch (error) {
+      await recordProviderError(context, "run_command", error);
+      return { ok: false, error };
+    }
+  }
+
+  async #evaluatePostcondition(session, input, context, beforeState, commandOutput) {
+    const postcondition = input.postcondition ?? { kind: "none" };
+    const kind = postcondition.kind ?? "none";
+    if (kind === "none") {
+      return { ok: true, result: evaluatePostcondition(postcondition) };
+    }
+
+    let afterState = { url: session.current_url, text: commandOutput?.stdout ?? "" };
+
+    if (needsPostconditionObservation(kind)) {
+      const observation = await this.#observeState(session, input.timeout_ms, context);
+      if (!observation.ok) return { ok: false, observation_failed: true, ...observation };
+      afterState = observation.state;
+    }
+
+    const result = evaluatePostcondition(postcondition, { before: beforeState, after: afterState });
+    await recordPostconditionTrace(context, postcondition, result);
+    return { ok: result.ok, result };
+  }
+
+  async #writeScreenshotEvidence(output, session, context) {
+    const bytes = decodeScreenshotBytes(output.stdout);
+    const artifact = await writeEvidenceArtifact(context, {
+      kind: "screenshot",
+      name: "screenshot",
+      session_id: session.session_id,
+      content_type: "image/png",
+      data: bytes,
+      metadata: { provider: PROVIDER, source: "agent-browser-screenshot" },
+    });
+    return { ...artifact, byte_length: bytes.byteLength };
+  }
+
+  // --- profile / storage_state -------------------------------------------
+
+  async #reseedStorageState(session, state, timeoutMs, context) {
+    const cookies = Array.isArray(state?.cookies) ? state.cookies : [];
+    if (cookies.length > 0) {
+      await this.#execRaw(
+        session,
+        `agent-browser cookies set ${shellQuote(JSON.stringify(cookies))}`,
+        timeoutMs,
+        context,
+        "agent-browser cookies set '[storage-state]'",
+      );
+    }
+
+    const localStorage = collectLocalStorage(state);
+    if (localStorage.length > 0) {
+      await this.#execRaw(
+        session,
+        `agent-browser storage local set ${shellQuote(JSON.stringify(localStorage))}`,
+        timeoutMs,
+        context,
+        "agent-browser storage local set '[storage-state]'",
+      );
+    }
+  }
+
+  // Capture cookies + localStorage. Returns ok:false if EITHER capture command
+  // failed/timed out, and degenerate:true if both came back empty — so the
+  // caller never overwrites a good profile with empty state on a transient
+  // failure (the spike's destructive sharp edge).
+  async #captureStorageState(session, timeoutMs, context) {
+    const cookiesOut = await this.#execRaw(session, "agent-browser cookies get", timeoutMs, context);
+    const storageOut = await this.#execRaw(session, "agent-browser storage local get", timeoutMs, context);
+
+    const captureOk =
+      cookiesOut.exit_code === 0 &&
+      !cookiesOut.killed &&
+      storageOut.exit_code === 0 &&
+      !storageOut.killed;
+
+    const cookies = parseJsonArray(cookiesOut.stdout);
+    const localStorage = parseJsonArray(storageOut.stdout);
+    const origin = originFromUrl(session.current_url);
+    const state = {
+      cookies,
+      origins: origin ? [{ origin, localStorage }] : localStorage.length > 0 ? [{ origin: null, localStorage }] : [],
+    };
+
+    return {
+      ok: captureOk,
+      degenerate: cookies.length === 0 && localStorage.length === 0,
+      state,
+    };
+  }
+}
+
+function viewportCommand(viewport) {
+  return ["viewport", String(viewport.width), String(viewport.height)];
+}
+
+function normalizeExecuteOutput(raw) {
+  return {
+    stdout: typeof raw?.stdout === "string" ? raw.stdout : "",
+    stderr: typeof raw?.stderr === "string" ? raw.stderr : "",
+    result: raw?.result === undefined ? null : raw.result,
+    exit_code: Number.isInteger(raw?.exit_code) ? raw.exit_code : 0,
+    killed: raw?.killed === true,
+  };
+}
+
+function collectLocalStorage(state) {
+  if (Array.isArray(state?.localStorage)) return state.localStorage;
+  const origins = Array.isArray(state?.origins) ? state.origins : [];
+  return origins.flatMap((entry) =>
+    Array.isArray(entry?.localStorage) ? entry.localStorage : [],
+  );
+}
+
+function parseJsonArray(stdout) {
+  if (typeof stdout !== "string" || stdout.trim() === "") return [];
+  try {
+    const parsed = JSON.parse(stdout);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function originFromUrl(url) {
+  if (typeof url !== "string" || url === "") return null;
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function needsPostconditionObservation(kind) {
+  return !["none", "url_contains", "url_changed"].includes(kind);
+}
+
+async function recordPostconditionTrace(context, postcondition, result) {
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.POSTCONDITION,
+    operation: "run_command",
+    provider: PROVIDER,
+    input: { postcondition, details: result.details },
+    ok: result.ok,
+    label: result.label,
+  });
+}
+
+// `command` is already trace-safe: sensitive call-sites pass a fixed
+// placeholder into #execRaw, so no payload bytes ever reach this function.
+async function recordProviderCall(context, command, output) {
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.PROVIDER_CALL,
+    operation: "run_command",
+    provider: PROVIDER,
+    input: {
+      command,
+      exit_code: output.exit_code,
+      killed: output.killed,
+      stdout_length: output.stdout.length,
+      stderr_length: output.stderr.length,
+    },
+    ok: true,
+  });
+}
+
+async function recordProviderError(context, operation, error) {
+  await safeRecordProviderTrace(context, {
+    type: TRACE_EVENT.PROVIDER_ERROR,
+    operation,
+    provider: PROVIDER,
+    input: { error: { label: LABEL.PROVIDER_FAILED, message: String(error?.message ?? "") } },
+    ok: false,
+    label: LABEL.PROVIDER_FAILED,
+  });
+}
+
+async function safeRecordProviderTrace(context, fields) {
+  try {
+    await recordTraceEvent(context, fields);
+  } catch (error) {
+    if (context.trace?.strict === true) throw error;
+  }
+}
+
+function stoppedReceipt(sessionId, context) {
+  return createReceipt(
+    {
+      operation: "stop_session",
+      ok: true,
+      session_id: sessionId,
+      status: STATUS.STOPPED,
+      label: LABEL.TASK_SUCCEEDED,
+    },
+    context,
+  );
+}
+
+function navigationFailedReceipt(operation, session, opened, context) {
+  return createReceipt(
+    {
+      operation,
+      ok: false,
+      session_id: session.session_id,
+      provider: PROVIDER,
+      label: opened.output?.killed ? LABEL.TIMEOUT : LABEL.NAVIGATION_FAILED,
+      current_url: session.current_url,
+      output: opened.output,
+      error: {
+        label: opened.output?.killed ? LABEL.TIMEOUT : LABEL.NAVIGATION_FAILED,
+        message: opened.output?.killed
+          ? "Local navigation timed out."
+          : "Local navigation failed.",
+      },
+    },
+    context,
+  );
+}
+
+function providerErrorReceipt(operation, options, context) {
+  return createErrorReceipt(
+    operation,
+    LABEL.PROVIDER_FAILED,
+    "Local provider request failed.",
+    { ...options, provider: PROVIDER, retry_hint: "Retry, or check the local agent-browser daemon." },
+    context,
+  );
+}
+
+function sessionExpiredReceipt(operation, sessionId, context) {
+  return createErrorReceipt(
+    operation,
+    LABEL.SESSION_EXPIRED,
+    "Browser session is unknown, stopped, or expired.",
+    { session_id: sessionId, provider: PROVIDER, retry_hint: "Start a new browser session." },
+    context,
+  );
+}
+
+function postconditionFailedReceipt(operation, session, output, postcondition, context) {
+  return createReceipt(
+    {
+      operation,
+      ok: false,
+      session_id: session.session_id,
+      provider: PROVIDER,
+      label: LABEL.POSTCONDITION_FAILED,
+      current_url: session.current_url,
+      output,
+      error: { label: LABEL.POSTCONDITION_FAILED, message: postcondition.message },
+    },
+    context,
+  );
+}
+
+function postconditionObservationFailedReceipt(operation, session, output, observation, context) {
+  return createReceipt(
+    {
+      operation,
+      ok: false,
+      session_id: session.session_id,
+      provider: PROVIDER,
+      label: observation.label ?? LABEL.PROVIDER_FAILED,
+      current_url: session.current_url,
+      output: { command: output, observation: observation.output ?? null },
+      error: {
+        label: observation.label ?? LABEL.PROVIDER_FAILED,
+        message: observation.message ?? "Postcondition observation failed.",
+      },
+    },
+    context,
+  );
+}
