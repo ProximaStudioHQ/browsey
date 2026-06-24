@@ -111,12 +111,23 @@ export function normalizePageMap(raw, output, session, options, redact = identit
     .map((entry) => normalizePageMapElement(entry, options, redact))
     .filter(Boolean);
 
+  // Visible-text proxy for text assertions: the accessible names of ALL named
+  // snapshot entries (heading/text/link/button), NOT just the interactive
+  // elements kept for click targeting. Without this, `text_visible` could only
+  // ever match an interactive element's label and would miss ordinary heading
+  // and label copy that is plainly on the page.
+  const visibleText = Array.from(snapshotEntries.values())
+    .map((entry) => entry.label)
+    .filter((label) => typeof label === "string" && label.trim() !== "")
+    .join("\n");
+
   return {
     ok: true,
     page_map: {
       source: PAGE_MAP_SOURCE,
       scope: options.scope,
       url: url ? redact(url) : null,
+      text: visibleText ? redact(visibleText) : null,
       elements,
       element_count: elements.length,
       raw_element_count: elementRefs.length,
@@ -188,7 +199,11 @@ function extractSnapshotEntries(snapshot) {
   const entries = new Map();
 
   for (const line of snapshot.split(/\r?\n/)) {
-    const ref = line.match(/\[ref=([^,\]\s]+)/)?.[1];
+    // Real agent-browser emits the ref anywhere in the annotation bracket, e.g.
+    // `[level=1, ref=e1]` (ref last) as well as `[ref=e2, url=...]` (ref first).
+    // Match `ref=` on a word boundary so leading attributes don't hide it; `\b`
+    // still excludes `href=`.
+    const ref = line.match(/\bref=([^,\]\s]+)/)?.[1];
     if (!ref || entries.has(ref)) continue;
 
     const role = line.match(/^\s*-\s*([^\s"]+)/)?.[1] ?? null;

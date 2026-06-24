@@ -274,3 +274,33 @@ test("page_map skips hidden controls and non-interactive nodes before capping", 
   assert.equal(receipt.page_map.element_count, 2);
   assert.equal(receipt.page_map.truncated, true);
 });
+
+test("page_map parses ref-last annotations and surfaces non-interactive text", async () => {
+  // Real agent-browser emits the ref AFTER other attributes, e.g.
+  // `[level=1, ref=e1]`. Headings/text are non-interactive so they are dropped
+  // from `elements`, but their accessible names must still reach
+  // `page_map.text` so `text_visible` can match ordinary page copy.
+  // Regression: the ref regex once only matched `[ref=...]` at the bracket
+  // start, so a real heading was lost entirely and `text_visible` could never
+  // see it (caught by a live run against example.com, green in all mocks).
+  const { receipt } = await pageMapFor({
+    origin: "https://example.com/",
+    refs: {
+      e2: { role: "link", name: "Learn more", isVisible: true },
+    },
+    snapshot: [
+      '- heading "Example Domain" [level=1, ref=e1]',
+      '- link "Learn more" [ref=e2, url=https://iana.org/]',
+    ].join("\n"),
+  });
+
+  assert.equal(receipt.ok, true);
+  // The non-interactive heading is not a targetable element ...
+  assert.deepEqual(
+    receipt.page_map.elements.map((element) => element.ref),
+    ["e2"],
+  );
+  // ... but its text is surfaced even though `ref` was not the first attribute.
+  assert.match(receipt.page_map.text, /Example Domain/);
+  assert.match(receipt.page_map.text, /Learn more/);
+});

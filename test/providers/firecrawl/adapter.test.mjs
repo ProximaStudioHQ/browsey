@@ -843,6 +843,7 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
     source: "agent-browser-snapshot",
     scope: "viewport",
     url: "https://example.com/account",
+    text: "Ignored account heading\nSave changes\nPassword\nAccount settings",
     elements: [
       {
         ref: "e1",

@@ -85,18 +85,21 @@ async function runStep(client, sessionId, step, priorState, context) {
   const afterState = {
     url: receipt.current_url ?? priorState.url,
     page_map: null,
+    text: null,
   };
 
   // Only fetch a page_map if some assertion needs element/text/page state.
   if (step.expects.some((a) => NEEDS_PAGE_MAP_KINDS.has(a.kind))) {
     const pageMapReceipt = await client.page_map({ session_id: sessionId }, context);
     afterState.page_map = pageMapReceipt.page_map ?? null;
+    // The page_map carries the page's visible-text proxy; `text_visible` reads it.
+    afterState.text = pageMapReceipt.page_map?.text ?? null;
     if (pageMapReceipt.current_url) afterState.url = pageMapReceipt.current_url;
   }
 
   const state = {
     before: priorState,
-    after: { url: afterState.url, page_map: afterState.page_map },
+    after: { url: afterState.url, page_map: afterState.page_map, text: afterState.text },
     report,
   };
 
