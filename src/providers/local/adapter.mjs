@@ -1,5 +1,5 @@
 import { LABEL } from "../../core/labels.mjs";
-import { writeEvidenceArtifact } from "../../core/evidence.mjs";
+import { redactEvidenceData, writeEvidenceArtifact } from "../../core/evidence.mjs";
 import {
   createErrorReceipt,
   createReceipt,
@@ -33,7 +33,7 @@ import {
   scrubNetworkOrigins,
   shapeObserverReport,
 } from "../../core/browser-observer.mjs";
-import { readProfile, writeProfile } from "../../core/profiles.mjs";
+import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
 
 const PROVIDER = "local";
@@ -80,9 +80,15 @@ export class LocalAdapter {
     this.#sessions.set(sessionId, session);
 
     try {
-      const profileState = session.profile_key
+      // Session state comes from EITHER a persisted profile_key OR an injected
+      // storage_state file path (the suite parser enforces XOR; if both are
+      // somehow present, profile_key wins as the durable source). Either way it
+      // resolves to a Playwright storage_state object reseeded after the open.
+      const sessionState = session.profile_key
         ? await readProfile(context, session.profile_key)
-        : null;
+        : input.storage_state
+          ? await readStorageStateFile(input.storage_state)
+          : null;
 
       // Navigate first: agent-browser self-launches its Chromium on `open`, so
       // the browser does not exist before it. Apply viewport afterwards.
@@ -92,7 +98,7 @@ export class LocalAdapter {
           ["open", input.url],
           input.timeout_ms,
           context,
-          profileState,
+          sessionState,
         );
         if (!opened.ok) {
           return navigationFailedReceipt("start_session", session, opened, context);
@@ -380,7 +386,7 @@ export class LocalAdapter {
     return output;
   }
 
-  async #navigate(session, argv, timeoutMs, context, profileState) {
+  async #navigate(session, argv, timeoutMs, context, sessionState) {
     const output = await this.#exec(session, argv, timeoutMs, context);
     if (output.exit_code !== 0 || output.killed) {
       return { ok: false, output };
@@ -388,8 +394,8 @@ export class LocalAdapter {
     const openedUrl = parseOpenUrl(argv);
     if (openedUrl) session.current_url = openedUrl;
 
-    if (profileState) {
-      await this.#reseedStorageState(session, profileState, timeoutMs, context);
+    if (sessionState) {
+      await this.#reseedStorageState(session, sessionState, timeoutMs, context);
     }
     await this.#injectObserver(session, timeoutMs, context);
     return { ok: true, output };
@@ -451,6 +457,18 @@ export class LocalAdapter {
       metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
     });
     evidence.network_log = networkArtifact;
+
+    // Inline, capped, redacted console/network summary on the receipt. The
+    // artifact refs above stay canonical, but the verification layer
+    // (`src/verify/assertions.mjs`) reads these entries straight off the receipt
+    // for `no_console_errors` / `no_failed_requests`, with no artifact-store
+    // round-trip. Each entry is run through the canonical `redactEvidenceData`
+    // (key-name + secret-shaped substring scrubbing), and network URLs are
+    // additionally query-string- and basic-auth-stripped for the inline copy.
+    // Caps bound the payload size. Redaction is best-effort, not a guarantee:
+    // treat the inline summary as reduced, not provably secret-free.
+    evidence.console = summarizeConsoleEvidence(report.console, report.consoleIssues);
+    evidence.network = summarizeNetworkEvidence(network, report.failingNetwork);
 
     return evidence;
   }
@@ -584,6 +602,64 @@ export class LocalAdapter {
 
 function viewportCommand(viewport) {
   return ["viewport", String(viewport.width), String(viewport.height)];
+}
+
+// Inline receipt summary caps. Independent of the observer ring-buffer caps;
+// these bound what rides on the receipt itself so it never carries an unbounded
+// payload even if the buffers grow.
+const INLINE_CONSOLE_CAP = 40;
+const INLINE_NETWORK_CAP = 60;
+
+function summarizeConsoleEvidence(consoleEntries, consoleIssues) {
+  const entries = Array.isArray(consoleEntries) ? consoleEntries : [];
+  const issues = Array.isArray(consoleIssues) ? consoleIssues : [];
+  return {
+    entries: capInlineEntries(entries, INLINE_CONSOLE_CAP).map(redactConsoleEntry),
+    issues: capInlineEntries(issues, INLINE_CONSOLE_CAP).map(redactConsoleEntry),
+    total: entries.length,
+    truncated: entries.length > INLINE_CONSOLE_CAP,
+  };
+}
+
+function summarizeNetworkEvidence(networkEntries, failingEntries) {
+  const entries = Array.isArray(networkEntries) ? networkEntries : [];
+  const failing = Array.isArray(failingEntries) ? failingEntries : [];
+  return {
+    entries: capInlineEntries(entries, INLINE_NETWORK_CAP).map(redactNetworkEntry),
+    failing: capInlineEntries(failing, INLINE_NETWORK_CAP).map(redactNetworkEntry),
+    total: entries.length,
+    truncated: entries.length > INLINE_NETWORK_CAP,
+  };
+}
+
+// Keep the most recent entries (ring buffers append, so the tail is freshest).
+function capInlineEntries(list, cap) {
+  return list.length > cap ? list.slice(list.length - cap) : list;
+}
+
+// The inline copy bypasses writeEvidenceArtifact, so it must redact itself with
+// the SAME canonical rules (key-name + secret-shaped substrings), not a weaker
+// hand-rolled subset. Console entries pass straight through redactEvidenceData.
+function redactConsoleEntry(entry) {
+  return redactEvidenceData(entry);
+}
+
+// Network entries get the canonical redaction PLUS aggressive URL reduction:
+// the inline copy drops the whole query string (a `?token=`/`?api_key=` carrier)
+// and any basic-auth credentials. The full URL survives only on the canonical
+// artifact-store copy, which the inline summary is not.
+function redactNetworkEntry(entry) {
+  const redacted = redactEvidenceData(entry);
+  if (redacted && typeof redacted === "object" && typeof redacted.url === "string") {
+    return { ...redacted, url: stripUrlSecrets(redacted.url) };
+  }
+  return redacted;
+}
+
+function stripUrlSecrets(url) {
+  return url
+    .split("?")[0]
+    .replace(/(\/\/)[^/\s:@]+:[^/\s:@]+@/g, "$1[redacted]@");
 }
 
 function normalizeExecuteOutput(raw) {

@@ -806,6 +806,15 @@ function unsupportedStartSessionOption(input, context) {
     );
   }
 
+  if (input.storage_state) {
+    return createUnsupportedCapabilityReceipt(
+      "start_session",
+      "Firecrawl Browser Sandbox session creation cannot inject storage_state; use the local provider for storage_state-backed auth.",
+      { provider: "firecrawl" },
+      context,
+    );
+  }
+
   return null;
 }
 

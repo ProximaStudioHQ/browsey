@@ -1,0 +1,190 @@
+// Suite format + parser.
+//
+// MVP on-disk format is JSON (`*.suite.json`), same field model as the impl
+// spec's YAML example:
+//
+//   { suite, target, session?, expect?, steps[] }
+//
+// `parseSuite(obj)` validates and normalizes to a PLAN the runner consumes:
+//
+//   { suite, target, session, runChecks, steps: [{ command: [argv], expects: [...] }] }
+//
+// The runner takes the normalized plan, NOT raw JSON/YAML — so a YAML loader can
+// be added later (load -> object -> parseSuite) WITHOUT touching the runner.
+//
+// Step sugar:  { <verb>: <arg|argv>, expect?: <assertion|assertion[]> }
+//   - string value  -> [verb, value]
+//   - array value   -> raw argv passthrough (the value already IS the argv)
+//   - `run` is the generic argv verb (its array value is the whole command).
+// Assertion sugar: a bare string (zero-arg kind) or a single-key map
+//   { kind: {args} }, mirroring the runtime postcondition object.
+
+import { isAssertionKind } from "./assertions.mjs";
+
+const RESERVED_STEP_KEYS = new Set(["expect"]);
+
+// When an assertion's value is a bare scalar (e.g. `{ url_contains: "/x" }`),
+// it maps to the kind's primary positional arg field. Mirrors the postcondition
+// object's field names so a normalized assertion is field-for-field a
+// postcondition object.
+const PRIMARY_ARG_FIELD = Object.freeze({
+  url_contains: "text",
+  text_visible: "text",
+  visible: "target",
+  gone: "target",
+  value_equals: "value",
+  checked: "target",
+  unchecked: "target",
+  no_console_errors: "ignore",
+  no_failed_requests: "ignore",
+});
+
+export function parseSuite(obj) {
+  if (!isPlainObject(obj)) {
+    throw new SuiteError("Suite must be a plain object.");
+  }
+
+  const suite = typeof obj.suite === "string" && obj.suite.trim() !== "" ? obj.suite.trim() : null;
+  const target = parseTarget(obj.target);
+  const session = parseSession(obj.session);
+  const runChecks = parseExpect(obj.expect, "suite-level expect");
+  const steps = parseSteps(obj.steps);
+
+  return { suite, target, session, runChecks, steps };
+}
+
+function parseTarget(target) {
+  if (typeof target !== "string" || target.trim() === "") {
+    throw new SuiteError("Suite must declare exactly one target URL.");
+  }
+  return target.trim();
+}
+
+// A session is optional. When present it must carry EXACTLY ONE of
+// `profile_key` or `storage_state` (XOR) — never both, never neither.
+function parseSession(session) {
+  if (session === undefined || session === null) return null;
+  if (!isPlainObject(session)) {
+    throw new SuiteError("session must be an object.");
+  }
+
+  const hasProfile = typeof session.profile_key === "string" && session.profile_key.trim() !== "";
+  const hasStorage = typeof session.storage_state === "string" && session.storage_state.trim() !== "";
+
+  if (hasProfile === hasStorage) {
+    throw new SuiteError(
+      "session must have exactly one of profile_key or storage_state.",
+    );
+  }
+
+  return hasProfile
+    ? { profile_key: session.profile_key.trim() }
+    : { storage_state: session.storage_state.trim() };
+}
+
+function parseSteps(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    throw new SuiteError("Suite must declare a non-empty steps array.");
+  }
+  return steps.map((step, index) => parseStep(step, index));
+}
+
+function parseStep(step, index) {
+  if (!isPlainObject(step)) {
+    throw new SuiteError(`Step ${index} must be an object.`);
+  }
+
+  const verbKeys = Object.keys(step).filter((key) => !RESERVED_STEP_KEYS.has(key));
+  if (verbKeys.length !== 1) {
+    throw new SuiteError(
+      `Step ${index} must have a single verb key (got: ${verbKeys.join(", ") || "none"}).`,
+    );
+  }
+
+  const verb = verbKeys[0];
+  const command = normalizeCommand(verb, step[verb], index);
+  const expects = parseExpect(step.expect, `step ${index} expect`);
+
+  return { command, expects };
+}
+
+// string value  -> [verb, value]
+// array value   -> raw argv passthrough (the value already is the full argv)
+function normalizeCommand(verb, value, index) {
+  if (Array.isArray(value)) {
+    if (value.length === 0 || !value.every((arg) => typeof arg === "string")) {
+      throw new SuiteError(`Step ${index} argv must be a non-empty array of strings.`);
+    }
+    return [...value];
+  }
+  if (typeof value === "string") {
+    return [verb, value];
+  }
+  throw new SuiteError(
+    `Step ${index} verb "${verb}" must take a string arg or an argv array.`,
+  );
+}
+
+// `expect` is absent, a single assertion, or an array of assertions. Each
+// assertion is a bare string (zero-arg kind) or a single-key map { kind: {args} }.
+function parseExpect(expect, where) {
+  if (expect === undefined || expect === null) return [];
+  const list = Array.isArray(expect) ? expect : [expect];
+  return list.map((assertion) => parseAssertion(assertion, where));
+}
+
+function parseAssertion(assertion, where) {
+  if (typeof assertion === "string") {
+    return normalizeAssertion(assertion, {}, where);
+  }
+  if (isPlainObject(assertion)) {
+    const keys = Object.keys(assertion);
+    if (keys.length !== 1) {
+      throw new SuiteError(
+        `An assertion in ${where} must be a single-key map { kind: {args} }.`,
+      );
+    }
+    const kind = keys[0];
+    const value = assertion[kind];
+    const args = normalizeAssertionArgs(kind, value, where);
+    return normalizeAssertion(kind, args, where);
+  }
+  throw new SuiteError(
+    `An assertion in ${where} must be a string or a single-key map.`,
+  );
+}
+
+// An assertion value may be an object of named args, a bare scalar mapped to the
+// kind's primary positional field, or absent (zero-arg).
+function normalizeAssertionArgs(kind, value, where) {
+  if (value === undefined || value === null) return {};
+  if (isPlainObject(value)) return value;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    const field = PRIMARY_ARG_FIELD[kind];
+    if (!field) {
+      throw new SuiteError(
+        `Assertion "${kind}" in ${where} does not take a positional value.`,
+      );
+    }
+    return { [field]: value };
+  }
+  throw new SuiteError(`Assertion "${kind}" args in ${where} must be an object or scalar.`);
+}
+
+function normalizeAssertion(kind, args, where) {
+  if (!isAssertionKind(kind)) {
+    throw new SuiteError(`Unknown assertion kind "${kind}" in ${where}.`);
+  }
+  return { kind, ...args };
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+export class SuiteError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SuiteError";
+  }
+}

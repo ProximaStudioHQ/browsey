@@ -58,7 +58,12 @@ function normalizeText(value, fallback) {
   return String(fallback);
 }
 
-function redactEvidenceData(value, key = "") {
+// Canonical evidence redactor. Recursively walks data/metadata, replacing any
+// value under a sensitive key NAME with `[redacted]` and scrubbing secret-shaped
+// substrings out of every string. Exported so non-artifact surfaces (e.g. the
+// local adapter's inline console/network receipt summary) redact with the SAME
+// rules instead of hand-rolling a weaker subset.
+export function redactEvidenceData(value, key = "") {
   if (typeof value === "string") {
     if (isSensitiveKey(key)) return "[redacted]";
     return redactEvidenceString(value);
@@ -77,10 +82,55 @@ function redactEvidenceData(value, key = "") {
   return value;
 }
 
-function redactEvidenceString(value) {
+// Sensitive key names that, when they appear inline in a string as a query
+// param (`token=...`) or a JSON pair (`"token":"..."`), mark the following value
+// as secret. Mirrors SENSITIVE_KEY_FRAGMENTS (the structural object-key set),
+// including `value` so a serialized cookie/value pair logged into free-form
+// console text is scrubbed the same way the structural `value` key is.
+const SENSITIVE_INLINE_KEYS = Object.freeze([
+  "apikey",
+  "api_key",
+  "authorization",
+  "auth",
+  "cookie",
+  "password",
+  "passwd",
+  "secret",
+  "token",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "session",
+  "sessionid",
+  "value",
+]);
+
+const SENSITIVE_INLINE_KEY_PATTERN = SENSITIVE_INLINE_KEYS.join("|");
+
+// `key=value` (query strings / form bodies). Stops at &, whitespace, quotes.
+const SENSITIVE_PAIR_QUERY = new RegExp(
+  `((?:${SENSITIVE_INLINE_KEY_PATTERN})\\s*=\\s*)[^&\\s"'\`]+`,
+  "gi",
+);
+// `"key":"value"` / `"key": "value"` (JSON.stringify'd objects logged to console).
+const SENSITIVE_PAIR_JSON = new RegExp(
+  `("(?:${SENSITIVE_INLINE_KEY_PATTERN})"\\s*:\\s*")[^"]*(")`,
+  "gi",
+);
+// JWT-shaped tokens: header.payload.signature, each base64url. Catches a logged
+// auth token even when it is not behind a recognizable key.
+const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+// Basic-auth credentials embedded in a URL: scheme://user:pass@host
+const BASIC_AUTH_URL = /(\/\/)[^/\s:@]+:[^/\s:@]+@/g;
+
+export function redactEvidenceString(value) {
   return value
     .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
-    .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
+    .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]")
+    .replace(JWT_PATTERN, "[redacted-token]")
+    .replace(SENSITIVE_PAIR_QUERY, "$1[redacted]")
+    .replace(SENSITIVE_PAIR_JSON, "$1[redacted]$2")
+    .replace(BASIC_AUTH_URL, "$1[redacted]@");
 }
 
 function isSensitiveKey(key) {

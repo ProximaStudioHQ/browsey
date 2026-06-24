@@ -180,6 +180,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
         provider: "fake",
         url: null,
         profile_key: null,
+        storage_state: null,
         viewport: null,
         live_view: false,
         timeout_ms: 60000,

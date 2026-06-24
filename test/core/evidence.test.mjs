@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { writeEvidenceArtifact } from "../../src/core/evidence.mjs";
+import {
+  redactEvidenceData,
+  redactEvidenceString,
+  writeEvidenceArtifact,
+} from "../../src/core/evidence.mjs";
 
 function ids() {
   let next = 0;
@@ -54,6 +58,33 @@ test("writes JSON evidence to the local file artifact store by default", async (
     value: "[redacted]",
     note: "[redacted-bearer-token] and [redacted-firecrawl-key]",
   });
+});
+
+test("redactEvidenceString scrubs secret-shaped substrings beyond Bearer/fc-", () => {
+  const cases = [
+    ["https://api/x?token=eyJabc.def.ghi", "eyJabc.def.ghi"],
+    ["https://api/y?api_key=AKIA-super-secret", "AKIA-super-secret"],
+    ["fetch https://user:hunter2@host/z failed", "hunter2"],
+    ['logged {"token":"eyJabc.def.ghi"}', "eyJabc.def.ghi"],
+    ["document.cookie value=topsecretcookie123", "topsecretcookie123"],
+  ];
+  for (const [input, secret] of cases) {
+    const out = redactEvidenceString(input);
+    assert.ok(!out.includes(secret), `secret survived: ${secret} in ${out}`);
+  }
+});
+
+test("redactEvidenceData redacts sensitive object keys and string secrets together", () => {
+  const out = redactEvidenceData({
+    url: "https://api/x?token=eyJabc.def.ghi",
+    cookie: "abc",
+    nested: { authorization: "Bearer zzz", note: "plain text" },
+  });
+  const serialized = JSON.stringify(out);
+  assert.ok(!serialized.includes("eyJabc.def.ghi"), "query token scrubbed");
+  assert.equal(out.cookie, "[redacted]", "sensitive key redacted structurally");
+  assert.equal(out.nested.authorization, "[redacted]", "nested sensitive key redacted");
+  assert.equal(out.nested.note, "plain text", "benign text preserved");
 });
 
 test("writes evidence through an injected managed artifact store", async () => {

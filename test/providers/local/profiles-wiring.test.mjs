@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -70,6 +70,70 @@ test("start_session reseeds an existing profile after open via cookies/storage s
     const openIdx = shell.calls.findIndex((c) => c.includes("'open'"));
     const cookieIdx = shell.calls.findIndex((c) => c.includes("cookies") && c.includes("set"));
     assert.ok(openIdx >= 0 && cookieIdx > openIdx, "reseed runs after open");
+  });
+});
+
+test("start_session consumes an injected storage_state file and reseeds after open", async () => {
+  await withTempRoot(async (root) => {
+    const statePath = path.join(root, "auth.storage.json");
+    await writeFile(statePath, JSON.stringify(SAVED_STATE), "utf8");
+
+    const shell = createShell();
+    const adapter = createLocalAdapter({ runShell: shell });
+    await adapter.start_session(
+      { url: "https://app.local", storage_state: statePath },
+      { artifact_root: root, idFactory: ids() },
+    );
+
+    const cookieSet = shell.calls.find((c) => c.includes("cookies") && c.includes("set"));
+    const storageSet = shell.calls.find((c) => c.includes("storage") && c.includes("set"));
+    assert.ok(cookieSet, "reseeded cookies from the storage_state file");
+    assert.ok(storageSet, "reseeded localStorage from the storage_state file");
+
+    const openIdx = shell.calls.findIndex((c) => c.includes("'open'"));
+    const cookieIdx = shell.calls.findIndex((c) => c.includes("cookies") && c.includes("set"));
+    assert.ok(openIdx >= 0 && cookieIdx > openIdx, "reseed runs after open");
+  });
+});
+
+test("start_session storage_state reseed shows only the [storage-state] placeholder in the trace", async () => {
+  await withTempRoot(async (root) => {
+    const statePath = path.join(root, "auth.storage.json");
+    await writeFile(statePath, JSON.stringify(SAVED_STATE), "utf8");
+
+    const events = [];
+    const artifactStore = {
+      async writeEvidenceArtifact(artifact) {
+        return { kind: "memory", evidence_id: artifact.evidence_id };
+      },
+      async writeTraceEvent(traceId, event) {
+        events.push(event);
+      },
+    };
+    const shell = createShell();
+    const adapter = createLocalAdapter({ runShell: shell });
+    await adapter.start_session(
+      { url: "https://app.local", storage_state: statePath },
+      { artifact_root: root, idFactory: ids(), artifact_store: artifactStore, trace_id: "trc_ss" },
+    );
+
+    const serialized = JSON.stringify(events);
+    assert.ok(serialized.includes("[storage-state]"), "reseed recorded as a placeholder");
+    // No cookie/localStorage payload bytes reach the trace.
+    assert.ok(!serialized.includes("secret"), "cookie value never in the trace");
+    assert.ok(!serialized.includes('"name":"k"'), "localStorage payload never in the trace");
+  });
+});
+
+test("start_session does not reseed when an injected storage_state file is missing", async () => {
+  await withTempRoot(async (root) => {
+    const shell = createShell();
+    const adapter = createLocalAdapter({ runShell: shell });
+    await adapter.start_session(
+      { url: "https://app.local", storage_state: path.join(root, "nope.json") },
+      { artifact_root: root, idFactory: ids() },
+    );
+    assert.ok(!shell.calls.some((c) => c.includes("cookies") && c.includes("set")));
   });
 });
 

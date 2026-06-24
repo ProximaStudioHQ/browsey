@@ -25,11 +25,25 @@ test("validates and normalizes start_session input", () => {
     provider: "firecrawl",
     url: "https://example.com/path",
     profile_key: null,
+    storage_state: null,
     viewport: { width: 1440, height: 1024 },
     live_view: true,
     timeout_ms: 120000,
     metadata: { request_id: "abc" },
   });
+});
+
+test("whitelists a storage_state path and rejects an empty one", () => {
+  const accepted = validateStartSessionInput({ storage_state: "./fixtures/auth.storage.json" });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.input.storage_state, "./fixtures/auth.storage.json");
+
+  const absent = validateStartSessionInput({});
+  assert.equal(absent.input.storage_state, null);
+
+  const empty = validateStartSessionInput({ storage_state: "" });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.receipt.label, LABEL.VALIDATION_FAILED);
 });
 
 test("returns validation_failed receipts for invalid public input", () => {

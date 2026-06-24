@@ -285,6 +285,19 @@ test("start_session rejects initial navigation and viewport until command suppor
   assertNoProviderSecrets(viewport);
 });
 
+test("start_session rejects storage_state as unsupported (use the local provider)", async () => {
+  const fetch = createFetch([]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+
+  const receipt = await adapter.start_session({ storage_state: "./fixtures/auth.storage.json" });
+
+  assert.equal(fetch.calls.length, 0, "no provider call for an unsupported option");
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(receipt.provider, "firecrawl");
+  assertNoProviderSecrets(receipt);
+});
+
 test("start_session can disable live view and profile saveChanges from input", async () => {
   const fetch = createFetch([
     createJsonResponse(200, {

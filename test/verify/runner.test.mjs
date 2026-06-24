@@ -1,0 +1,414 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { LABEL } from "../../src/core/labels.mjs";
+import { runAdhoc } from "../../src/verify/adhoc.mjs";
+import { runPlan } from "../../src/verify/runner.mjs";
+import { parseSuite } from "../../src/verify/suite.mjs";
+
+// A fake BrowseyClient implementing the contract the driver uses. Returns canned
+// receipts + an inline console/network summary, recording every call in order.
+// Mirrors the fake-adapter style in test/browsey.test.mjs.
+function createFakeClient(options = {}) {
+  const calls = [];
+  const pageMaps = options.pageMaps ?? {};
+  const reports = options.reports ?? {};
+  const failCommands = options.failCommands ?? new Set();
+  let stepIndex = -1;
+  let currentUrl = null;
+
+  return {
+    calls,
+    capabilities() {
+      return { provider: "fake" };
+    },
+    async start_session(input) {
+      calls.push(["start_session", input]);
+      currentUrl = input.url ?? null;
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_fake",
+        current_url: currentUrl,
+        session: { session_id: "bsn_fake", provider: "fake", current_url: currentUrl },
+      };
+    },
+    async run_command(input) {
+      stepIndex += 1;
+      calls.push(["run_command", input.command]);
+      const verb = input.command[0];
+      if (verb === "open") currentUrl = input.command[1];
+      const failed = failCommands.has(stepIndex);
+      return {
+        ok: !failed,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        label: failed ? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
+        evidence: reports[stepIndex] ?? { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      };
+    },
+    async page_map(input) {
+      calls.push(["page_map", input.session_id]);
+      return {
+        ok: true,
+        operation: "page_map",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        page_map: pageMaps[stepIndex] ?? { url: currentUrl, elements: [] },
+      };
+    },
+    async stop_session(input) {
+      calls.push(["stop_session", input.session_id]);
+      return { ok: true, operation: "stop_session", provider: "fake", session_id: input.session_id };
+    },
+  };
+}
+
+function callKinds(client) {
+  return client.calls.map((c) => c[0]);
+}
+
+// --- ordering & lifecycle --------------------------------------------------
+
+test("runPlan starts a session, runs steps in order, then stops the session", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "ordered",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/a" },
+      { run: ["click", "@e1"] },
+      { run: ["click", "@e2"] },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.suite, "ordered");
+  assert.deepEqual(callKinds(client), [
+    "start_session",
+    "run_command",
+    "run_command",
+    "run_command",
+    "stop_session",
+  ]);
+  // commands ran in declared order
+  assert.deepEqual(
+    client.calls.filter((c) => c[0] === "run_command").map((c) => c[1]),
+    [["open", "http://localhost:3000/a"], ["click", "@e1"], ["click", "@e2"]],
+  );
+  // start_session received the target url
+  assert.equal(client.calls[0][1].url, "http://localhost:3000");
+});
+
+test("runPlan passes the session (profile_key) into start_session", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "sess",
+    target: "http://localhost:3000",
+    session: { profile_key: "dev-user" },
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  await runPlan(plan, { client });
+  assert.equal(client.calls[0][1].profile_key, "dev-user");
+});
+
+test("runPlan always stops the session even when a step fails", async () => {
+  const client = createFakeClient({ failCommands: new Set([1]) });
+  const plan = parseSuite({
+    suite: "fail-stop",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@gone"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.ok(callKinds(client).includes("stop_session"), "stop_session still called on failure");
+  assert.equal(callKinds(client).at(-1), "stop_session", "stop_session is last");
+});
+
+test("runPlan stops the session even if a step throws", async () => {
+  const client = createFakeClient();
+  const original = client.run_command;
+  let calledOnce = false;
+  client.run_command = async (input) => {
+    if (!calledOnce) {
+      calledOnce = true;
+      return original(input);
+    }
+    throw new Error("boom");
+  };
+  const plan = parseSuite({
+    suite: "throw-stop",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@x"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.ok(callKinds(client).includes("stop_session"), "stop_session called after a throw");
+});
+
+test("runPlan returns ok:false and skips steps when start_session fails", async () => {
+  const client = createFakeClient();
+  client.start_session = async (input) => {
+    client.calls.push(["start_session", input]);
+    return { ok: false, operation: "start_session", provider: "fake", session_id: null };
+  };
+  const plan = parseSuite({
+    suite: "start-fail",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.equal(result.summary.start_failed, true);
+  assert.ok(!callKinds(client).includes("run_command"), "no steps run after a failed start");
+  // stop_session still runs exactly once (idempotent cleanup, no double-call).
+  assert.equal(callKinds(client).filter((k) => k === "stop_session").length, 1);
+});
+
+// --- per-step assertions ---------------------------------------------------
+
+test("runPlan evaluates a per-step url_contains assertion against the receipt", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "url",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/dashboard", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true);
+  assert.equal(result.steps[0].assertions[0].kind, "url_contains");
+  assert.equal(result.steps[0].assertions[0].ok, true);
+});
+
+test("runPlan fails the run when a per-step assertion fails (ok aggregation)", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "url-fail",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/settings", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false, "one failing assertion -> overall ok:false");
+  assert.equal(result.steps[0].assertions[0].ok, false);
+  assert.equal(result.steps[0].assertions[0].label, LABEL.POSTCONDITION_FAILED);
+});
+
+test("runPlan fetches a page_map for element-level assertions and evaluates them", async () => {
+  const client = createFakeClient({
+    pageMaps: { 0: { url: "http://localhost:3000", elements: [{ ref: "e1", label: "New Project", visible: true }] } },
+  });
+  const plan = parseSuite({
+    suite: "visible",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000", expect: { visible: { target: "New Project" } } }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true);
+  assert.ok(callKinds(client).includes("page_map"), "page_map fetched for the element assertion");
+  assert.equal(result.steps[0].assertions[0].kind, "visible");
+  assert.equal(result.steps[0].assertions[0].ok, true);
+});
+
+test("runPlan does NOT fetch a page_map when no assertion needs page state", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "no-pm",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000/x", expect: { url_contains: "/x" } }],
+  });
+
+  await runPlan(plan, { client });
+  assert.ok(!callKinds(client).includes("page_map"), "no page_map fetched for url-only assertions");
+});
+
+// --- console/network checks ------------------------------------------------
+
+test("runPlan evaluates a per-step no_console_errors over the receipt's inline report", async () => {
+  const client = createFakeClient({
+    reports: {
+      0: {
+        console: { entries: [{ level: "error", text: "boom" }], issues: [{ level: "error", text: "boom" }] },
+        network: { entries: [], failing: [] },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "console",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000", expect: "no_console_errors" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.equal(result.steps[0].assertions[0].kind, "no_console_errors");
+  assert.equal(result.steps[0].assertions[0].ok, false);
+  assert.ok(result.steps[0].assertions[0].details.entries.length >= 1, "offending entries carried");
+});
+
+test("runPlan evaluates suite-level runChecks over the whole run", async () => {
+  const client = createFakeClient({
+    reports: {
+      0: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      1: {
+        console: { entries: [], issues: [] },
+        network: { entries: [{ url: "/api/x", status: 500 }], failing: [{ url: "/api/x", status: 500 }] },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "run-checks",
+    target: "http://localhost:3000",
+    expect: ["no_failed_requests"],
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@e1"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false, "a run-level failed request fails the run");
+  assert.equal(result.runChecks[0].kind, "no_failed_requests");
+  assert.equal(result.runChecks[0].ok, false);
+  // aggregated failing entries from across the run
+  assert.ok(result.runChecks[0].details.entries.some((e) => e.url === "/api/x"));
+});
+
+test("runPlan suite-level runChecks honor the ignore allowlist", async () => {
+  const client = createFakeClient({
+    reports: {
+      0: {
+        console: { entries: [], issues: [] },
+        network: { entries: [{ url: "/analytics", status: 500 }], failing: [{ url: "/analytics", status: 500 }] },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "ignore",
+    target: "http://localhost:3000",
+    expect: [{ no_failed_requests: { ignore: "/analytics" } }],
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true, "ignored failing request does not fail the run");
+});
+
+test("runPlan result has the documented structured shape", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "shape",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "summary"]) {
+    assert.ok(Object.hasOwn(result, key), `result has ${key}`);
+  }
+  const step = result.steps[0];
+  for (const key of ["command", "receipt", "assertions"]) {
+    assert.ok(Object.hasOwn(step, key), `step has ${key}`);
+  }
+  assert.equal(typeof result.summary, "object");
+  assert.equal(result.summary.steps, 1);
+});
+
+// --- ad-hoc shares the engine ----------------------------------------------
+
+test("runAdhoc drives the same engine from an in-memory spec", async () => {
+  const client = createFakeClient();
+  const result = await runAdhoc(
+    {
+      target: "http://localhost:3000",
+      steps: [
+        { open: "http://localhost:3000/dashboard", expect: { url_contains: "/dashboard" } },
+      ],
+    },
+    { client },
+  );
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(callKinds(client), ["start_session", "run_command", "stop_session"]);
+  assert.equal(result.steps[0].assertions[0].ok, true);
+});
+
+test("runAdhoc supports suite-level expect and a session", async () => {
+  const client = createFakeClient();
+  await runAdhoc(
+    {
+      target: "http://localhost:3000",
+      session: { profile_key: "dev" },
+      expect: ["no_console_errors"],
+      steps: [{ open: "http://localhost:3000" }],
+    },
+    { client },
+  );
+  assert.equal(client.calls[0][1].profile_key, "dev");
+});
+
+// --- storage_state survives the REAL validation pipeline -------------------
+
+// A fake ADAPTER (not client) records the post-validation input. Passing it as
+// `{ adapter }` makes runPlan build a REAL BrowseyClient around it, so the real
+// validateStartSessionInput whitelist runs — proving storage_state is not
+// stripped on the default client path.
+function createRecordingAdapter() {
+  const received = [];
+  return {
+    received,
+    name: "local",
+    capabilities() {
+      return { provider: "local" };
+    },
+    async start_session(input) {
+      received.push(input);
+      return { ok: true, operation: "start_session", provider: "local", session_id: "bsn_1" };
+    },
+    async run_prompt(input) {
+      return { ok: true, operation: "run_prompt", provider: "local", session_id: input.session_id };
+    },
+    async run_command(input) {
+      return { ok: true, operation: "run_command", provider: "local", session_id: input.session_id, evidence: {} };
+    },
+    async page_map(input) {
+      return { ok: true, operation: "page_map", provider: "local", session_id: input.session_id, page_map: { elements: [] } };
+    },
+    async stop_session(input) {
+      return { ok: true, operation: "stop_session", provider: "local", session_id: input.session_id };
+    },
+  };
+}
+
+test("runPlan passes storage_state through the real validation pipeline to start_session", async () => {
+  const adapter = createRecordingAdapter();
+  const plan = parseSuite({
+    suite: "ss",
+    target: "http://localhost:3000",
+    session: { storage_state: "./fixtures/auth.storage.json" },
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { adapter });
+
+  assert.equal(result.ok, true);
+  assert.equal(adapter.received.length, 1);
+  assert.equal(
+    adapter.received[0].storage_state,
+    "./fixtures/auth.storage.json",
+    "validation whitelisted storage_state instead of stripping it",
+  );
+});

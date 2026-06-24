@@ -31,6 +31,9 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
   const profileKey = normalizeNullableString(input.profile_key, "profile_key");
   if (!profileKey.ok) return invalid("start_session", profileKey.message, context);
 
+  const storageState = normalizeNullableString(input.storage_state, "storage_state");
+  if (!storageState.ok) return invalid("start_session", storageState.message, context);
+
   const viewport = normalizeViewport(input.viewport);
   if (!viewport.ok) return invalid("start_session", viewport.message, context);
 
@@ -54,6 +57,7 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
       provider,
       url: url.value,
       profile_key: profileKey.value,
+      storage_state: storageState.value,
       viewport: viewport.value,
       live_view: liveView.value,
       timeout_ms: timeout.value,

@@ -49,3 +49,17 @@ export async function readProfile(context = {}, profileKey) {
     throw error;
   }
 }
+
+// Read a caller-provided storage_state JSON file by absolute/relative path
+// (NOT a profile key under the artifact root). Returns the parsed Playwright
+// storage_state object, or null if the file is missing. Used when a session
+// declares `storage_state: <path>` instead of a persisted `profile_key`.
+export async function readStorageStateFile(filePath) {
+  if (typeof filePath !== "string" || filePath.trim() === "") return null;
+  try {
+    return JSON.parse(await readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}

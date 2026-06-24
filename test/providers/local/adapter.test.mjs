@@ -279,6 +279,121 @@ test("run_command writes console/network evidence from the observer readback", a
   assert.ok(kinds.includes("network_log"), "wrote network_log evidence");
 });
 
+test("run_command surfaces an inline console/network summary on the receipt for assertions", async () => {
+  const shell = createShell({
+    "__BROWSEY_BROWSER_OBSERVER__": {
+      stdout: JSON.stringify({
+        console: [
+          { level: "log", text: "hello" },
+          { level: "error", text: "boom Bearer abc.def.ghi" },
+        ],
+        network: [
+          { kind: "fetch", method: "GET", url: "/ok", status: 200 },
+          { kind: "fetch", method: "GET", url: "/x?token=fc-secret123", status: 500 },
+        ],
+      }),
+    },
+  });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, {
+    idFactory: ids(),
+    artifact_store: evidence.store,
+  });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids(), artifact_store: evidence.store, trace_id: "trc_i", action_id: "act_i" },
+  );
+
+  // Inline summary present alongside the canonical artifact refs.
+  assert.ok(receipt.evidence.console, "inline console summary present");
+  assert.ok(receipt.evidence.network, "inline network summary present");
+  assert.equal(receipt.evidence.console.issues.length, 1, "one console issue surfaced");
+  assert.equal(receipt.evidence.network.failing.length, 1, "one failing request surfaced");
+  assert.equal(receipt.evidence.network.failing[0].status, 500);
+
+  // Inline summary is redacted (it bypasses writeEvidenceArtifact).
+  const serialized = JSON.stringify(receipt.evidence);
+  assert.doesNotMatch(serialized, /Bearer abc\.def\.ghi/, "bearer token redacted inline");
+  assert.doesNotMatch(serialized, /fc-secret123/, "firecrawl key redacted inline");
+});
+
+test("run_command inline summary redacts secrets that the old subset redactor leaked", async () => {
+  // Every entry below carries a secret that Bearer/fc-only redaction missed.
+  const shell = createShell({
+    "__BROWSEY_BROWSER_OBSERVER__": {
+      stdout: JSON.stringify({
+        console: [
+          // a logged auth object (JSON.stringify'd to text by the observer)
+          { level: "log", text: 'auth state {"token":"eyJabc.def.ghi","user":"me"}' },
+          // a logged cookie value pair
+          { level: "warn", text: "document.cookie value=topsecretcookie123" },
+        ],
+        network: [
+          // query-string token carrier (a JWT)
+          { kind: "fetch", method: "GET", url: "https://api/x?token=eyJabc.def.ghi", status: 500 },
+          // api_key in the query string
+          { kind: "xhr", method: "POST", url: "https://api/y?api_key=AKIA-super-secret", status: 401 },
+          // basic-auth credentials in the URL
+          { kind: "fetch", method: "GET", url: "https://user:hunter2@host/z", status: 403 },
+        ],
+      }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  const serialized = JSON.stringify(receipt.evidence.console) +
+    JSON.stringify(receipt.evidence.network);
+
+  // No secret substring may survive in the inline copy.
+  for (const secret of [
+    "eyJabc.def.ghi",
+    "topsecretcookie123",
+    "AKIA-super-secret",
+    "hunter2",
+  ]) {
+    assert.doesNotMatch(serialized, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `secret leaked: ${secret}`);
+  }
+
+  // The reduced URL keeps the path so assertions can still match a route.
+  assert.ok(
+    receipt.evidence.network.failing.some((e) => e.url === "https://api/x"),
+    "query string stripped, path preserved",
+  );
+});
+
+test("run_command inline summary caps entries and flags truncation", async () => {
+  const many = Array.from({ length: 200 }, (_, i) => ({
+    kind: "fetch",
+    method: "GET",
+    url: `/r${i}`,
+    status: 200,
+  }));
+  const shell = createShell({
+    "__BROWSEY_BROWSER_OBSERVER__": {
+      stdout: JSON.stringify({ console: [], network: many }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.ok(receipt.evidence.network.entries.length <= 60, "network entries are capped");
+  assert.equal(receipt.evidence.network.truncated, true, "truncation flagged");
+  assert.equal(receipt.evidence.network.total, 200, "total count preserved");
+});
+
 test("page_map returns a provider-neutral element map labeled local", async () => {
   const shell = createShell({
     "--json snapshot": {

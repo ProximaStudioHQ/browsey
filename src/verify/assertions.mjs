@@ -1,0 +1,152 @@
+// Verification assertions.
+//
+// Two families share one evaluator:
+//   1. The nine command postconditions (url_contains, visible, ...). These are
+//      delegated VERBATIM to `evaluatePostcondition` so verification and the
+//      command rail agree field-for-field — verification adds no second
+//      postcondition language.
+//   2. Two verification-level checks the rail does not have: `no_console_errors`
+//      and `no_failed_requests`, evaluated over the inline console/network
+//      summary that the local adapter surfaces on each receipt
+//      (`evidence.console` / `evidence.network`). Each accepts an optional
+//      `{ ignore }` allowlist (string -> RegExp). A failure returns a
+//      postcondition_failed-style label plus the offending entries.
+//
+// `state` carries `{ before, after }` (for postconditions) and `report`
+// (for the console/network checks): `{ console: { entries, issues },
+// network: { entries, failing } }` — exactly the adapter's inline summary shape.
+
+import { LABEL } from "../core/labels.mjs";
+import { evaluatePostcondition } from "../core/postconditions.mjs";
+
+export const POSTCONDITION_ASSERTION_KINDS = Object.freeze([
+  "url_contains",
+  "url_changed",
+  "text_visible",
+  "visible",
+  "gone",
+  "value_equals",
+  "checked",
+  "unchecked",
+  "page_changed",
+]);
+
+export const VERIFICATION_ASSERTION_KINDS = Object.freeze([
+  "no_console_errors",
+  "no_failed_requests",
+]);
+
+export const ASSERTION_KINDS = Object.freeze([
+  ...POSTCONDITION_ASSERTION_KINDS,
+  ...VERIFICATION_ASSERTION_KINDS,
+]);
+
+export function isAssertionKind(kind) {
+  return ASSERTION_KINDS.includes(kind);
+}
+
+export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
+  const condition = assertion ?? { kind: "none" };
+  const kind = condition.kind ?? "none";
+
+  if (kind === "no_console_errors") {
+    return evaluateNoConsoleErrors(condition, state.report);
+  }
+  if (kind === "no_failed_requests") {
+    return evaluateNoFailedRequests(condition, state.report);
+  }
+
+  // Everything else is a command postcondition; delegate verbatim. Unknown
+  // kinds fall through to evaluatePostcondition's default failure (no throw).
+  return evaluatePostcondition(condition, state);
+}
+
+function evaluateNoConsoleErrors(condition, report) {
+  const issues = consoleIssues(report);
+  const matcher = ignoreMatcher(condition.ignore);
+  const offending = issues.filter((entry) => !matcher(consoleText(entry)));
+
+  return offending.length === 0
+    ? passed("no_console_errors")
+    : failed(
+        "no_console_errors",
+        `Expected no console errors; found ${offending.length}.`,
+        { entries: offending },
+      );
+}
+
+function evaluateNoFailedRequests(condition, report) {
+  const failing = failingRequests(report);
+  const matcher = ignoreMatcher(condition.ignore);
+  const offending = failing.filter((entry) => !matcher(requestText(entry)));
+
+  return offending.length === 0
+    ? passed("no_failed_requests")
+    : failed(
+        "no_failed_requests",
+        `Expected no failed requests; found ${offending.length}.`,
+        { entries: offending },
+      );
+}
+
+// --- report readers --------------------------------------------------------
+
+function consoleIssues(report) {
+  const summary = report?.console;
+  if (Array.isArray(summary?.issues)) return summary.issues;
+  // Fall back to filtering entries if a pre-shaped issues list is absent.
+  const entries = Array.isArray(summary?.entries) ? summary.entries : [];
+  return entries.filter((entry) => ["error", "warn"].includes(entry?.level));
+}
+
+function failingRequests(report) {
+  const summary = report?.network;
+  if (Array.isArray(summary?.failing)) return summary.failing;
+  const entries = Array.isArray(summary?.entries) ? summary.entries : [];
+  return entries.filter(
+    (entry) => entry?.error || (Number.isFinite(entry?.status) && entry.status >= 400),
+  );
+}
+
+function consoleText(entry) {
+  return [entry?.level, entry?.text].filter(Boolean).join(" ");
+}
+
+function requestText(entry) {
+  return [entry?.method, entry?.url, entry?.status, entry?.error]
+    .filter((part) => part !== undefined && part !== null && part !== "")
+    .join(" ");
+}
+
+// --- ignore allowlist ------------------------------------------------------
+
+// An `ignore` value is a string compiled to a RegExp (so `"a|b"` ignores
+// either). A bad pattern degrades to a literal substring match rather than
+// throwing, so a malformed suite cannot crash the runner.
+function ignoreMatcher(ignore) {
+  if (ignore === undefined || ignore === null || ignore === "") {
+    return () => false;
+  }
+  if (ignore instanceof RegExp) {
+    return (text) => ignore.test(text);
+  }
+  const pattern = String(ignore);
+  let regex = null;
+  try {
+    regex = new RegExp(pattern);
+  } catch {
+    regex = null;
+  }
+  return (text) =>
+    regex ? regex.test(text) : String(text).includes(pattern);
+}
+
+// --- result shaping (mirrors postconditions.mjs) ---------------------------
+
+function passed(kind, details = {}) {
+  return { ok: true, kind, label: LABEL.TASK_SUCCEEDED, message: null, details };
+}
+
+function failed(kind, message, details = {}) {
+  return { ok: false, kind, label: LABEL.POSTCONDITION_FAILED, message, details };
+}
