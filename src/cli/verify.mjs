@@ -1,0 +1,245 @@
+// `browsey verify` CLI — a thin in-process driver over the verify layer.
+//
+// `runVerifyCli(argv, deps)` loads a `*.suite.json`, parses it through the SAME
+// parser the runner uses (`parseSuite`), runs it via `runPlan` against an
+// injectable BrowseyClient, and prints either a readable per-step PASS/FAIL
+// summary or the raw structured result (`--json`). It returns an exit code; it
+// never throws and never calls process.exit (the thin `main` does that).
+//
+// Exit codes:
+//   0  every step + run-check passed
+//   1  a step/assertion (or run-check) failed, or the driver hit an error
+//   2  usage error / file not found / parse or validation error
+//
+// `deps.createClient` is injectable so tests drive a fake client (no browser).
+// The default builds a local-adapter-backed BrowseyClient.
+
+import { readFile } from "node:fs/promises";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+import { createBrowsey } from "../browsey.mjs";
+import { redactEvidenceData } from "../core/evidence.mjs";
+import { createLocalAdapter } from "../providers/local/index.mjs";
+import { runPlan } from "../verify/runner.mjs";
+import { parseSuite, SuiteError } from "../verify/suite.mjs";
+
+const USAGE = `Usage:
+  browsey verify <path-to-suite.json> [--headed] [--json]
+
+Runs a verification suite (a *.suite.json file) against a local browser and
+reports a per-step PASS/FAIL summary plus an overall verdict.
+
+Options:
+  --headed   Run with a visible browser window. NOTE: the current
+             agent-browser version does not honor a headed flag, so this is
+             accepted but is currently a no-op (runs headless either way).
+  --json     Emit the machine-readable structured result to stdout instead of
+             the readable summary.
+  --help     Show this help.
+
+Exit codes: 0 = all passed, 1 = a step/assertion failed, 2 = usage/file/parse error.
+`;
+
+const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
+
+function defaultCreateClient({ headed } = {}) {
+  return createBrowsey({ adapter: createLocalAdapter({ headed }) });
+}
+
+export async function runVerifyCli(argv = [], deps = {}) {
+  const createClient = deps.createClient ?? defaultCreateClient;
+  const stdout = deps.stdout ?? ((s) => process.stdout.write(s));
+  const stderr = deps.stderr ?? ((s) => process.stderr.write(s));
+
+  const parsedArgs = parseArgs(argv);
+  if (!parsedArgs.ok) {
+    stderr(`${parsedArgs.error}\n\n${USAGE}`);
+    return EXIT.USAGE;
+  }
+  if (parsedArgs.help) {
+    stdout(USAGE);
+    return EXIT.OK;
+  }
+  if (!parsedArgs.path) {
+    stderr(`A suite file path is required.\n\n${USAGE}`);
+    return EXIT.USAGE;
+  }
+
+  // Load + parse the suite (usage-class failure -> exit 2).
+  let plan;
+  try {
+    plan = await loadSuite(parsedArgs.path);
+  } catch (error) {
+    stderr(`${suiteLoadMessage(error, parsedArgs.path)}\n`);
+    return EXIT.USAGE;
+  }
+
+  // Run the suite. runPlan never throws (it catches driver errors and reports
+  // them on the result), but guard anyway so the CLI never throws uncaught.
+  let result;
+  try {
+    const client = createClient({ headed: parsedArgs.headed });
+    result = await runPlan(plan, { client });
+  } catch (error) {
+    stderr(`Verification run failed: ${errorMessage(error)}\n`);
+    return EXIT.FAILED;
+  }
+
+  if (parsedArgs.json) {
+    // Egress-boundary redaction: the result tree embeds raw receipts
+    // (current_url, output, page_map, assertion details) that can carry
+    // post-login tokens, Bearer headers, basic-auth URLs, etc. Deep-redact with
+    // the canonical key-aware redactor before it reaches stdout / CI logs. The
+    // tree is JSON-serializable (it is about to be stringified), and the
+    // redactor preserves field shape while scrubbing secret values.
+    stdout(`${JSON.stringify(redactEvidenceData(result), null, 2)}\n`);
+  } else {
+    stdout(formatSummary(result));
+  }
+
+  return result.ok ? EXIT.OK : EXIT.FAILED;
+}
+
+function parseArgs(argv) {
+  const args = { ok: true, help: false, headed: false, json: false, path: null };
+  for (const arg of argv) {
+    switch (arg) {
+      case "-h":
+      case "--help":
+        args.help = true;
+        break;
+      case "--headed":
+        args.headed = true;
+        break;
+      case "--json":
+        args.json = true;
+        break;
+      default:
+        if (arg.startsWith("-")) {
+          return { ok: false, error: `Unknown flag: ${arg}` };
+        }
+        if (args.path) {
+          return { ok: false, error: `Unexpected extra argument: ${arg}` };
+        }
+        args.path = arg;
+    }
+  }
+  return args;
+}
+
+async function loadSuite(path) {
+  let raw;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    throw new SuiteLoadError("read", error);
+  }
+
+  let obj;
+  try {
+    obj = JSON.parse(raw);
+  } catch (error) {
+    throw new SuiteLoadError("json", error);
+  }
+
+  try {
+    return parseSuite(obj);
+  } catch (error) {
+    if (error instanceof SuiteError) throw new SuiteLoadError("suite", error);
+    throw error;
+  }
+}
+
+// A typed wrapper so the CLI can produce a clear, kind-specific stderr message
+// for each load failure (missing file / bad JSON / invalid suite schema).
+class SuiteLoadError extends Error {
+  constructor(kind, cause) {
+    super(cause?.message ?? String(cause));
+    this.name = "SuiteLoadError";
+    this.kind = kind;
+    this.cause = cause;
+  }
+}
+
+function suiteLoadMessage(error, path) {
+  if (error instanceof SuiteLoadError) {
+    switch (error.kind) {
+      case "read":
+        return `Suite file not found or unreadable: ${path} (${error.message})`;
+      case "json":
+        return `Suite file is not valid JSON: ${path} (${error.message})`;
+      case "suite":
+        return `Invalid suite: ${error.message}`;
+      default:
+        return `Could not load suite ${path}: ${error.message}`;
+    }
+  }
+  return `Could not load suite ${path}: ${errorMessage(error)}`;
+}
+
+// Readable per-step PASS/FAIL summary + overall verdict.
+function formatSummary(result) {
+  const lines = [];
+  const name = result.suite ?? "(unnamed suite)";
+  lines.push(`Suite: ${name}`);
+
+  result.steps.forEach((step, index) => {
+    const command = formatCommand(step.command);
+    lines.push(`  ${verdict(step.ok)} step ${index + 1}: ${command}`);
+    for (const assertion of step.assertions ?? []) {
+      lines.push(`      ${verdict(assertion.ok)} ${assertion.kind}`);
+    }
+  });
+
+  if (result.runChecks && result.runChecks.length > 0) {
+    lines.push("  run checks:");
+    for (const check of result.runChecks) {
+      lines.push(`      ${verdict(check.ok)} ${check.kind}`);
+    }
+  }
+
+  if (result.summary?.start_failed) {
+    lines.push("  start_session failed (the suite never ran its steps).");
+  }
+  if (result.summary?.driver_error) {
+    lines.push(`  driver error: ${result.summary.driver_error}`);
+  }
+
+  lines.push("");
+  lines.push(`Overall: ${result.ok ? "PASS" : "FAIL"}`);
+  lines.push("");
+  return lines.join("\n");
+}
+
+function verdict(ok) {
+  return ok ? "PASS" : "FAIL";
+}
+
+function formatCommand(command) {
+  return Array.isArray(command) ? command.join(" ") : String(command ?? "");
+}
+
+function errorMessage(error) {
+  return error?.message ?? String(error);
+}
+
+// --- thin entry point ------------------------------------------------------
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fileURLToPath(import.meta.url) === process.argv[1];
+  } catch {
+    return false;
+  }
+}
+
+async function main() {
+  const code = await runVerifyCli(process.argv.slice(2), {});
+  process.exit(code);
+}
+
+if (isMainModule()) {
+  main();
+}

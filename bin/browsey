@@ -11,6 +11,7 @@ VERIFY_SCRIPT="$STACK_ROOT/scripts/verify-project.sh"
 ACTION_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
 AUTH_SCRIPT="$STACK_ROOT/scripts/ensure-auth.sh"
 INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
+VERIFY_CLI="$STACK_ROOT/src/cli/verify.mjs"
 
 usage() {
   print "Usage:"
@@ -20,7 +21,16 @@ usage() {
   print "  browsey [--project <path>] inspect [--json]"
   print "  browsey [--project <path>] cleanup"
   print "  browsey [--project <path>] teardown"
+  print "  browsey verify <path-to-suite.json> [--headed] [--json]"
 }
+
+# `verify` targets a suite file, not a project — it is independent of the
+# --project/--config-file flags, so dispatch it BEFORE the project-flag parsing
+# below and pass the remaining args straight through to the Node CLI.
+if [[ "${1:-}" == "verify" ]]; then
+  shift
+  exec node "$VERIFY_CLI" "$@"
+fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

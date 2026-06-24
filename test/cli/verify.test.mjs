@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { LABEL } from "../../src/core/labels.mjs";
+import { runVerifyCli } from "../../src/cli/verify.mjs";
+
+// A fake BrowseyClient mirroring the driver contract (same shape as the fake in
+// test/verify/runner.test.mjs). `failCommands` is a set of zero-based step
+// indices whose run_command receipt comes back ok:false, so a suite can be made
+// to fail an assertion/step without a real browser.
+function createFakeClient(options = {}) {
+  const failCommands = options.failCommands ?? new Set();
+  let stepIndex = -1;
+  let currentUrl = null;
+
+  return {
+    capabilities() {
+      return { provider: "fake" };
+    },
+    async start_session(input) {
+      currentUrl = input.url ?? null;
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_fake",
+        current_url: currentUrl,
+        session: { session_id: "bsn_fake", provider: "fake", current_url: currentUrl },
+      };
+    },
+    async run_command(input) {
+      stepIndex += 1;
+      const verb = input.command[0];
+      if (verb === "open") currentUrl = input.command[1];
+      const failed = failCommands.has(stepIndex);
+      return {
+        ok: !failed,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        label: failed ? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
+        evidence: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      };
+    },
+    async page_map(input) {
+      return {
+        ok: true,
+        operation: "page_map",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        page_map: { url: currentUrl, elements: [] },
+      };
+    },
+    async stop_session(input) {
+      return { ok: true, operation: "stop_session", provider: "fake", session_id: input.session_id };
+    },
+  };
+}
+
+// Capture stdout/stderr the CLI writes through the injected sinks.
+function createCapture() {
+  const out = [];
+  const err = [];
+  return {
+    out,
+    err,
+    stdout: (s) => out.push(s),
+    stderr: (s) => err.push(s),
+    outText: () => out.join(""),
+    errText: () => err.join(""),
+  };
+}
+
+async function withTempSuite(contents, fn) {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey-cli-"));
+  const file = path.join(dir, "x.suite.json");
+  await writeFile(file, contents, "utf8");
+  try {
+    return await fn(file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function passingSuite() {
+  return JSON.stringify({
+    suite: "passing-suite",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/dashboard", expect: { url_contains: "/dashboard" } },
+      { run: ["click", "@e1"] },
+    ],
+  });
+}
+
+function failingSuite() {
+  return JSON.stringify({
+    suite: "failing-suite",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/settings", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+}
+
+test("verify CLI: passing suite -> exit 0 and a per-step summary mentioning each step", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 0, "all assertions pass -> exit 0");
+    const out = cap.outText();
+    assert.match(out, /PASS/, "summary reports PASS");
+    // Each step's command shows up in the readable summary.
+    assert.match(out, /open/);
+    assert.match(out, /click/);
+    assert.match(out, /url_contains/, "the assertion kind is shown");
+  });
+});
+
+test("verify CLI: failing assertion -> exit 1", async () => {
+  await withTempSuite(failingSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1, "a failed assertion -> exit 1");
+    assert.match(cap.outText(), /FAIL/, "summary reports FAIL");
+  });
+});
+
+test("verify CLI: failing step (non-ok command receipt) -> exit 1", async () => {
+  const suite = JSON.stringify({
+    suite: "step-fail",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@gone"] }],
+  });
+  await withTempSuite(suite, async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient({ failCommands: new Set([1]) }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 1);
+    assert.match(cap.outText(), /FAIL/);
+  });
+});
+
+test("verify CLI: missing file -> exit 2 with a clear error", async () => {
+  const cap = createCapture();
+  const code = await runVerifyCli(["/no/such/suite.json"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 2);
+  assert.match(cap.errText(), /not found|no such|cannot|read/i, "clear file error on stderr");
+});
+
+test("verify CLI: malformed JSON suite -> exit 2 with a clear error", async () => {
+  await withTempSuite("{ not valid json", async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 2);
+    assert.match(cap.errText(), /json|parse/i, "clear parse error on stderr");
+  });
+});
+
+test("verify CLI: invalid suite (bad schema) -> exit 2 with a clear error", async () => {
+  // Valid JSON but not a valid suite (no steps) -> parseSuite throws SuiteError.
+  await withTempSuite(JSON.stringify({ target: "http://localhost:3000" }), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 2);
+    assert.match(cap.errText(), /steps|suite/i);
+  });
+});
+
+test("verify CLI: no path argument -> exit 2 with usage", async () => {
+  const cap = createCapture();
+  const code = await runVerifyCli([], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 2);
+  assert.match(cap.errText(), /Usage|usage/, "usage printed on stderr");
+});
+
+test("verify CLI: --help -> exit 0 and prints usage to stdout", async () => {
+  const cap = createCapture();
+  const code = await runVerifyCli(["--help"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 0);
+  assert.match(cap.outText(), /browsey verify/, "usage mentions the command");
+  assert.match(cap.outText(), /--headed/, "usage documents --headed");
+});
+
+test("verify CLI: --json emits the structured result with the expected top-level keys", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file, "--json"], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 0);
+
+    const parsed = JSON.parse(cap.outText());
+    for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "summary"]) {
+      assert.ok(Object.hasOwn(parsed, key), `json result has ${key}`);
+    }
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.suite, "passing-suite");
+  });
+});
+
+test("verify CLI: --json on a failing suite still exits 1 and emits ok:false", async () => {
+  await withTempSuite(failingSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file, "--json"], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 1);
+    const parsed = JSON.parse(cap.outText());
+    assert.equal(parsed.ok, false);
+  });
+});
+
+test("verify CLI: --headed is accepted and passed through to createClient", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const cap = createCapture();
+    let received = null;
+    const code = await runVerifyCli([file, "--headed"], {
+      createClient: (opts) => {
+        received = opts;
+        return createFakeClient();
+      },
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 0);
+    assert.equal(received.headed, true, "headed flag threaded into createClient");
+  });
+});
+
+test("verify CLI: default (no --headed) passes headed:false to createClient", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const cap = createCapture();
+    let received = null;
+    await runVerifyCli([file], {
+      createClient: (opts) => {
+        received = opts;
+        return createFakeClient();
+      },
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(received.headed, false, "headless by default");
+  });
+});
+
+test("verify CLI: unknown flag -> exit 2 with usage", async () => {
+  const cap = createCapture();
+  const code = await runVerifyCli(["--bogus"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 2);
+  assert.match(cap.errText(), /Usage|usage|unknown/i);
+});
+
+// --- egress-boundary redaction (regression guard) --------------------------
+
+// A JWT-shaped token and a `token=` query param in the receipt's current_url,
+// output, and page_map. The --json branch must deep-redact the result before it
+// reaches stdout (the canonical redactor scrubs JWTs, `token=` query pairs, and
+// Bearer headers), so a post-login secret never lands in CI logs.
+const LEAK_JWT = "eyJhbGciOiJIUzI1Ni1.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dQw4w9WgXcQ";
+const LEAK_URL = `http://localhost:3000/dashboard?token=${LEAK_JWT}`;
+
+function createLeakyClient() {
+  let currentUrl = null;
+  return {
+    capabilities() {
+      return { provider: "fake" };
+    },
+    async start_session(input) {
+      currentUrl = input.url ?? null;
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_fake",
+        current_url: currentUrl,
+        session: { session_id: "bsn_fake", provider: "fake", current_url: currentUrl },
+      };
+    },
+    async run_command(input) {
+      currentUrl = LEAK_URL;
+      return {
+        ok: true,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: LEAK_URL,
+        label: LABEL.TASK_SUCCEEDED,
+        output: { stdout: `Authorization: Bearer ${LEAK_JWT}`, stderr: "", exit_code: 0 },
+        page_map: { url: LEAK_URL, elements: [{ ref: "e1", label: "x", value: LEAK_JWT }] },
+        evidence: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      };
+    },
+    async page_map(input) {
+      return {
+        ok: true,
+        operation: "page_map",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: LEAK_URL,
+        page_map: { url: LEAK_URL, elements: [{ ref: "e1", label: "x", value: LEAK_JWT }] },
+      };
+    },
+    async stop_session(input) {
+      return { ok: true, operation: "stop_session", provider: "fake", session_id: input.session_id };
+    },
+  };
+}
+
+test("verify CLI: --json deep-redacts receipt secrets (JWT / token= / Bearer) before stdout", async () => {
+  const suite = JSON.stringify({
+    suite: "leak",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000", expect: { url_contains: "/dashboard" } }],
+  });
+  await withTempSuite(suite, async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file, "--json"], {
+      createClient: () => createLeakyClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 0);
+
+    const out = cap.outText();
+    // Raw secrets must be absent from --json stdout.
+    assert.ok(!out.includes(LEAK_JWT), "raw JWT must not reach --json stdout");
+    assert.ok(!/Bearer\s+eyJ/.test(out), "raw Bearer token must not reach --json stdout");
+    assert.ok(!/token=eyJ/.test(out), "raw token= query value must not reach --json stdout");
+    // A redaction placeholder must be present (proves scrubbing ran, not dropping).
+    assert.match(out, /\[redacted/, "redaction placeholder present");
+
+    // Field shape is preserved (still a parseable result with the receipt fields).
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.ok, true);
+    assert.equal(typeof parsed.steps[0].receipt.current_url, "string");
+    assert.ok(Object.hasOwn(parsed.steps[0].receipt, "output"));
+    assert.ok(Object.hasOwn(parsed.steps[0].receipt, "page_map"));
+  });
+});
