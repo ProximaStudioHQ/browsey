@@ -27,7 +27,7 @@ agent
 ```
 
 Browsey should own the stable tool interface, receipts, traces, evidence,
-failure labels, command allowlists, and skill replay path. Browser providers and
+failure labels, command safety filtering, and skill replay path. Browser providers and
 control engines sit behind that interface.
 
 The current frontend verification behavior should become one adapter over
@@ -39,8 +39,11 @@ as `browsey_start_session`, `browsey_run_prompt`, `browsey_run_command`, and
 start, command, page-map, and stop behavior. Native Firecrawl prompting is
 scrape-bound Interact, not reusable Browser Sandbox session control, so
 session-bound `run_prompt` must return `unsupported_capability` in v0 unless
-Browsey later owns the prompt loop. `run_command` runs explicit allowlisted
-browser commands for more inspectable and replayable flows.
+Browsey later owns the prompt loop. `run_command` runs explicit
+`agent-browser` command strings for more inspectable and replayable flows
+(raw-string passthrough behind a deny-filter — decided 2026-06-06, see
+`.ystack/notes/command-rail-raw-string-decision.md`; code migration in
+flight).
 
 ## Current Status
 
@@ -54,18 +57,21 @@ Implemented today:
 - DOM fallback behavior
 - runtime evidence collection through `inspect`
 - frontend verification adapter scripts
+- Browsey core library (`src/`): provider-neutral receipts, traces, evidence,
+  labels, postconditions, and validation, with contract-pinning tests
+- Firecrawl Browser Sandbox provider adapter (`src/providers/firecrawl/`)
+  with mocked HTTP tests and an opt-in live smoke test
+  (`BROWSEY_FIRECRAWL_E2E=1`); not yet wired to the CLI
 
 Documented/decided:
 
 - Firecrawl Provider API Spike / Decision Gate
+- raw-string passthrough + deny-filter for `run_command`
+  (`.ystack/notes/command-rail-raw-string-decision.md`)
 
 Planned but not built yet:
 
-- Firecrawl Browser Sandbox provider adapter
 - Dexter native Hermes integration
-- explicit Browsey result models for receipts, traces, evidence, challenges,
-  and normalized failures
-- explicit core package/interface split
 - Steel/Browserbase/Hyperbrowser provider adapters
 - HTTP API
 - MCP server
@@ -210,25 +216,10 @@ app_failed: reproduced
 app_passed: not_reproduced
 ```
 
-Generic remote automation should expand this model with labels such as:
-
-```text
-provider_failed
-unsupported_capability
-session_expired
-auth_required
-email_verification_required
-mfa_required
-captcha_required
-human_required
-action_failed
-postcondition_failed
-page_drifted
-rate_limited
-timeout
-task_failed
-task_succeeded
-```
+Generic remote automation labels are implemented in `src/core/labels.mjs`
+(failure labels plus challenge labels such as `captcha_required` and
+`human_required`) and pinned by `test/core/labels.test.mjs`. Behavior and
+invariants live in `.ystack/architecture/browser-automation-contract.md`.
 
 Composio is currently a fallback/benchmark for the parent agent layer, not a
 Browsey v0 provider fallback. AgentMail also stays separate: Browsey should
@@ -249,17 +240,9 @@ instead of silently thrashing.
 ## High-Priority TODO
 
 - Keep the current CLI working while extracting core interfaces.
-- Implement Firecrawl Browser Sandbox from the closed Provider API Spike /
-  Decision Gate.
-- Add Firecrawl-backed Browsey v0 primitives for `start_session`,
-  `run_command`, `page_map`, and `stop_session`.
-- Make session-bound `run_prompt` return `unsupported_capability` for native
-  Firecrawl prompt mode; keep any scrape/interact prompt path explicit and
-  sessionless.
-- Add mocked Firecrawl tests and result-shape contract tests before Dexter
-  integration.
-- Add redacted receipts, JSON traces, evidence, and normalized challenge/failure
-  labels.
+- Land raw-string passthrough + deny-filter for `run_command`
+  (decided 2026-06-06; code still validates structured input).
+- Implement Interact-backed URL/task `run_prompt`.
 - Add `browsey init` to generate `.browsey/` project config.
 - Add project-root discovery so `browsey doctor` works from a repo subdir.
 - Add first-class `~/.browsey/inbox` support.
