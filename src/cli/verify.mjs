@@ -182,10 +182,20 @@ function suiteLoadMessage(error, path) {
 // prints its message plus every enriched detail the evaluator attached (one
 // fact per line), and a failed step prints its diagnostic screenshot ref.
 //
-// Egress-boundary redaction (HUMAN mode): failure details carry page text,
-// URLs, and console/network entries that can embed tokens, so EVERY summary
-// line passes through the canonical string redactor before stdout — the same
-// rules `--json` applies via the deep redactor.
+// Egress-boundary redaction (HUMAN mode) is two layers with DISTINCT coverage:
+//   1. Key-aware deep redaction of each failed assertion's details
+//      (redactEvidenceData in formatAssertion) — catches secrets stored under
+//      sensitive key NAMES (observed_value, token, password, ...) regardless
+//      of the value's shape. Without it, a non-token-shaped secret under a
+//      sensitive key would render raw.
+//   2. Per-line string scrubbing of the whole summary (redactEvidenceString
+//      below) — catches secret-SHAPED substrings (Bearer/JWT tokens, key=value
+//      pairs, basic-auth URLs) anywhere: messages, refs, free text.
+// Known residual limitation: a non-shaped secret embedded in free page text or
+// an element label (e.g. a bare sk-live-... key rendered on the page) is caught
+// by neither layer; string-level scrubbing cannot recognize it. Form-field
+// VALUES are excluded from observed_text at the evaluator, so the common
+// password case never reaches this boundary.
 function formatSummary(result) {
   const lines = [];
   const name = result.suite ?? "(unnamed suite)";
@@ -228,7 +238,10 @@ function formatAssertion(assertion) {
   }
   const message = assertion.message ? `: ${assertion.message}` : "";
   const lines = [`      ${verdict(false)} ${assertion.kind}${message}`];
-  for (const [key, value] of Object.entries(assertion.details ?? {})) {
+  // Key-aware redaction BEFORE rendering: once a detail is flattened into a
+  // "key: value" line, the per-line scrubber can no longer see the key name.
+  const details = redactEvidenceData(assertion.details ?? {});
+  for (const [key, value] of Object.entries(details)) {
     lines.push(...formatDetail(key, value));
   }
   return lines;

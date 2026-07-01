@@ -358,7 +358,7 @@ function createLeakyClient() {
 // A fake client shaped to fail a text_visible assertion with observable page
 // state: the page_map carries visible text and elements, and the diagnostic
 // screenshot (issued by the runner on step failure) returns an evidence ref.
-function createFailureFactsClient({ pageText, pageUrl } = {}) {
+function createFailureFactsClient({ pageText, pageUrl, elements } = {}) {
   let currentUrl = null;
   return {
     capabilities() {
@@ -410,7 +410,7 @@ function createFailureFactsClient({ pageText, pageUrl } = {}) {
         page_map: {
           url: currentUrl,
           text: pageText ?? "",
-          elements: [{ ref: "e1", role: "button", label: "Sign in" }],
+          elements: elements ?? [{ ref: "e1", role: "button", label: "Sign in" }],
         },
       };
     },
@@ -487,6 +487,78 @@ test("verify CLI: HUMAN failure output redacts secrets (token= URL, Bearer page 
     // The failure facts still render around the redactions.
     assert.match(out, /FAIL text_visible/);
     assert.match(out, /please sign in/, "non-secret page text survives redaction");
+  });
+});
+
+// A non-token-shaped secret (a plain password) that neither the string scrubber
+// nor a key-aware pass over {observed_text: ...} can recognize once it has been
+// concatenated into free text — it must be excluded at the source.
+const LEAK_PASSWORD = "hunter2-P@ssw0rdXyz";
+
+test("verify CLI: form-field values never reach observed_text (human and --json)", async () => {
+  const makeClient = () =>
+    createFailureFactsClient({
+      pageText: "Sign in to continue.",
+      pageUrl: "https://app.test/login",
+      elements: [{ ref: "e1", role: "textbox", label: "Password", value: LEAK_PASSWORD }],
+    });
+
+  await withTempSuite(textVisibleSuite(), async (file) => {
+    const human = createCapture();
+    const humanCode = await runVerifyCli([file], {
+      createClient: makeClient,
+      stdout: human.stdout,
+      stderr: human.stderr,
+    });
+    assert.equal(humanCode, 1);
+    assert.ok(
+      !human.outText().includes(LEAK_PASSWORD),
+      "field value must not reach human stdout via observed_text",
+    );
+    assert.match(human.outText(), /observed_text/, "observed_text still rendered");
+
+    const json = createCapture();
+    const jsonCode = await runVerifyCli([file, "--json"], {
+      createClient: makeClient,
+      stdout: json.stdout,
+      stderr: json.stderr,
+    });
+    assert.equal(jsonCode, 1);
+    assert.ok(
+      !json.outText().includes(LEAK_PASSWORD),
+      "field value must not reach --json stdout via observed_text",
+    );
+  });
+});
+
+test("verify CLI: value_equals failure redacts the observed value in human output", async () => {
+  const suite = JSON.stringify({
+    suite: "vals",
+    target: "https://app.test/login",
+    steps: [
+      {
+        open: "https://app.test/login",
+        expect: { value_equals: { target: "Password", value: "expected-value" } },
+      },
+    ],
+  });
+  await withTempSuite(suite, async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () =>
+        createFailureFactsClient({
+          pageText: "Sign in to continue.",
+          pageUrl: "https://app.test/login",
+          elements: [{ ref: "e1", role: "textbox", label: "Password", value: LEAK_PASSWORD }],
+        }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1);
+    const out = cap.outText();
+    assert.ok(!out.includes(LEAK_PASSWORD), "raw observed value must not reach human stdout");
+    assert.match(out, /observed_value: "\[redacted\]"/, "key-aware placeholder shown instead");
   });
 });
 

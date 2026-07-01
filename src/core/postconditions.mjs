@@ -40,7 +40,7 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
           : {
               text: condition.text,
               url: after.url ?? null,
-              observed_text: visibleText(after).slice(0, OBSERVED_TEXT_LIMIT),
+              observed_text: observedText(after),
             },
       );
     }
@@ -144,14 +144,29 @@ function failed(kind, message, details = {}) {
   };
 }
 
+// What text_visible MATCHES against: page text plus every element field,
+// including form-field values (so asserting on a prefilled value works).
 function visibleText(state) {
+  return collectText(state, ["role", "label", "text", "value"]);
+}
+
+// What a FAILURE reports as observed_text: the same snippet MINUS element
+// values. Form-field values can be passwords; once concatenated into a free
+// string under a non-sensitive key (observed_text) neither the key-aware
+// redactor nor the shape-based string scrubber can recognize them, so they
+// must be excluded at the source. Capped alongside the other failure facts.
+function observedText(state) {
+  return collectText(state, ["role", "label", "text"]).slice(0, OBSERVED_TEXT_LIMIT);
+}
+
+function collectText(state, elementFields) {
   const chunks = [];
   for (const field of ["text", "visible_text", "title", "url"]) {
     if (hasText(state[field])) chunks.push(state[field]);
   }
 
   for (const element of pageMapElements(state)) {
-    for (const field of ["role", "label", "text", "value"]) {
+    for (const field of elementFields) {
       if (hasText(element[field])) chunks.push(element[field]);
     }
   }

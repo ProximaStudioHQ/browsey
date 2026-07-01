@@ -131,6 +131,36 @@ test("text_visible failure carries the page url and capped observed text", () =>
   assert.ok(longText.startsWith(failed.details.observed_text), "observed text is the page's text");
 });
 
+test("text_visible failure observed_text excludes form-field values", () => {
+  const failed = evaluatePostcondition(
+    { kind: "text_visible", text: "Welcome back" },
+    {
+      after: {
+        url: "https://app.test/login",
+        page_map: {
+          elements: [
+            { ref: "e1", role: "textbox", label: "Password", value: "hunter2-P@ssw0rdXyz" },
+          ],
+        },
+      },
+    },
+  );
+  assert.equal(failed.ok, false);
+  assert.ok(
+    !failed.details.observed_text.includes("hunter2-P@ssw0rdXyz"),
+    "a field value must never be laundered into observed_text",
+  );
+  assert.match(failed.details.observed_text, /Password/, "role/label still observed");
+});
+
+test("text_visible still MATCHES against element values (only the snippet excludes them)", () => {
+  const passed = evaluatePostcondition(
+    { kind: "text_visible", text: "hunter2" },
+    { after: { page_map: { elements: [{ role: "textbox", value: "hunter2-P@ssw0rdXyz" }] } } },
+  );
+  assert.equal(passed.ok, true, "matching semantics unchanged");
+});
+
 test("text_visible success details are unchanged (no observed_text)", () => {
   const passed = evaluatePostcondition(
     { kind: "text_visible", text: "Saved" },

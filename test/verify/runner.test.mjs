@@ -317,6 +317,20 @@ test("runPlan screenshot failure does not mask the step result", async () => {
   assert.equal(callKinds(client).at(-1), "stop_session", "session still stopped");
 });
 
+test("runPlan screenshots a receipt-only step failure (ok:false receipt, no assertions)", async () => {
+  const client = createFakeClient({ failCommands: new Set([0]) });
+  const plan = parseSuite({
+    suite: "receipt-fail-shot",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.deepEqual(issuedCommands(client).at(-1), ["screenshot"], "screenshot issued for the receipt failure");
+  assert.equal(result.steps[0].failure_screenshot.ref, "/evidence/shot.png");
+});
+
 test("runPlan skips the screenshot when the step failed because the session is gone", async () => {
   const client = createFakeClient({
     failCommands: new Set([0]),
