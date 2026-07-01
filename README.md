@@ -106,6 +106,16 @@ browsey verify <path/to/suite.json> --json    # machine-readable, redacted (safe
 browsey verify <path/to/suite.json> --headed  # documented no-op in agent-browser v0.25.4
 ```
 
+One-shot page inspection (the "look" that starts the suite-authoring loop —
+look, write suite, run, read failure, fix). Inspect is a look, not a verdict:
+console errors / failed requests are reported but never make it exit nonzero:
+
+```bash
+browsey inspect <url>                          # URL, visible text, elements, console/network facts
+browsey inspect <url> --json                   # machine-readable, redacted
+browsey inspect <url> --screenshot --settle 1000
+```
+
 A `*.suite.json` file declares a target URL, steps (agent-browser command
 strings), and assertions. This is the current canonical frontend-verification
 path: it drives a local headless Chromium via the local adapter with no cloud

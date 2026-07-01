@@ -12,16 +12,18 @@ ACTION_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
 AUTH_SCRIPT="$STACK_ROOT/scripts/ensure-auth.sh"
 INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
 VERIFY_CLI="$STACK_ROOT/src/cli/verify.mjs"
+INSPECT_CLI="$STACK_ROOT/src/cli/inspect.mjs"
 
 usage() {
   print "Usage:"
   print "  browsey [--project <path>] [--config-file <path>] doctor"
   print "  browsey [--project <path>] open [--signed-in] [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
   print "  browsey [--project <path>] action <click|fill|type|press|wait-for-visible|wait-for-text|reload|snapshot|...> ..."
-  print "  browsey [--project <path>] inspect [--json]"
+  print "  browsey [--project <path>] inspect [--json]   (deprecated: salvage-only legacy)"
   print "  browsey [--project <path>] cleanup"
   print "  browsey [--project <path>] teardown"
   print "  browsey verify <path-to-suite.json> [--headed] [--json]"
+  print "  browsey inspect <url> [--json] [--screenshot] [--settle <ms>]"
 }
 
 # `verify` targets a suite file, not a project — it is independent of the
@@ -30,6 +32,15 @@ usage() {
 if [[ "${1:-}" == "verify" ]]; then
   shift
   exec node "$VERIFY_CLI" "$@"
+fi
+
+# `inspect` as the FIRST argument is the new one-shot page-inspection CLI (a
+# url, not a project). The legacy project inspect (deprecated, salvage-only)
+# still lives in the dispatch below and stays reachable ONLY via
+# `browsey --project <path> inspect`.
+if [[ "${1:-}" == "inspect" ]]; then
+  shift
+  exec node "$INSPECT_CLI" "$@"
 fi
 
 while [[ $# -gt 0 ]]; do
