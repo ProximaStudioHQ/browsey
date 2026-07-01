@@ -147,7 +147,9 @@ async function runStep(client, sessionId, step, priorState, context) {
 }
 
 // Suite-level checks run over the whole run: console issues / failing requests
-// aggregated across every step's inline report.
+// aggregated across every step's inline report, plus per-channel watcher
+// attestation (watched_steps / unwatched_steps) so a check can only pass when
+// its watcher was verifiably active wherever it mattered.
 function evaluateRunChecks(runChecks, runReports) {
   if (!runChecks || runChecks.length === 0) return [];
   const aggregate = aggregateReports(runReports);
@@ -158,20 +160,27 @@ function evaluateRunChecks(runChecks, runReports) {
 }
 
 function aggregateReports(runReports) {
-  const consoleEntries = [];
-  const consoleIssues = [];
-  const networkEntries = [];
-  const networkFailing = [];
-  for (const report of runReports) {
-    consoleEntries.push(...(report?.console?.entries ?? []));
-    consoleIssues.push(...(report?.console?.issues ?? []));
-    networkEntries.push(...(report?.network?.entries ?? []));
-    networkFailing.push(...(report?.network?.failing ?? []));
-  }
-  return {
-    console: { entries: consoleEntries, issues: consoleIssues },
-    network: { entries: networkEntries, failing: networkFailing },
+  const aggregate = {
+    console: { entries: [], issues: [], watched_steps: [], unwatched_steps: [] },
+    network: { entries: [], failing: [], watched_steps: [], unwatched_steps: [] },
   };
+  runReports.forEach((report, index) => {
+    collectChannel(aggregate.console, report?.console, "issues", index + 1);
+    collectChannel(aggregate.network, report?.network, "failing", index + 1);
+  });
+  return aggregate;
+}
+
+// watched:true/false steps are recorded by 1-based step number; watched:null
+// steps (the receipt carried no evidence block for the channel — e.g. a
+// screenshot step) count toward NEITHER list: absent is not unwatched. The
+// assertion layer then fails on any unwatched step, and hard-fails when
+// watched_steps is empty (a suite that asserts a channel nothing watched).
+function collectChannel(target, channel, failKey, stepNumber) {
+  target.entries.push(...(channel?.entries ?? []));
+  target[failKey].push(...(channel?.[failKey] ?? []));
+  if (channel?.watched === true) target.watched_steps.push(stepNumber);
+  else if (channel?.watched === false) target.unwatched_steps.push(stepNumber);
 }
 
 function buildStartInput(plan) {
@@ -184,13 +193,28 @@ function buildStartInput(plan) {
 }
 
 // The inline console/network summary the local adapter writes onto each
-// run_command receipt (evidence.console / evidence.network). Falls back to an
-// empty report so a receipt without capture (e.g. a screenshot step) is benign.
+// run_command receipt (evidence.console / evidence.network), carrying the
+// watcher attestation through. Watched semantics per channel:
+//   - block absent (e.g. a screenshot step): watched:null — the step ran no
+//     observed page activity; it does not count toward suite-level attestation.
+//   - block present: watched is true ONLY when the adapter attested
+//     watched === true. Evidence without attestation is unwatched, not trusted.
 function receiptReport(receipt) {
   const evidence = receipt?.evidence ?? {};
   return {
-    console: evidence.console ?? { entries: [], issues: [] },
-    network: evidence.network ?? { entries: [], failing: [] },
+    console: channelReport(evidence.console, "issues"),
+    network: channelReport(evidence.network, "failing"),
+  };
+}
+
+function channelReport(block, failKey) {
+  if (!block || typeof block !== "object") {
+    return { entries: [], [failKey]: [], watched: null };
+  }
+  return {
+    entries: block.entries ?? [],
+    [failKey]: block[failKey] ?? [],
+    watched: block.watched === true,
   };
 }
 

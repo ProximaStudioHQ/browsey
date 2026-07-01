@@ -1,10 +1,17 @@
-// Console / network observer, salvaged from scripts/browser-inspect.mjs.
+// Network observer, salvaged from scripts/browser-inspect.mjs.
 //
 // The observer is a self-contained IIFE injected into the page (via
-// `agent-browser eval -b <base64>`) that monkey-patches console.*,
-// window error/unhandledrejection, fetch, and XMLHttpRequest into bounded ring
-// buffers under one global key. The global does NOT survive navigation, so the
+// `agent-browser eval -b <base64>`) that monkey-patches fetch and
+// XMLHttpRequest into a bounded ring buffer under one global key. Console
+// capture does NOT live here anymore: it moved to agent-browser's native
+// `console`/`errors` buffers (zero injection, survives navigation), so this
+// observer is network-only. The global does NOT survive navigation, so the
 // adapter re-injects after every open/navigation.
+//
+// Attestation: every injection embeds a caller-supplied MARKER nonce into the
+// observer state, and the readback returns it. The adapter treats network
+// evidence as "watched" only when the readback echoes the marker it injected —
+// a verified liveness claim, not "we attempted injection".
 //
 // This module owns the observer source and the pure report-shaping functions
 // (no DOM scrape, no page chooser, no CLI). The same source can later attach to
@@ -13,23 +20,20 @@
 
 export const OBSERVER_GLOBAL_KEY = "__BROWSEY_BROWSER_OBSERVER__";
 
-const DEFAULT_MAX_CONSOLE = 80;
 const DEFAULT_MAX_NETWORK = 120;
 const REDACTED = "[redacted-provider-value]";
 
-export function buildObserverSource(maxConsoleEntries, maxNetworkEntries) {
-  const maxConsole = Number.isFinite(maxConsoleEntries)
-    ? maxConsoleEntries
-    : DEFAULT_MAX_CONSOLE;
+export function buildObserverSource(maxNetworkEntries, marker) {
   const maxNetwork = Number.isFinite(maxNetworkEntries)
     ? maxNetworkEntries
     : DEFAULT_MAX_NETWORK;
+  const markerValue = typeof marker === "string" ? marker : "";
 
   return `
 (() => {
   const KEY = ${JSON.stringify(OBSERVER_GLOBAL_KEY)};
-  const MAX_CONSOLE = ${maxConsole};
   const MAX_NETWORK = ${maxNetwork};
+  const MARKER = ${JSON.stringify(markerValue)};
   const root = globalThis;
 
   const formatArg = (value) => {
@@ -46,13 +50,11 @@ export function buildObserverSource(maxConsoleEntries, maxNetworkEntries) {
     }
   };
 
-  const formatArgs = (args) => Array.from(args || []).map(formatArg).join(' ');
-
   const ensureState = () => {
     if (!root[KEY]) {
       root[KEY] = {
         installedAt: new Date().toISOString(),
-        console: [],
+        marker: MARKER,
         network: [],
         sequence: 0,
       };
@@ -67,15 +69,6 @@ export function buildObserverSource(maxConsoleEntries, maxNetworkEntries) {
     }
   };
 
-  const pushConsole = (level, text) => {
-    const state = ensureState();
-    pushBounded(state.console, {
-      ts: new Date().toISOString(),
-      level,
-      text: String(text || ''),
-    }, MAX_CONSOLE);
-  };
-
   const pushNetwork = (entry) => {
     const state = ensureState();
     state.sequence += 1;
@@ -85,33 +78,6 @@ export function buildObserverSource(maxConsoleEntries, maxNetworkEntries) {
       ...entry,
     }, MAX_NETWORK);
   };
-
-  if (!root.__browseyBrowserObserverConsolePatched) {
-    root.__browseyBrowserObserverConsolePatched = true;
-    for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
-      const original = console[level]?.bind(console);
-      if (typeof original !== 'function') continue;
-      console[level] = (...args) => {
-        pushConsole(level, formatArgs(args));
-        return original(...args);
-      };
-    }
-  }
-
-  if (!root.__browseyBrowserObserverWindowErrorsPatched) {
-    root.__browseyBrowserObserverWindowErrorsPatched = true;
-    root.addEventListener('error', (event) => {
-      const text = [
-        event.message,
-        event.filename ? '@ ' + event.filename : '',
-        Number.isFinite(event.lineno) ? ':' + event.lineno : '',
-      ].filter(Boolean).join(' ');
-      pushConsole('error', text || 'window error');
-    });
-    root.addEventListener('unhandledrejection', (event) => {
-      pushConsole('error', 'unhandledrejection: ' + formatArg(event.reason));
-    });
-  }
 
   if (!root.__browseyBrowserObserverFetchPatched && typeof root.fetch === 'function') {
     root.__browseyBrowserObserverFetchPatched = true;
@@ -173,28 +139,21 @@ export function buildObserverSource(maxConsoleEntries, maxNetworkEntries) {
           duration_ms: started ? Math.round(performance.now() - started) : null,
         });
       });
-      xhr.addEventListener('error', () => {
-        pushNetwork({
-          kind: 'xhr',
-          method,
-          url,
-          status: xhr.status || null,
-          error: 'xhr error',
-          duration_ms: started ? Math.round(performance.now() - started) : null,
-        });
-      });
       return xhr;
     };
     root.XMLHttpRequest.prototype = OriginalXHR.prototype;
   }
 
-  ensureState();
+  // Stamp the marker unconditionally: re-injection on an already-observed
+  // document must refresh the attestation nonce, not keep the stale one.
+  const state = ensureState();
+  state.marker = MARKER;
 })();
 `;
 }
 
 export function buildObserverReadbackSource() {
-  return `JSON.stringify(globalThis[${JSON.stringify(OBSERVER_GLOBAL_KEY)}] || { console: [], network: [] })`;
+  return `JSON.stringify(globalThis[${JSON.stringify(OBSERVER_GLOBAL_KEY)}] || { network: [] })`;
 }
 
 export function buildObserverResetSource() {
@@ -202,7 +161,6 @@ export function buildObserverResetSource() {
 (() => {
   const state = globalThis[${JSON.stringify(OBSERVER_GLOBAL_KEY)}];
   if (!state) return false;
-  state.console = [];
   state.network = [];
   state.sequence = 0;
   state.resetAt = new Date().toISOString();
@@ -213,22 +171,17 @@ export function buildObserverResetSource() {
 
 export function shapeObserverReport(rawState) {
   const state = normalizeState(rawState);
-  const consoleEntries = Array.isArray(state.console) ? state.console : [];
   const networkEntries = Array.isArray(state.network) ? state.network : [];
 
   const failingNetwork = networkEntries.filter(
     (entry) => entry?.error || (Number.isFinite(entry?.status) && entry.status >= 400),
   );
-  const consoleIssues = consoleEntries.filter((entry) =>
-    ["error", "warn"].includes(entry?.level),
-  );
 
   return {
-    console: consoleEntries,
     network: networkEntries,
     failingNetwork,
-    consoleIssues,
-    hasFailures: failingNetwork.length > 0 || consoleIssues.length > 0,
+    hasFailures: failingNetwork.length > 0,
+    marker: typeof state.marker === "string" ? state.marker : null,
     installedAt: state.installedAt ?? null,
     resetAt: state.resetAt ?? null,
   };

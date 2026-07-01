@@ -10,24 +10,34 @@ import {
   shapeObserverReport,
 } from "../../src/core/browser-observer.mjs";
 
-test("buildObserverSource embeds caps and the observer global key", () => {
-  const source = buildObserverSource(40, 60);
+test("buildObserverSource embeds the cap, marker, and observer global key", () => {
+  const source = buildObserverSource(60, "obm_nonce123");
   assert.equal(typeof source, "string");
   assert.match(source, /\(\(\) => \{/);
   assert.ok(source.includes(JSON.stringify(OBSERVER_GLOBAL_KEY)));
-  assert.match(source, /const MAX_CONSOLE = 40;/);
   assert.match(source, /const MAX_NETWORK = 60;/);
-  // patches the four observed surfaces
-  assert.match(source, /console\[level\]/);
-  assert.match(source, /addEventListener\('error'/);
-  assert.match(source, /addEventListener\('unhandledrejection'/);
+  assert.ok(source.includes('const MARKER = "obm_nonce123";'), "marker nonce embedded");
+  // patches the two network surfaces
   assert.match(source, /root\.fetch = async/);
   assert.match(source, /root\.XMLHttpRequest = function/);
 });
 
-test("buildObserverSource falls back to default caps for non-finite values", () => {
-  const source = buildObserverSource(Number.NaN, undefined);
-  assert.match(source, /const MAX_CONSOLE = 80;/);
+test("buildObserverSource is network-only: no console or window-error hooks", () => {
+  const source = buildObserverSource(60, "obm_x");
+  assert.doesNotMatch(source, /console\[level\]/, "console.* is not patched");
+  assert.doesNotMatch(source, /addEventListener\('error'/, "window error is not hooked");
+  assert.doesNotMatch(source, /unhandledrejection/, "unhandledrejection is not hooked");
+});
+
+test("buildObserverSource stamps the marker even on re-injection over live state", () => {
+  const source = buildObserverSource(60, "obm_y");
+  // The marker assignment must run unconditionally (outside ensureState's
+  // create-if-absent), so re-injecting on the same document refreshes it.
+  assert.match(source, /state\.marker = MARKER;/);
+});
+
+test("buildObserverSource falls back to the default cap for non-finite values", () => {
+  const source = buildObserverSource(Number.NaN, "obm_z");
   assert.match(source, /const MAX_NETWORK = 120;/);
 });
 
@@ -37,20 +47,16 @@ test("buildObserverReadbackSource serializes the observer global", () => {
   assert.match(source, /JSON\.stringify/);
 });
 
-test("buildObserverResetSource clears the buffers under the global", () => {
+test("buildObserverResetSource clears the network buffer but preserves the marker", () => {
   const source = buildObserverResetSource();
   assert.ok(source.includes(OBSERVER_GLOBAL_KEY));
-  assert.match(source, /console = \[\]/);
   assert.match(source, /network = \[\]/);
+  assert.doesNotMatch(source, /marker/, "reset must not touch the attestation marker");
 });
 
-test("shapeObserverReport flags error/warn console and failing network", () => {
+test("shapeObserverReport flags failing network and passes the marker through", () => {
   const state = {
-    console: [
-      { level: "log", text: "hello" },
-      { level: "warn", text: "deprecated" },
-      { level: "error", text: "boom" },
-    ],
+    marker: "obm_live",
     network: [
       { kind: "fetch", method: "GET", url: "/ok", status: 200, ok: true },
       { kind: "fetch", method: "GET", url: "/missing", status: 404, ok: false },
@@ -59,45 +65,44 @@ test("shapeObserverReport flags error/warn console and failing network", () => {
   };
 
   const report = shapeObserverReport(state);
-  assert.equal(report.consoleIssues.length, 2);
-  assert.deepEqual(
-    report.consoleIssues.map((entry) => entry.level),
-    ["warn", "error"],
-  );
+  assert.equal(report.marker, "obm_live");
   assert.equal(report.failingNetwork.length, 2);
   assert.deepEqual(
     report.failingNetwork.map((entry) => entry.url),
     ["/missing", "/down"],
   );
   assert.equal(report.hasFailures, true);
-  // raw buffers preserved for evidence
-  assert.equal(report.console.length, 3);
+  // raw buffer preserved for evidence
   assert.equal(report.network.length, 3);
 });
 
 test("shapeObserverReport reports no failures for a clean page", () => {
   const report = shapeObserverReport({
-    console: [{ level: "info", text: "ready" }],
     network: [{ kind: "fetch", method: "GET", url: "/ok", status: 200, ok: true }],
   });
-  assert.equal(report.consoleIssues.length, 0);
   assert.equal(report.failingNetwork.length, 0);
   assert.equal(report.hasFailures, false);
 });
 
-test("shapeObserverReport tolerates a missing/empty state", () => {
+test("shapeObserverReport tolerates a missing/empty state and yields a null marker", () => {
   const report = shapeObserverReport(null);
-  assert.deepEqual(report.console, []);
   assert.deepEqual(report.network, []);
   assert.equal(report.hasFailures, false);
+  assert.equal(report.marker, null, "no state -> no marker (never a match)");
 });
 
 test("shapeObserverReport parses a JSON-string readback payload", () => {
   const report = shapeObserverReport(
-    JSON.stringify({ console: [{ level: "error", text: "x" }], network: [] }),
+    JSON.stringify({ marker: "obm_s", network: [{ url: "/x", status: 500 }] }),
   );
-  assert.equal(report.consoleIssues.length, 1);
+  assert.equal(report.marker, "obm_s");
+  assert.equal(report.failingNetwork.length, 1);
   assert.equal(report.hasFailures, true);
+});
+
+test("shapeObserverReport never returns a non-string marker", () => {
+  const report = shapeObserverReport({ marker: 42, network: [] });
+  assert.equal(report.marker, null);
 });
 
 test("scrubNetworkOrigins removes cdp/live-view origins from urls", () => {

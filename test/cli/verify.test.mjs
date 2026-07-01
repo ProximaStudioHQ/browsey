@@ -43,7 +43,10 @@ function createFakeClient(options = {}) {
         session_id: input.session_id,
         current_url: currentUrl,
         label: failed ? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
-        evidence: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+        evidence: options.evidence ?? {
+          console: { entries: [], issues: [], watched: true },
+          network: { entries: [], failing: [], watched: true },
+        },
       };
     },
     async page_map(input) {
@@ -156,6 +159,35 @@ test("verify CLI: failing step (non-ok command receipt) -> exit 1", async () => 
     });
     assert.equal(code, 1);
     assert.match(cap.outText(), /FAIL/);
+  });
+});
+
+test("verify CLI: unwatched console channel -> exit 1 with the watcher message (vacuous-green is dead)", async () => {
+  const suite = JSON.stringify({
+    suite: "unwatched",
+    target: "http://localhost:3000",
+    expect: ["no_console_errors"],
+    steps: [{ open: "http://localhost:3000" }],
+  });
+  await withTempSuite(suite, async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () =>
+        createFakeClient({
+          evidence: {
+            console: { entries: [], issues: [], watched: false },
+            network: { entries: [], failing: [], watched: true },
+          },
+        }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1, "an unwatched console check can NEVER exit 0");
+    const out = cap.outText();
+    assert.match(out, /console watcher was not active/, "watcher message surfaces in the summary");
+    assert.match(out, /watcher_inactive/, "distinct watcher_inactive detail rendered");
+    assert.match(out, /Overall: FAIL/);
   });
 });
 

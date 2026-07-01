@@ -59,10 +59,12 @@ test("all nine postcondition kinds are recognized and delegate", () => {
 
 // --- no_console_errors -----------------------------------------------------
 
+// Defaults model a fully-watched step; attestation-specific tests override
+// `watched` explicitly.
 function reportWith({ console: consoleSummary, network } = {}) {
   return {
-    console: consoleSummary ?? { entries: [], issues: [] },
-    network: network ?? { entries: [], failing: [] },
+    console: { watched: true, ...(consoleSummary ?? { entries: [], issues: [] }) },
+    network: { watched: true, ...(network ?? { entries: [], failing: [] }) },
   };
 }
 
@@ -177,6 +179,106 @@ test("no_failed_requests failure caps the attached entries at 10", () => {
   assert.equal(result.ok, false);
   assert.equal(result.details.entries.length, 10, "entries capped at 10");
   assert.match(result.message, /12/, "message still reports the full count");
+});
+
+// --- watcher attestation ------------------------------------------------------
+
+test("no_console_errors fails when the step's console watcher was not active", () => {
+  const result = evaluateAssertion(
+    { kind: "no_console_errors" },
+    { report: reportWith({ console: { entries: [], issues: [], watched: false } }) },
+  );
+  assert.equal(result.ok, false, "unwatched console can NEVER pass");
+  assert.equal(result.details.watcher_inactive, true);
+  assert.match(result.message, /console watcher was not active/);
+  assert.match(result.message, /result unknown/);
+});
+
+test("no_failed_requests fails when the step's network watcher was not active", () => {
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    { report: reportWith({ network: { entries: [], failing: [], watched: false } }) },
+  );
+  assert.equal(result.ok, false, "unwatched network can NEVER pass");
+  assert.equal(result.details.watcher_inactive, true);
+  assert.match(result.message, /network watcher was not active/);
+});
+
+test("a report without any watched attestation fails, not passes", () => {
+  // Pre-attestation report shapes (or a missing report entirely) are unverified.
+  const bare = evaluateAssertion(
+    { kind: "no_console_errors" },
+    { report: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } } },
+  );
+  assert.equal(bare.ok, false);
+  assert.equal(bare.details.watcher_inactive, true);
+
+  const missing = evaluateAssertion({ kind: "no_console_errors" }, {});
+  assert.equal(missing.ok, false);
+  assert.equal(missing.details.watcher_inactive, true);
+});
+
+test("the ignore allowlist cannot bypass watcher attestation", () => {
+  const result = evaluateAssertion(
+    { kind: "no_console_errors", ignore: ".*" },
+    { report: reportWith({ console: { entries: [], issues: [], watched: false } }) },
+  );
+  assert.equal(result.ok, false, "ignore-everything still fails on an inactive watcher");
+  assert.equal(result.details.watcher_inactive, true);
+});
+
+test("aggregate: fails and names the unwatched steps", () => {
+  const result = evaluateAssertion(
+    { kind: "no_console_errors" },
+    {
+      report: {
+        console: { entries: [], issues: [], watched_steps: [1], unwatched_steps: [2, 3] },
+        network: { entries: [], failing: [], watched_steps: [1, 2, 3], unwatched_steps: [] },
+      },
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.details.watcher_inactive, true);
+  assert.match(result.message, /steps 2, 3/, "message names the unwatched steps");
+  assert.deepEqual(result.details.unwatched_steps, [2, 3]);
+});
+
+test("aggregate: hard fail when no step carried an active watcher", () => {
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    {
+      report: {
+        console: { entries: [], issues: [], watched_steps: [], unwatched_steps: [] },
+        network: { entries: [], failing: [], watched_steps: [], unwatched_steps: [] },
+      },
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.details.watcher_inactive, true);
+  assert.match(result.message, /any step/);
+});
+
+test("aggregate: watched everywhere and clean passes; watched with entries fails on the entries", () => {
+  const cleanReport = {
+    console: { entries: [], issues: [], watched_steps: [1, 2], unwatched_steps: [] },
+    network: { entries: [], failing: [], watched_steps: [1, 2], unwatched_steps: [] },
+  };
+  const clean = evaluateAssertion({ kind: "no_console_errors" }, { report: cleanReport });
+  assert.equal(clean.ok, true, "watched everywhere + clean -> PASS");
+
+  const issues = [{ level: "error", text: "boom" }];
+  const dirty = evaluateAssertion(
+    { kind: "no_console_errors" },
+    {
+      report: {
+        ...cleanReport,
+        console: { entries: issues, issues, watched_steps: [1, 2], unwatched_steps: [] },
+      },
+    },
+  );
+  assert.equal(dirty.ok, false, "watched + errors -> FAIL");
+  assert.equal(dirty.details.watcher_inactive, undefined, "a real failure is not a watcher failure");
+  assert.equal(dirty.details.entries.length, 1);
 });
 
 test("verification assertion kinds are exported and recognized", () => {

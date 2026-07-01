@@ -63,7 +63,10 @@ function createFakeClient(options = {}) {
         session_id: input.session_id,
         current_url: currentUrl,
         label: failed ? options.failLabel ?? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
-        evidence: reports[stepIndex] ?? { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+        evidence: reports[stepIndex] ?? {
+          console: { entries: [], issues: [], watched: true },
+          network: { entries: [], failing: [], watched: true },
+        },
       };
     },
     async page_map(input) {
@@ -356,8 +359,8 @@ test("runPlan evaluates a per-step no_console_errors over the receipt's inline r
   const client = createFakeClient({
     reports: {
       0: {
-        console: { entries: [{ level: "error", text: "boom" }], issues: [{ level: "error", text: "boom" }] },
-        network: { entries: [], failing: [] },
+        console: { entries: [{ level: "error", text: "boom" }], issues: [{ level: "error", text: "boom" }], watched: true },
+        network: { entries: [], failing: [], watched: true },
       },
     },
   });
@@ -377,10 +380,10 @@ test("runPlan evaluates a per-step no_console_errors over the receipt's inline r
 test("runPlan evaluates suite-level runChecks over the whole run", async () => {
   const client = createFakeClient({
     reports: {
-      0: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      0: { console: { entries: [], issues: [], watched: true }, network: { entries: [], failing: [], watched: true } },
       1: {
-        console: { entries: [], issues: [] },
-        network: { entries: [{ url: "/api/x", status: 500 }], failing: [{ url: "/api/x", status: 500 }] },
+        console: { entries: [], issues: [], watched: true },
+        network: { entries: [{ url: "/api/x", status: 500 }], failing: [{ url: "/api/x", status: 500 }], watched: true },
       },
     },
   });
@@ -403,8 +406,8 @@ test("runPlan suite-level runChecks honor the ignore allowlist", async () => {
   const client = createFakeClient({
     reports: {
       0: {
-        console: { entries: [], issues: [] },
-        network: { entries: [{ url: "/analytics", status: 500 }], failing: [{ url: "/analytics", status: 500 }] },
+        console: { entries: [], issues: [], watched: true },
+        network: { entries: [{ url: "/analytics", status: 500 }], failing: [{ url: "/analytics", status: 500 }], watched: true },
       },
     },
   });
@@ -417,6 +420,92 @@ test("runPlan suite-level runChecks honor the ignore allowlist", async () => {
 
   const result = await runPlan(plan, { client });
   assert.equal(result.ok, true, "ignored failing request does not fail the run");
+});
+
+// --- watcher attestation (vacuous-green is dead) -----------------------------
+
+test("runPlan suite-level no_console_errors fails when any step's console was unwatched", async () => {
+  const client = createFakeClient({
+    reports: {
+      1: {
+        console: { entries: [], issues: [], watched: false },
+        network: { entries: [], failing: [], watched: true },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "unwatched-step",
+    target: "http://localhost:3000",
+    expect: ["no_console_errors"],
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@e1"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false, "an unwatched step can NEVER produce a passing console check");
+  assert.equal(result.runChecks[0].kind, "no_console_errors");
+  assert.equal(result.runChecks[0].ok, false);
+  assert.equal(result.runChecks[0].details.watcher_inactive, true);
+  assert.match(result.runChecks[0].message, /steps 2/, "message names the unwatched step");
+});
+
+test("runPlan suite-level checks hard-fail when no step carried an active watcher", async () => {
+  // Every step's receipt carries NO console/network evidence blocks at all.
+  const client = createFakeClient({ reports: { 0: {} } });
+  const plan = parseSuite({
+    suite: "never-watched",
+    target: "http://localhost:3000",
+    expect: ["no_console_errors", "no_failed_requests"],
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  for (const check of result.runChecks) {
+    assert.equal(check.ok, false);
+    assert.equal(check.details.watcher_inactive, true);
+    assert.match(check.message, /any step/);
+  }
+});
+
+test("runPlan: a step with no evidence blocks does not poison aggregation when others are watched", async () => {
+  // Step 2 is a screenshot step: its receipt has no console/network evidence.
+  // Absent evidence is NOT unwatched — it must not fail a suite whose real
+  // steps were all watched and clean.
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "screenshot-step",
+    target: "http://localhost:3000",
+    expect: ["no_console_errors", "no_failed_requests"],
+    steps: [{ open: "http://localhost:3000" }, { run: ["screenshot"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true, "screenshot step (no evidence) does not poison the run checks");
+  for (const check of result.runChecks) {
+    assert.equal(check.ok, true);
+  }
+});
+
+test("runPlan per-step no_console_errors fails with watcher_inactive when the step is unwatched", async () => {
+  const client = createFakeClient({
+    reports: {
+      0: {
+        console: { entries: [], issues: [], watched: false },
+        network: { entries: [], failing: [], watched: true },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "per-step-unwatched",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000", expect: "no_console_errors" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.equal(result.steps[0].assertions[0].ok, false);
+  assert.equal(result.steps[0].assertions[0].details.watcher_inactive, true);
+  assert.match(result.steps[0].assertions[0].message, /console watcher was not active/);
 });
 
 test("runPlan result has the documented structured shape", async () => {

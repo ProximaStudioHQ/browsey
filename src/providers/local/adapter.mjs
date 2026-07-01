@@ -46,8 +46,18 @@ const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
   sessionless_prompt: false,
 });
 
-const OBSERVER_MAX_CONSOLE = 80;
 const OBSERVER_MAX_NETWORK = 120;
+
+// Native console/errors commands. The console buffer accumulates for the whole
+// session and survives navigation, so the adapter clears it at each step
+// boundary and reads it back after the command (a true per-step delta). The
+// errors buffer ALSO accumulates but `errors --clear` is broken in
+// agent-browser v0.25.4 (prints a bare ✗, exits 0, does NOT clear — probed
+// live), so page errors are diffed with a per-session cursor instead.
+const CONSOLE_CLEAR_COMMAND = "agent-browser console --clear";
+const CONSOLE_READ_COMMAND = "agent-browser --json console";
+const PAGE_ERRORS_READ_COMMAND = "agent-browser --json errors";
+const CONSOLE_SOURCE = "agent-browser-console";
 
 export function createLocalAdapter(options = {}) {
   return new LocalAdapter(options);
@@ -76,6 +86,11 @@ export class LocalAdapter {
       current_url: null,
       profile_key: input.profile_key ?? null,
       stopped: false,
+      // Watcher attestation state: the nonce the network-observer readback must
+      // echo (set at every injection), and the cursor into the accumulating
+      // native page-errors buffer (no working native clear).
+      observer_marker: null,
+      page_error_cursor: 0,
     };
     this.#sessions.set(sessionId, session);
 
@@ -203,10 +218,14 @@ export class LocalAdapter {
         beforeState = observation.state;
       }
 
-      // Reset the observer at the per-action boundary so this action's
-      // console/network evidence reflects only this action, not a prior one on
-      // the same page. No-op if the observer is not installed.
+      // Step-boundary prep so this action's console/network evidence reflects
+      // only this action, not a prior one on the same page:
+      //  - clear the native console buffer (it accumulates session-wide and
+      //    survives navigation). A failed clear can only bleed PRIOR entries
+      //    into this step — over-reporting, never a vacuous pass.
+      //  - reset the injected network observer (no-op if not installed).
       if (command.evidence_kind !== "screenshot") {
+        await this.#execRaw(session, CONSOLE_CLEAR_COMMAND, input.timeout_ms, context);
         await this.#resetObserver(session, input.timeout_ms, context);
       }
 
@@ -249,8 +268,9 @@ export class LocalAdapter {
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
       } else {
-        const captured = await this.#captureObserverEvidence(session, input.timeout_ms, context);
-        evidence = { ...evidence, ...captured };
+        const consoleEvidence = await this.#captureConsoleEvidence(session, input.timeout_ms, context);
+        const networkEvidence = await this.#captureNetworkEvidence(session, input.timeout_ms, context);
+        evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
       }
 
       const postcondition = await this.#evaluatePostcondition(
@@ -402,7 +422,12 @@ export class LocalAdapter {
   }
 
   async #injectObserver(session, timeoutMs, context) {
-    const source = buildObserverSource(OBSERVER_MAX_CONSOLE, OBSERVER_MAX_NETWORK);
+    // Fresh nonce per injection. Recorded on the session BEFORE the exec so a
+    // swallowed injection still leaves an expectation the readback cannot
+    // satisfy — watched:true is only ever earned by the marker round-tripping.
+    const marker = createId("obm", context.idFactory);
+    session.observer_marker = marker;
+    const source = buildObserverSource(OBSERVER_MAX_NETWORK, marker);
     const base64 = Buffer.from(source, "utf8").toString("base64");
     await this.#execRaw(
       session,
@@ -422,41 +447,81 @@ export class LocalAdapter {
     );
   }
 
-  async #captureObserverEvidence(session, timeoutMs, context) {
-    const output = await this.#execRaw(
-      session,
-      `agent-browser eval ${shellQuote(buildObserverReadbackSource())}`,
-      timeoutMs,
-      context,
-    );
-    if (output.exit_code !== 0 || output.killed) return {};
+  // Console evidence comes from agent-browser's NATIVE console/errors buffers
+  // (zero injection, survives navigation), not the injected observer:
+  //   - `--json console`: console.* messages, a per-step delta because the
+  //     buffer is cleared at the step boundary.
+  //   - `--json errors`: uncaught exceptions / page errors, diffed with a
+  //     per-session cursor (no working native clear; see CONSOLE_CLEAR_COMMAND
+  //     note). Page errors thrown during session start are attributed to the
+  //     first step that captures evidence.
+  // `watched` is a VERIFIED claim: true only when BOTH reads round-tripped as
+  // well-formed success payloads for THIS step. Anything less — read failure,
+  // timeout, unparseable output — is watched:false with no entries claimed.
+  async #captureConsoleEvidence(session, timeoutMs, context) {
+    const consoleOut = await this.#execRaw(session, CONSOLE_READ_COMMAND, timeoutMs, context);
+    const errorsOut = await this.#execRaw(session, PAGE_ERRORS_READ_COMMAND, timeoutMs, context);
 
-    const report = shapeObserverReport(output.stdout);
-    // Local has no provider cdp/live-view origin to scrub (unlike Firecrawl's
-    // cdpUrl), so the origins list is empty by design; the call documents that
-    // the same shaping path can scrub remote origins when wired to CDP later.
-    const network = scrubNetworkOrigins(report.network, []);
-    const evidence = {};
+    const messages = parseAgentBrowserJsonList(consoleOut, "messages");
+    const pageErrors = parseAgentBrowserJsonList(errorsOut, "errors");
+    const watched = messages.ok && pageErrors.ok;
+
+    const entries = [
+      ...(messages.ok ? messages.list.map(normalizeConsoleMessage) : []),
+      ...(pageErrors.ok ? pageErrorDelta(session, pageErrors.list) : []),
+    ];
+    const issues = entries.filter((entry) => ["error", "warn"].includes(entry.level));
 
     const consoleArtifact = await writeEvidenceArtifact(context, {
       kind: "console_log",
       name: "console_log",
       session_id: session.session_id,
       content_type: "application/json",
-      data: { console: report.console, issues: report.consoleIssues },
-      metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
+      data: { console: entries, issues, watched },
+      metadata: { provider: PROVIDER, source: CONSOLE_SOURCE },
     });
-    evidence.console_log = consoleArtifact;
+
+    // Inline, capped, redacted summary on the receipt — see the note on
+    // #captureNetworkEvidence; the same redaction contract applies.
+    return {
+      console_log: consoleArtifact,
+      console: { ...summarizeConsoleEvidence(entries, issues), watched },
+    };
+  }
+
+  // Network evidence stays on the injected observer: nothing native exposes
+  // fetch/XHR results, so re-injection after navigation remains structural.
+  // `watched` is a VERIFIED claim: the readback must echo the nonce marker
+  // embedded at the most recent injection. A swallowed injection, a mid-step
+  // full-page navigation (global wiped; non-open verbs do not re-inject), or a
+  // failed/unparseable readback all leave the marker unmatched => false.
+  // Note the capture window: on `open` steps the observer attaches after the
+  // navigation completes, so requests fired during page load are not recorded.
+  async #captureNetworkEvidence(session, timeoutMs, context) {
+    const output = await this.#execRaw(
+      session,
+      `agent-browser eval ${shellQuote(buildObserverReadbackSource())}`,
+      timeoutMs,
+      context,
+    );
+    const readbackOk = output.exit_code === 0 && !output.killed;
+    const report = shapeObserverReport(readbackOk ? output.stdout : null);
+    const watched =
+      readbackOk && report.marker !== null && report.marker === session.observer_marker;
+
+    // Local has no provider cdp/live-view origin to scrub (unlike Firecrawl's
+    // cdpUrl), so the origins list is empty by design; the call documents that
+    // the same shaping path can scrub remote origins when wired to CDP later.
+    const network = scrubNetworkOrigins(report.network, []);
 
     const networkArtifact = await writeEvidenceArtifact(context, {
       kind: "network_log",
       name: "network_log",
       session_id: session.session_id,
       content_type: "application/json",
-      data: { network, failing: report.failingNetwork },
+      data: { network, failing: report.failingNetwork, watched },
       metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
     });
-    evidence.network_log = networkArtifact;
 
     // Inline, capped, redacted console/network summary on the receipt. The
     // artifact refs above stay canonical, but the verification layer
@@ -467,10 +532,10 @@ export class LocalAdapter {
     // additionally query-string- and basic-auth-stripped for the inline copy.
     // Caps bound the payload size. Redaction is best-effort, not a guarantee:
     // treat the inline summary as reduced, not provably secret-free.
-    evidence.console = summarizeConsoleEvidence(report.console, report.consoleIssues);
-    evidence.network = summarizeNetworkEvidence(network, report.failingNetwork);
-
-    return evidence;
+    return {
+      network_log: networkArtifact,
+      network: { ...summarizeNetworkEvidence(network, report.failingNetwork), watched },
+    };
   }
 
   async #observeState(session, timeoutMs, context) {
@@ -602,6 +667,44 @@ export class LocalAdapter {
 
 function viewportCommand(viewport) {
   return ["viewport", String(viewport.width), String(viewport.height)];
+}
+
+// --- native console/errors parsing ------------------------------------------
+
+// agent-browser `--json` output is `{ success, data: { <key>: [...] }, error }`.
+// Anything that is not a well-formed success payload — nonzero exit, timeout,
+// unparseable stdout, success:false, missing list — is ok:false, which the
+// caller surfaces as watched:false (never a silent empty capture).
+function parseAgentBrowserJsonList(output, key) {
+  if (output.exit_code !== 0 || output.killed) return { ok: false, list: [] };
+  try {
+    const parsed = JSON.parse(output.stdout);
+    const list = parsed?.success === true ? parsed?.data?.[key] : null;
+    return Array.isArray(list) ? { ok: true, list } : { ok: false, list: [] };
+  } catch {
+    return { ok: false, list: [] };
+  }
+}
+
+// Native console message -> the `{ level, text }` entry shape the verification
+// layer asserts over. Playwright reports "warning"; assertions expect "warn".
+function normalizeConsoleMessage(message) {
+  const type = typeof message?.type === "string" ? message.type : "log";
+  return {
+    level: type === "warning" ? "warn" : type,
+    text: String(message?.text ?? ""),
+  };
+}
+
+// Per-step delta over the accumulating native page-errors buffer. The cursor
+// only advances on a successful read (the caller gates on ok), and re-baselines
+// if the buffer shrank underneath it (rotation/daemon restart).
+function pageErrorDelta(session, allErrors) {
+  let cursor = session.page_error_cursor ?? 0;
+  if (cursor > allErrors.length) cursor = 0;
+  const fresh = allErrors.slice(cursor);
+  session.page_error_cursor = allErrors.length;
+  return fresh.map((entry) => ({ level: "error", text: String(entry?.text ?? "") }));
 }
 
 // Inline receipt summary caps. Independent of the observer ring-buffer caps;

@@ -12,44 +12,58 @@ function ids() {
 
 // A fake shell that records every command string and answers based on the verb
 // embedded in it. Mirrors how the Firecrawl test injects a fake fetch.
-function createShell(overrides = {}) {
+//
+// It models the two observation channels like the real binary:
+//   - native console/errors: `--json console` / `--json errors` answer from
+//     `options.consoleMessages` / `options.pageErrors`.
+//   - injected network observer: an `eval -b` injection stores the MARKER nonce
+//     embedded in the base64 source (unless `options.swallowInjection`), and
+//     the readback echoes it back like a live page global would.
+function createShell(overrides = {}, options = {}) {
   const calls = [];
-  const shell = async (code, options = {}) => {
-    calls.push({ code, options });
+  let observerMarker = null;
+  const respond = (stdout) => ({ stdout, stderr: "", exit_code: 0, killed: false });
+  const shell = async (code, shellOptions = {}) => {
+    calls.push({ code, options: shellOptions });
 
     for (const [match, response] of Object.entries(overrides)) {
       if (code.includes(match)) {
-        return { stdout: "", stderr: "", exit_code: 0, killed: false, ...response };
+        return { ...respond(""), ...response };
       }
     }
 
     if (code.includes("--json snapshot")) {
-      return {
-        stdout: JSON.stringify({
-          data: { origin: "https://example.com/", refs: {}, snapshot: "" },
-        }),
-        stderr: "",
-        exit_code: 0,
-        killed: false,
-      };
+      return respond(
+        JSON.stringify({ data: { origin: "https://example.com/", refs: {}, snapshot: "" } }),
+      );
     }
-    if (code.includes("base64")) {
-      return {
-        stdout: Buffer.from("fake-png").toString("base64"),
-        stderr: "",
-        exit_code: 0,
-        killed: false,
-      };
+    if (code.includes("base64") && !code.includes("eval")) {
+      return respond(Buffer.from("fake-png").toString("base64"));
     }
-    if (code.includes("__BROWSEY_BROWSER_OBSERVER__")) {
-      return {
-        stdout: JSON.stringify({ console: [], network: [] }),
-        stderr: "",
-        exit_code: 0,
-        killed: false,
-      };
+    if (code.includes("--json console")) {
+      return respond(
+        JSON.stringify({ success: true, data: { messages: options.consoleMessages ?? [] }, error: null }),
+      );
     }
-    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+    if (code.includes("--json errors")) {
+      return respond(
+        JSON.stringify({ success: true, data: { errors: options.pageErrors ?? [] }, error: null }),
+      );
+    }
+    if (code.includes("eval") && code.includes(" -b ")) {
+      if (!options.swallowInjection) {
+        const b64 = code.match(/ -b '([^']+)'/)?.[1];
+        const source = b64 ? Buffer.from(b64, "base64").toString("utf8") : "";
+        observerMarker = source.match(/const MARKER = "([^"]+)";/)?.[1] ?? null;
+      }
+      return respond("");
+    }
+    if (code.includes("__BROWSEY_BROWSER_OBSERVER__") && code.includes("JSON.stringify")) {
+      return respond(
+        JSON.stringify({ marker: observerMarker, network: options.network ?? [] }),
+      );
+    }
+    return respond("");
   };
   shell.calls = calls;
   return shell;
@@ -253,14 +267,10 @@ test("run_command evaluates a url_contains postcondition", async () => {
   assert.equal(fail.label, LABEL.POSTCONDITION_FAILED);
 });
 
-test("run_command writes console/network evidence from the observer readback", async () => {
-  const shell = createShell({
-    "__BROWSEY_BROWSER_OBSERVER__": {
-      stdout: JSON.stringify({
-        console: [{ level: "error", text: "boom" }],
-        network: [{ kind: "fetch", method: "GET", url: "/x", status: 500 }],
-      }),
-    },
+test("run_command writes console evidence from native reads and network evidence from the observer readback", async () => {
+  const shell = createShell({}, {
+    consoleMessages: [{ type: "error", text: "boom", args: [] }],
+    network: [{ kind: "fetch", method: "GET", url: "/x", status: 500 }],
   });
   const evidence = evidenceStore();
   const adapter = createLocalAdapter({ runShell: shell });
@@ -274,25 +284,24 @@ test("run_command writes console/network evidence from the observer readback", a
     { idFactory: ids(), artifact_store: evidence.store, trace_id: "trc_o", action_id: "act_o" },
   );
 
-  const kinds = evidence.writes.map((w) => w.kind);
-  assert.ok(kinds.includes("console_log"), "wrote console_log evidence");
-  assert.ok(kinds.includes("network_log"), "wrote network_log evidence");
+  const consoleWrite = evidence.writes.find((w) => w.kind === "console_log");
+  const networkWrite = evidence.writes.find((w) => w.kind === "network_log");
+  assert.ok(consoleWrite, "wrote console_log evidence");
+  assert.ok(networkWrite, "wrote network_log evidence");
+  assert.equal(consoleWrite.metadata.source, "agent-browser-console", "console is native, not observer");
+  assert.equal(networkWrite.metadata.source, "__BROWSEY_BROWSER_OBSERVER__", "network stays on the observer");
 });
 
 test("run_command surfaces an inline console/network summary on the receipt for assertions", async () => {
-  const shell = createShell({
-    "__BROWSEY_BROWSER_OBSERVER__": {
-      stdout: JSON.stringify({
-        console: [
-          { level: "log", text: "hello" },
-          { level: "error", text: "boom Bearer abc.def.ghi" },
-        ],
-        network: [
-          { kind: "fetch", method: "GET", url: "/ok", status: 200 },
-          { kind: "fetch", method: "GET", url: "/x?token=fc-secret123", status: 500 },
-        ],
-      }),
-    },
+  const shell = createShell({}, {
+    consoleMessages: [
+      { type: "log", text: "hello", args: [] },
+      { type: "error", text: "boom Bearer abc.def.ghi", args: [] },
+    ],
+    network: [
+      { kind: "fetch", method: "GET", url: "/ok", status: 200 },
+      { kind: "fetch", method: "GET", url: "/x?token=fc-secret123", status: 500 },
+    ],
   });
   const evidence = evidenceStore();
   const adapter = createLocalAdapter({ runShell: shell });
@@ -313,6 +322,10 @@ test("run_command surfaces an inline console/network summary on the receipt for 
   assert.equal(receipt.evidence.network.failing.length, 1, "one failing request surfaced");
   assert.equal(receipt.evidence.network.failing[0].status, 500);
 
+  // Both channels attested watched for a clean capture round-trip.
+  assert.equal(receipt.evidence.console.watched, true);
+  assert.equal(receipt.evidence.network.watched, true);
+
   // Inline summary is redacted (it bypasses writeEvidenceArtifact).
   const serialized = JSON.stringify(receipt.evidence);
   assert.doesNotMatch(serialized, /Bearer abc\.def\.ghi/, "bearer token redacted inline");
@@ -321,25 +334,21 @@ test("run_command surfaces an inline console/network summary on the receipt for 
 
 test("run_command inline summary redacts secrets that the old subset redactor leaked", async () => {
   // Every entry below carries a secret that Bearer/fc-only redaction missed.
-  const shell = createShell({
-    "__BROWSEY_BROWSER_OBSERVER__": {
-      stdout: JSON.stringify({
-        console: [
-          // a logged auth object (JSON.stringify'd to text by the observer)
-          { level: "log", text: 'auth state {"token":"eyJabc.def.ghi","user":"me"}' },
-          // a logged cookie value pair
-          { level: "warn", text: "document.cookie value=topsecretcookie123" },
-        ],
-        network: [
-          // query-string token carrier (a JWT)
-          { kind: "fetch", method: "GET", url: "https://api/x?token=eyJabc.def.ghi", status: 500 },
-          // api_key in the query string
-          { kind: "xhr", method: "POST", url: "https://api/y?api_key=AKIA-super-secret", status: 401 },
-          // basic-auth credentials in the URL
-          { kind: "fetch", method: "GET", url: "https://user:hunter2@host/z", status: 403 },
-        ],
-      }),
-    },
+  const shell = createShell({}, {
+    consoleMessages: [
+      // a logged auth object (stringified to text by the console)
+      { type: "log", text: 'auth state {"token":"eyJabc.def.ghi","user":"me"}', args: [] },
+      // a logged cookie value pair
+      { type: "warning", text: "document.cookie value=topsecretcookie123", args: [] },
+    ],
+    network: [
+      // query-string token carrier (a JWT)
+      { kind: "fetch", method: "GET", url: "https://api/x?token=eyJabc.def.ghi", status: 500 },
+      // api_key in the query string
+      { kind: "xhr", method: "POST", url: "https://api/y?api_key=AKIA-super-secret", status: 401 },
+      // basic-auth credentials in the URL
+      { kind: "fetch", method: "GET", url: "https://user:hunter2@host/z", status: 403 },
+    ],
   });
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
@@ -376,11 +385,7 @@ test("run_command inline summary caps entries and flags truncation", async () =>
     url: `/r${i}`,
     status: 200,
   }));
-  const shell = createShell({
-    "__BROWSEY_BROWSER_OBSERVER__": {
-      stdout: JSON.stringify({ console: [], network: many }),
-    },
-  });
+  const shell = createShell({}, { network: many });
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
 
@@ -632,7 +637,7 @@ test("run_command yields an observation-failed receipt when the after snapshot e
 
 // --- per-action observer reset (finding 4) --------------------------------
 
-test("run_command resets the observer at the start of each capture", async () => {
+test("run_command clears the native console and resets the observer at the step boundary", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
@@ -644,14 +649,142 @@ test("run_command resets the observer at the start of each capture", async () =>
   );
 
   const afterCommand = codesOf(shell).slice(before);
+  const clearIdx = afterCommand.findIndex((c) => c.includes("console --clear"));
+  const commandIdx = afterCommand.findIndex((c) => c.includes("'find' 'text' 'Go' 'click'"));
   const resetIdx = afterCommand.findIndex((c) => c.includes("eval") && c.includes("resetAt"));
   // Readback is the eval that serializes the global but is NOT the reset.
   const readbackIdx = afterCommand.findIndex(
     (c) => c.includes("eval") && c.includes("JSON.stringify") && !c.includes("resetAt"),
   );
+  const consoleReadIdx = afterCommand.findIndex((c) => c.includes("--json console"));
+  assert.ok(clearIdx >= 0, "issued a native console clear before the action");
   assert.ok(resetIdx >= 0, "issued an observer reset before the action");
+  assert.ok(commandIdx >= 0, "ran the action command");
   assert.ok(readbackIdx >= 0, "issued an observer readback after the action");
+  assert.ok(consoleReadIdx >= 0, "issued a native console read after the action");
+  assert.ok(clearIdx < commandIdx, "console clear precedes the command");
+  assert.ok(resetIdx < commandIdx, "observer reset precedes the command");
+  assert.ok(commandIdx < consoleReadIdx, "console read follows the command");
   assert.ok(resetIdx < readbackIdx, "reset precedes the readback within the same action");
+});
+
+// --- watcher attestation ----------------------------------------------------
+
+test("run_command console evidence maps native types and merges page errors as issues", async () => {
+  const shell = createShell({}, {
+    consoleMessages: [
+      { type: "log", text: "hello", args: [] },
+      { type: "warning", text: "deprecated api", args: [] },
+    ],
+    pageErrors: [{ text: "Error: uncaught boom", line: 0, column: 4, url: null }],
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.console.watched, true);
+  const levels = receipt.evidence.console.entries.map((e) => e.level);
+  assert.ok(levels.includes("warn"), "native 'warning' maps to 'warn'");
+  assert.ok(
+    receipt.evidence.console.issues.some((e) => e.level === "error" && /uncaught boom/.test(e.text)),
+    "page error surfaces as a console issue",
+  );
+});
+
+test("run_command page errors use a session cursor: a second step does not re-report them", async () => {
+  // The native errors buffer accumulates for the whole session and has no
+  // working clear, so the adapter diffs it with a cursor.
+  const shell = createShell({}, {
+    pageErrors: [{ text: "Error: uncaught boom", line: 0, column: 4, url: null }],
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const first = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  const second = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(first.evidence.console.issues.length, 1, "first step reports the page error");
+  assert.equal(second.evidence.console.issues.length, 0, "second step does not re-report it");
+  assert.equal(second.evidence.console.watched, true, "second step is still watched");
+});
+
+test("run_command console watched:false when the native console read fails", async () => {
+  const shell = createShell({ "--json console": { exit_code: 1, stderr: "daemon gone" } });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true, "capture failure does not fail the command itself");
+  assert.equal(receipt.evidence.console.watched, false);
+});
+
+test("run_command console watched:false when the errors read fails (page errors unknowable)", async () => {
+  const shell = createShell({ "--json errors": { exit_code: 1 } });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.console.watched, false);
+});
+
+test("run_command network watched:true only when the readback echoes the injected marker", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.network.watched, true, "marker round-tripped -> watched");
+});
+
+test("run_command network watched:false when injection is swallowed (readback lacks the marker)", async () => {
+  // The stub accepts the eval injection without error but never installs the
+  // marker — exactly the "we attempted injection" trap attestation must catch.
+  const shell = createShell({}, { swallowInjection: true });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.network.watched, false);
+});
+
+test("run_command network watched:false when the readback itself fails", async () => {
+  const shell = createShell({ "JSON.stringify": { exit_code: 1 } });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.network.watched, false);
+  assert.deepEqual(receipt.evidence.network.entries, [], "no entries claimed without a readback");
 });
 
 // --- structural trace redaction (finding 2) -------------------------------
@@ -684,10 +817,14 @@ test("the base64 observer source never appears in the recorded trace", async () 
   ).catch(() => {});
 
   const serialized = JSON.stringify(trace.events);
-  const { buildObserverSource } = await import("../../../src/core/browser-observer.mjs");
-  const observerB64 = Buffer.from(buildObserverSource(80, 120), "utf8").toString("base64");
   assert.ok(serialized.length > 0, "traces were recorded");
-  assert.ok(!serialized.includes(observerB64), "observer base64 must not appear in trace");
-  // The recorded eval-inject command is structurally redacted, not the payload.
+  // Every recorded eval-inject command is structurally redacted to the fixed
+  // placeholder — no `eval -b <payload>` bytes (which now embed a per-injection
+  // marker nonce) ever reach the trace.
   assert.ok(serialized.includes("[observer-source]"), "observer command recorded as a placeholder");
+  assert.doesNotMatch(
+    serialized,
+    /eval -b '(?!\[observer-source\])/,
+    "no eval -b payload other than the placeholder appears in the trace",
+  );
 });

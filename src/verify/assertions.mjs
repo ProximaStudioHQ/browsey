@@ -12,9 +12,20 @@
 //      `{ ignore }` allowlist (string -> RegExp). A failure returns a
 //      postcondition_failed-style label plus the offending entries.
 //
+// Watcher attestation: a console/network check may only PASS over evidence
+// whose watcher was VERIFIED active — a pass MEANS "watched everywhere and
+// clean", never "saw nothing". The gate runs before the ignore allowlist, so
+// `{ ignore }` cannot bypass it, and its failures carry a distinct
+// `watcher_inactive: true` detail.
+//
 // `state` carries `{ before, after }` (for postconditions) and `report`
-// (for the console/network checks): `{ console: { entries, issues },
-// network: { entries, failing } }` — exactly the adapter's inline summary shape.
+// (for the console/network checks). Two report shapes are accepted:
+//   - step-level (the adapter's inline summary via the runner):
+//     `{ console: { entries, issues, watched }, network: { entries, failing,
+//     watched } }` — `watched` must be exactly true.
+//   - aggregate (the runner's whole-run rollup): channels additionally carry
+//     `watched_steps` / `unwatched_steps` (1-based step numbers); any unwatched
+//     step fails the check, and zero watched steps is a hard fail.
 
 import { LABEL } from "../core/labels.mjs";
 import { evaluatePostcondition } from "../core/postconditions.mjs";
@@ -66,6 +77,9 @@ export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
 }
 
 function evaluateNoConsoleErrors(condition, report) {
+  const inactive = watcherInactiveFailure("no_console_errors", "console", report?.console);
+  if (inactive) return inactive;
+
   const issues = consoleIssues(report);
   const matcher = ignoreMatcher(condition.ignore);
   const offending = issues.filter((entry) => !matcher(consoleText(entry)));
@@ -80,6 +94,9 @@ function evaluateNoConsoleErrors(condition, report) {
 }
 
 function evaluateNoFailedRequests(condition, report) {
+  const inactive = watcherInactiveFailure("no_failed_requests", "network", report?.network);
+  if (inactive) return inactive;
+
   const failing = failingRequests(report);
   const matcher = ignoreMatcher(condition.ignore);
   const offending = failing.filter((entry) => !matcher(requestText(entry)));
@@ -91,6 +108,41 @@ function evaluateNoFailedRequests(condition, report) {
         `Expected no failed requests; found ${offending.length}.`,
         { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
       );
+}
+
+// --- watcher attestation gate ------------------------------------------------
+
+// Returns a failure result when the channel's watcher was not verified active,
+// or null when the check may proceed to evaluate entries. Absence of any
+// attestation (older shapes, missing report) is UNWATCHED — the check must
+// never pass by default.
+function watcherInactiveFailure(kind, channel, summary) {
+  if (Array.isArray(summary?.watched_steps) || Array.isArray(summary?.unwatched_steps)) {
+    const unwatched = Array.isArray(summary.unwatched_steps) ? summary.unwatched_steps : [];
+    const watchedSteps = Array.isArray(summary.watched_steps) ? summary.watched_steps : [];
+    if (unwatched.length > 0) {
+      return failed(
+        kind,
+        `${channel} watcher was not active for steps ${unwatched.join(", ")} — result unknown.`,
+        { watcher_inactive: true, unwatched_steps: unwatched },
+      );
+    }
+    if (watchedSteps.length === 0) {
+      return failed(
+        kind,
+        `${channel} watcher was not active for any step — result unknown.`,
+        { watcher_inactive: true, watched_steps: [] },
+      );
+    }
+    return null;
+  }
+
+  if (summary?.watched === true) return null;
+  return failed(
+    kind,
+    `${channel} watcher was not active for this step — result unknown.`,
+    { watcher_inactive: true },
+  );
 }
 
 // --- report readers --------------------------------------------------------

@@ -64,6 +64,59 @@ test(
       );
       assert.ok(shot.evidence?.screenshot, "screenshot produced an evidence ref");
       t.diagnostic(`screenshot evidence: ${JSON.stringify(shot.evidence.screenshot)}`);
+
+      // --- observation hardening: console + network capture, attested -------
+      // A page that emits a console.error at load, and fires a failing fetch on
+      // click (post-injection, so the network observer sees it). Port 9
+      // (discard) refuses connections, so the fetch rejects fast and locally.
+      const noisyPage =
+        "data:text/html,<html><body><h1>noisy</h1>" +
+        '<button id="go" onclick="fetch(\'http://127.0.0.1:9/browsey-dead-route\').catch(function(){})">go</button>' +
+        "<script>console.error('browsey-smoke-console-error')</script></body></html>";
+
+      const opened = await browsey.run_command({
+        session_id: sessionId,
+        command: ["open", noisyPage],
+      });
+      assert.equal(
+        opened.ok,
+        true,
+        `open noisy page failed: ${JSON.stringify(opened.error ?? opened.label)}`,
+      );
+      t.diagnostic(`noisy-page console evidence: ${JSON.stringify(opened.evidence?.console)}`);
+      assert.equal(opened.evidence?.console?.watched, true, "console channel attested watched");
+      assert.ok(
+        opened.evidence.console.issues.some((e) => /browsey-smoke-console-error/.test(e.text)),
+        "the page's console.error was captured",
+      );
+
+      const clicked = await browsey.run_command({
+        session_id: sessionId,
+        command: ["click", "#go"],
+      });
+      assert.equal(
+        clicked.ok,
+        true,
+        `click failed: ${JSON.stringify(clicked.error ?? clicked.label)}`,
+      );
+      // The rejected fetch lands asynchronously; give the observer a beat, then
+      // read the evidence off a follow-up step (per-step network delta).
+      const settled = await browsey.run_command({
+        session_id: sessionId,
+        command: ["wait", "750"],
+      });
+      t.diagnostic(`click network evidence: ${JSON.stringify(clicked.evidence?.network)}`);
+      t.diagnostic(`wait network evidence: ${JSON.stringify(settled.evidence?.network)}`);
+      assert.equal(clicked.evidence?.network?.watched, true, "network channel attested watched");
+      assert.equal(settled.evidence?.network?.watched, true, "network still watched on the next step");
+      const failing = [
+        ...(clicked.evidence?.network?.failing ?? []),
+        ...(settled.evidence?.network?.failing ?? []),
+      ];
+      assert.ok(
+        failing.some((e) => e.url?.includes("browsey-dead-route")),
+        `the failing fetch was captured (failing: ${JSON.stringify(failing)})`,
+      );
     } finally {
       if (sessionId) {
         const stopped = await browsey.stop_session({ session_id: sessionId });
