@@ -96,7 +96,26 @@ npm install -g git+ssh://git@github.com/yusuf-jkhan1/browsey.git
 
 ## CLI Use
 
-Current canonical path:
+### Frontend Verification (canonical)
+
+Run a suite file against a local browser and get a per-step PASS/FAIL report:
+
+```bash
+browsey verify <path/to/suite.json>           # readable summary; exit 0 pass / 1 fail / 2 usage error
+browsey verify <path/to/suite.json> --json    # machine-readable, redacted (safe for CI logs)
+browsey verify <path/to/suite.json> --headed  # documented no-op in agent-browser v0.25.4
+```
+
+A `*.suite.json` file declares a target URL, steps (agent-browser command
+strings), and assertions. This is the current canonical frontend-verification
+path: it drives a local headless Chromium via the local adapter with no cloud
+credits, no tunnels, and no browser-manager infrastructure.
+
+### Legacy Commands (salvage-only, not canonical)
+
+The `--project` commands below are **not supported**. They exist only as salvage
+reference while useful pieces are extracted into the new stack. Once salvage is
+complete they will be deleted (history preserved in git).
 
 ```bash
 browsey --project <project-root> open --url /
@@ -106,25 +125,6 @@ browsey --project <project-root> action click 'button "SEND"'
 browsey --project <project-root> inspect --json
 browsey --project <project-root> teardown
 ```
-
-Common browser primitives:
-
-```bash
-browsey --project . action click 'button[aria-label="Save"]'
-browsey --project . action fill 'textarea' 'hello'
-browsey --project . action type 'input[name="email"]' 'person@example.com'
-browsey --project . action press 'textarea' Enter
-browsey --project . action wait-for-visible '.modal' --timeout-ms 8000
-browsey --project . action wait-for-gone '.spinner' --timeout-ms 8000
-browsey --project . action wait-for-text 'Saved' --timeout-ms 8000
-browsey --project . action wait-for-url '/settings' --timeout-ms 8000
-browsey --project . action reload
-browsey --project . action snapshot
-```
-
-Local headless Chromium is the default in Codex/Linux. The host browser-manager
-path exists for special maintainer cases and should not be treated as the normal
-agent path.
 
 ## What Lives Here
 
