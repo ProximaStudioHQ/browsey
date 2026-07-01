@@ -19,7 +19,7 @@
 // Assertion sugar: a bare string (zero-arg kind) or a single-key map
 //   { kind: {args} }, mirroring the runtime postcondition object.
 
-import { isAssertionKind } from "./assertions.mjs";
+import { ASSERTION_KINDS, isAssertionKind } from "./assertions.mjs";
 
 const RESERVED_STEP_KEYS = new Set(["expect"]);
 
@@ -173,7 +173,11 @@ function normalizeAssertionArgs(kind, value, where) {
 
 function normalizeAssertion(kind, args, where) {
   if (!isAssertionKind(kind)) {
-    throw new SuiteError(`Unknown assertion kind "${kind}" in ${where}.`);
+    // Self-teaching parse error: list the menu from the kind registry so a typo
+    // is a one-round-trip fix (never a duplicated hardcoded list).
+    throw new SuiteError(
+      `Unknown assertion kind "${kind}" in ${where}. Valid kinds: ${ASSERTION_KINDS.join(", ")}.`,
+    );
   }
   return { kind, ...args };
 }

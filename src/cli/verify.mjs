@@ -19,7 +19,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { createBrowsey } from "../browsey.mjs";
-import { redactEvidenceData } from "../core/evidence.mjs";
+import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { parseSuite, SuiteError } from "../verify/suite.mjs";
@@ -178,7 +178,14 @@ function suiteLoadMessage(error, path) {
   return `Could not load suite ${path}: ${errorMessage(error)}`;
 }
 
-// Readable per-step PASS/FAIL summary + overall verdict.
+// Readable per-step PASS/FAIL summary + overall verdict. A failed assertion
+// prints its message plus every enriched detail the evaluator attached (one
+// fact per line), and a failed step prints its diagnostic screenshot ref.
+//
+// Egress-boundary redaction (HUMAN mode): failure details carry page text,
+// URLs, and console/network entries that can embed tokens, so EVERY summary
+// line passes through the canonical string redactor before stdout — the same
+// rules `--json` applies via the deep redactor.
 function formatSummary(result) {
   const lines = [];
   const name = result.suite ?? "(unnamed suite)";
@@ -188,14 +195,17 @@ function formatSummary(result) {
     const command = formatCommand(step.command);
     lines.push(`  ${verdict(step.ok)} step ${index + 1}: ${command}`);
     for (const assertion of step.assertions ?? []) {
-      lines.push(`      ${verdict(assertion.ok)} ${assertion.kind}`);
+      lines.push(...formatAssertion(assertion));
+    }
+    if (step.failure_screenshot) {
+      lines.push(`      screenshot: ${formatEvidenceRef(step.failure_screenshot)}`);
     }
   });
 
   if (result.runChecks && result.runChecks.length > 0) {
     lines.push("  run checks:");
     for (const check of result.runChecks) {
-      lines.push(`      ${verdict(check.ok)} ${check.kind}`);
+      lines.push(...formatAssertion(check));
     }
   }
 
@@ -209,7 +219,40 @@ function formatSummary(result) {
   lines.push("");
   lines.push(`Overall: ${result.ok ? "PASS" : "FAIL"}`);
   lines.push("");
-  return lines.join("\n");
+  return lines.map(redactEvidenceString).join("\n");
+}
+
+function formatAssertion(assertion) {
+  if (assertion.ok) {
+    return [`      ${verdict(true)} ${assertion.kind}`];
+  }
+  const message = assertion.message ? `: ${assertion.message}` : "";
+  const lines = [`      ${verdict(false)} ${assertion.kind}${message}`];
+  for (const [key, value] of Object.entries(assertion.details ?? {})) {
+    lines.push(...formatDetail(key, value));
+  }
+  return lines;
+}
+
+function formatDetail(key, value) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return [`           ${key}: (none)`];
+    return [
+      `           ${key}:`,
+      ...value.map((item) => `             - ${formatDetailValue(item)}`),
+    ];
+  }
+  return [`           ${key}: ${formatDetailValue(value)}`];
+}
+
+function formatDetailValue(value) {
+  if (value === null || value === undefined) return "(none)";
+  if (typeof value === "string" || typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function formatEvidenceRef(artifact) {
+  return artifact.ref ?? artifact.evidence_id ?? "(unrecorded)";
 }
 
 function verdict(ok) {

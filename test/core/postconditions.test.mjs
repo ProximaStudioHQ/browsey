@@ -117,6 +117,105 @@ test("evaluates form state postconditions from matched elements", () => {
   );
 });
 
+// --- failure facts: details are enriched on FAILURE only --------------------
+
+test("text_visible failure carries the page url and capped observed text", () => {
+  const longText = "Sign in to continue. ".repeat(20); // well over 200 chars
+  const failed = evaluatePostcondition(
+    { kind: "text_visible", text: "Welcome back" },
+    { after: { url: "https://app.test/login", text: longText } },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(failed.details.url, "https://app.test/login");
+  assert.equal(failed.details.observed_text.length, 200, "observed text capped at 200 chars");
+  assert.ok(longText.startsWith(failed.details.observed_text), "observed text is the page's text");
+});
+
+test("text_visible success details are unchanged (no observed_text)", () => {
+  const passed = evaluatePostcondition(
+    { kind: "text_visible", text: "Saved" },
+    { after: { text: "Saved!" } },
+  );
+  assert.equal(passed.ok, true);
+  assert.deepEqual(passed.details, { text: "Saved" });
+});
+
+test("visible failure lists what IS on the page, capped at 10 elements", () => {
+  const elements = Array.from({ length: 15 }, (_, i) => ({
+    ref: `e${i}`,
+    role: "button",
+    label: `Button ${i}`,
+    visible: true,
+  }));
+  const failed = evaluatePostcondition(
+    { kind: "visible", target: "Missing thing" },
+    { after: { page_map: { elements } } },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(failed.details.observed_elements.length, 10, "element list capped at 10");
+  assert.deepEqual(failed.details.observed_elements[0], {
+    ref: "e0",
+    role: "button",
+    label: "Button 0",
+  });
+});
+
+test("visible success details are unchanged (no observed_elements)", () => {
+  const passed = evaluatePostcondition(
+    { kind: "visible", target: "Save" },
+    { after: { page_map: { elements: [{ ref: "e1", label: "Save", visible: true }] } } },
+  );
+  assert.equal(passed.ok, true);
+  assert.deepEqual(passed.details, { target: "Save" });
+});
+
+test("gone, checked, and unchecked failures list observed elements", () => {
+  const after = {
+    page_map: {
+      elements: [
+        { ref: "e1", role: "button", label: "Delete", visible: true },
+        { ref: "e2", role: "checkbox", label: "Subscribe", checked: true },
+      ],
+    },
+  };
+
+  const gone = evaluatePostcondition({ kind: "gone", target: "Delete" }, { after });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.details.observed_elements.length, 2);
+
+  const unchecked = evaluatePostcondition({ kind: "unchecked", target: "Subscribe" }, { after });
+  assert.equal(unchecked.ok, false);
+  assert.ok(unchecked.details.observed_elements.some((e) => e.label === "Subscribe"));
+
+  const checked = evaluatePostcondition({ kind: "checked", target: "Missing" }, { after });
+  assert.equal(checked.ok, false);
+  assert.ok(Array.isArray(checked.details.observed_elements));
+});
+
+test("value_equals failure carries the found element's actual value", () => {
+  const after = {
+    page_map: {
+      elements: [{ ref: "e1", role: "textbox", label: "Email", value: "typo@example.com" }],
+    },
+  };
+  const failed = evaluatePostcondition(
+    { kind: "value_equals", target: "Email", value: "person@example.com" },
+    { after },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(failed.details.observed_value, "typo@example.com");
+  assert.equal(failed.details.observed_elements.length, 1);
+});
+
+test("value_equals failure with no matching element carries observed_value null", () => {
+  const failed = evaluatePostcondition(
+    { kind: "value_equals", target: "Missing", value: "x" },
+    { after: { page_map: { elements: [] } } },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(failed.details.observed_value, null);
+});
+
 test("evaluates page_changed from URL, text, or page map changes", () => {
   assert.equal(
     evaluatePostcondition(

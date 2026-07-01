@@ -1,5 +1,11 @@
 import { LABEL } from "./labels.mjs";
 
+// Failure-facts caps: a FAILED evaluation attaches what was actually observed
+// (page text, page-map elements) so the caller can act without re-inspecting
+// the page. Capped so a huge page cannot bloat receipts/results.
+const OBSERVED_TEXT_LIMIT = 200;
+const OBSERVED_ELEMENTS_LIMIT = 10;
+
 export function evaluatePostcondition(postcondition = { kind: "none" }, state = {}) {
   const condition = postcondition ?? { kind: "none" };
   const kind = condition.kind ?? "none";
@@ -23,56 +29,83 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
         "Expected URL to change.",
         { before_url: before.url ?? null, after_url: after.url ?? null },
       );
-    case "text_visible":
+    case "text_visible": {
+      const ok = stringIncludes(visibleText(after), condition.text);
       return result(
         kind,
-        stringIncludes(visibleText(after), condition.text),
+        ok,
         `Expected visible text ${JSON.stringify(condition.text)}.`,
-        { text: condition.text },
+        ok
+          ? { text: condition.text }
+          : {
+              text: condition.text,
+              url: after.url ?? null,
+              observed_text: visibleText(after).slice(0, OBSERVED_TEXT_LIMIT),
+            },
       );
+    }
     case "visible": {
       const element = findElement(after, condition.target);
+      const ok = Boolean(element && element.visible !== false);
       return result(
         kind,
-        Boolean(element && element.visible !== false),
+        ok,
         `Expected target to be visible: ${condition.target}`,
-        { target: condition.target },
+        ok
+          ? { target: condition.target }
+          : { target: condition.target, observed_elements: observedElements(after) },
       );
     }
     case "gone": {
       const element = findElement(after, condition.target);
+      const ok = !element || element.visible === false;
       return result(
         kind,
-        !element || element.visible === false,
+        ok,
         `Expected target to be gone: ${condition.target}`,
-        { target: condition.target },
+        ok
+          ? { target: condition.target }
+          : { target: condition.target, observed_elements: observedElements(after) },
       );
     }
     case "value_equals": {
       const element = findElement(after, condition.target);
+      const ok = element?.value === condition.value;
       return result(
         kind,
-        element?.value === condition.value,
+        ok,
         `Expected target value to equal ${JSON.stringify(condition.value)}.`,
-        { target: condition.target },
+        ok
+          ? { target: condition.target }
+          : {
+              target: condition.target,
+              observed_value: element?.value ?? null,
+              observed_elements: observedElements(after),
+            },
       );
     }
     case "checked": {
       const element = findElement(after, condition.target);
+      const ok = element?.checked === true;
       return result(
         kind,
-        element?.checked === true,
+        ok,
         `Expected target to be checked: ${condition.target}`,
-        { target: condition.target },
+        ok
+          ? { target: condition.target }
+          : { target: condition.target, observed_elements: observedElements(after) },
       );
     }
     case "unchecked": {
       const element = findElement(after, condition.target);
+      const ok = element?.checked === false;
       return result(
         kind,
-        element?.checked === false,
+        ok,
         `Expected target to be unchecked: ${condition.target}`,
-        { target: condition.target },
+        ok
+          ? { target: condition.target }
+          : { target: condition.target, observed_elements: observedElements(after) },
       );
     }
     case "page_changed":
@@ -150,6 +183,18 @@ function findElement(state, target) {
 function pageMapElements(state) {
   const elements = state.page_map?.elements;
   return Array.isArray(elements) ? elements : [];
+}
+
+// What IS on the page, for a failed element assertion: a capped {ref, role,
+// label} listing so the caller can see the candidates without a page_map call.
+function observedElements(state) {
+  return pageMapElements(state)
+    .slice(0, OBSERVED_ELEMENTS_LIMIT)
+    .map((element) => ({
+      ref: element.ref ?? null,
+      role: element.role ?? null,
+      label: element.label ?? null,
+    }));
 }
 
 function pageSignature(state) {

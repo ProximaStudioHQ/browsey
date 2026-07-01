@@ -155,6 +155,30 @@ test("no_failed_requests ignore allowlist filters matching request urls", () => 
   assert.equal(allIgnored.ok, true);
 });
 
+// --- failure facts: offending entries are capped -----------------------------
+
+test("no_console_errors failure caps the attached entries at 10", () => {
+  const issues = Array.from({ length: 14 }, (_, i) => ({ level: "error", text: `err ${i}` }));
+  const result = evaluateAssertion(
+    { kind: "no_console_errors" },
+    { report: reportWith({ console: { entries: issues, issues } }) },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.details.entries.length, 10, "entries capped at 10");
+  assert.match(result.message, /14/, "message still reports the full count");
+});
+
+test("no_failed_requests failure caps the attached entries at 10", () => {
+  const failing = Array.from({ length: 12 }, (_, i) => ({ url: `/api/${i}`, status: 500 }));
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    { report: reportWith({ network: { entries: failing, failing } }) },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.details.entries.length, 10, "entries capped at 10");
+  assert.match(result.message, /12/, "message still reports the full count");
+});
+
 test("verification assertion kinds are exported and recognized", () => {
   assert.deepEqual([...VERIFICATION_ASSERTION_KINDS].sort(), [
     "no_console_errors",

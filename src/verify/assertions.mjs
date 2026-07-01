@@ -45,6 +45,10 @@ export function isAssertionKind(kind) {
   return ASSERTION_KINDS.includes(kind);
 }
 
+// A failure attaches the offending entries so the caller sees the facts, capped
+// so a noisy page cannot bloat the result. The message keeps the full count.
+const FAILURE_ENTRY_LIMIT = 10;
+
 export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
   const condition = assertion ?? { kind: "none" };
   const kind = condition.kind ?? "none";
@@ -71,7 +75,7 @@ function evaluateNoConsoleErrors(condition, report) {
     : failed(
         "no_console_errors",
         `Expected no console errors; found ${offending.length}.`,
-        { entries: offending },
+        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
       );
 }
 
@@ -85,7 +89,7 @@ function evaluateNoFailedRequests(condition, report) {
     : failed(
         "no_failed_requests",
         `Expected no failed requests; found ${offending.length}.`,
-        { entries: offending },
+        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
       );
 }
 

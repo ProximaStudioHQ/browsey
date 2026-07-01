@@ -16,6 +16,7 @@
 // default is the local-adapter-backed BrowseyClient.
 
 import { createBrowsey } from "../browsey.mjs";
+import { LABEL } from "../core/labels.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { POSTCONDITION_ASSERTION_KINDS, evaluateAssertion } from "./assertions.mjs";
 
@@ -62,6 +63,9 @@ export async function runPlan(plan, options = {}) {
       const stepResult = await runStep(client, sessionId, step, priorState, context);
       steps.push(stepResult.public);
       collectEvidenceRefs(evidenceRefs, stepResult.receipt);
+      if (stepResult.screenshotReceipt) {
+        collectEvidenceRefs(evidenceRefs, stepResult.screenshotReceipt);
+      }
       if (stepResult.report) runReports.push(stepResult.report);
       priorState = stepResult.afterState;
     }
@@ -111,11 +115,34 @@ async function runStep(client, sessionId, step, priorState, context) {
   // A non-ok command receipt is itself a step failure even with no assertions.
   const ok = receipt.ok !== false && assertions.every((a) => a.ok);
 
+  // Best-effort diagnostic screenshot on failure, so the agent gets pixels next
+  // to the facts. Skipped when the failure means the session itself is gone
+  // (no session id, or the command failed with session_expired) — there is
+  // nothing left to photograph. A screenshot error must never mask the step
+  // result, so it is swallowed and the step reports failure_screenshot: null.
+  let failureScreenshot = null;
+  let screenshotReceipt = null;
+  if (!ok && sessionId && receipt.label !== LABEL.SESSION_EXPIRED) {
+    try {
+      screenshotReceipt = await client.run_command(
+        { session_id: sessionId, command: ["screenshot"] },
+        context,
+      );
+      const artifact = screenshotReceipt?.evidence?.screenshot;
+      if (artifact && (artifact.evidence_id || artifact.ref)) {
+        failureScreenshot = artifact;
+      }
+    } catch {
+      screenshotReceipt = null;
+    }
+  }
+
   return {
-    public: { command: step.command, receipt, assertions, ok },
+    public: { command: step.command, receipt, assertions, ok, failure_screenshot: failureScreenshot },
     receipt,
     report,
     afterState,
+    screenshotReceipt,
   };
 }
 

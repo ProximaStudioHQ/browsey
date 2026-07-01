@@ -141,6 +141,25 @@ test("parseSuite rejects an unknown assertion kind", () => {
   );
 });
 
+test("parseSuite unknown-kind error lists the valid assertion kinds", () => {
+  try {
+    parseSuite({
+      suite: "x",
+      target: "http://localhost:3000",
+      steps: [{ open: "http://localhost:3000", expect: "text_visable" }],
+    });
+    assert.fail("expected parseSuite to throw");
+  } catch (error) {
+    assert.match(error.message, /unknown assertion kind/i);
+    // The menu comes from the kind registry: postcondition + verification kinds.
+    assert.match(error.message, /url_contains/);
+    assert.match(error.message, /text_visible/);
+    assert.match(error.message, /page_changed/);
+    assert.match(error.message, /no_console_errors/);
+    assert.match(error.message, /no_failed_requests/);
+  }
+});
+
 test("parseSuite rejects a step with multiple verb keys", () => {
   rejects(
     {

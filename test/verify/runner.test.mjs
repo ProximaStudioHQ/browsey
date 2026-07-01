@@ -35,9 +35,25 @@ function createFakeClient(options = {}) {
       };
     },
     async run_command(input) {
-      stepIndex += 1;
       calls.push(["run_command", input.command]);
       const verb = input.command[0];
+      // A diagnostic screenshot (issued by the runner on step failure) is not a
+      // plan step: it does not consume a step index or a canned report.
+      if (verb === "screenshot") {
+        if (options.screenshotThrows) throw new Error("screenshot boom");
+        return {
+          ok: true,
+          operation: "run_command",
+          provider: "fake",
+          session_id: input.session_id,
+          current_url: currentUrl,
+          label: LABEL.TASK_SUCCEEDED,
+          evidence: {
+            screenshot: { evidence_id: "bev_shot", kind: "screenshot", ref: "/evidence/shot.png" },
+          },
+        };
+      }
+      stepIndex += 1;
       if (verb === "open") currentUrl = input.command[1];
       const failed = failCommands.has(stepIndex);
       return {
@@ -46,7 +62,7 @@ function createFakeClient(options = {}) {
         provider: "fake",
         session_id: input.session_id,
         current_url: currentUrl,
-        label: failed ? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
+        label: failed ? options.failLabel ?? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
         evidence: reports[stepIndex] ?? { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
       };
     },
@@ -236,6 +252,88 @@ test("runPlan does NOT fetch a page_map when no assertion needs page state", asy
 
   await runPlan(plan, { client });
   assert.ok(!callKinds(client).includes("page_map"), "no page_map fetched for url-only assertions");
+});
+
+// --- auto-screenshot on step failure -----------------------------------------
+
+function issuedCommands(client) {
+  return client.calls.filter((c) => c[0] === "run_command").map((c) => c[1]);
+}
+
+test("runPlan takes a diagnostic screenshot when a step fails and attaches it", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "shot-on-fail",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/settings", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.deepEqual(issuedCommands(client).at(-1), ["screenshot"], "screenshot issued after the failed step");
+  assert.equal(result.steps[0].failure_screenshot.ref, "/evidence/shot.png");
+  assert.ok(
+    result.evidence_refs.some((r) => r.kind === "screenshot" && r.ref === "/evidence/shot.png"),
+    "screenshot ref collected into evidence_refs",
+  );
+});
+
+test("runPlan does NOT screenshot when every step passes", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "no-shot",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/dashboard", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true);
+  assert.ok(
+    !issuedCommands(client).some((argv) => argv[0] === "screenshot"),
+    "no diagnostic screenshot on a passing step",
+  );
+  assert.equal(result.steps[0].failure_screenshot, null);
+});
+
+test("runPlan screenshot failure does not mask the step result", async () => {
+  const client = createFakeClient({ screenshotThrows: true });
+  const plan = parseSuite({
+    suite: "shot-throws",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/settings", expect: { url_contains: "/dashboard" } },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.equal(result.steps[0].ok, false, "step failure preserved");
+  assert.equal(result.steps[0].failure_screenshot, null);
+  assert.equal(result.summary.driver_error, null, "screenshot throw not surfaced as a driver error");
+  assert.equal(callKinds(client).at(-1), "stop_session", "session still stopped");
+});
+
+test("runPlan skips the screenshot when the step failed because the session is gone", async () => {
+  const client = createFakeClient({
+    failCommands: new Set([0]),
+    failLabel: LABEL.SESSION_EXPIRED,
+  });
+  const plan = parseSuite({
+    suite: "shot-session-gone",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, false);
+  assert.ok(
+    !issuedCommands(client).some((argv) => argv[0] === "screenshot"),
+    "no screenshot attempted against a dead session",
+  );
 });
 
 // --- console/network checks ------------------------------------------------

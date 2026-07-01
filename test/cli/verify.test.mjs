@@ -353,6 +353,164 @@ function createLeakyClient() {
   };
 }
 
+// --- failure facts in the human summary --------------------------------------
+
+// A fake client shaped to fail a text_visible assertion with observable page
+// state: the page_map carries visible text and elements, and the diagnostic
+// screenshot (issued by the runner on step failure) returns an evidence ref.
+function createFailureFactsClient({ pageText, pageUrl } = {}) {
+  let currentUrl = null;
+  return {
+    capabilities() {
+      return { provider: "fake" };
+    },
+    async start_session(input) {
+      currentUrl = input.url ?? null;
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_fake",
+        current_url: currentUrl,
+        session: { session_id: "bsn_fake", provider: "fake", current_url: currentUrl },
+      };
+    },
+    async run_command(input) {
+      if (input.command[0] === "screenshot") {
+        return {
+          ok: true,
+          operation: "run_command",
+          provider: "fake",
+          session_id: input.session_id,
+          current_url: currentUrl,
+          label: LABEL.TASK_SUCCEEDED,
+          evidence: {
+            screenshot: { evidence_id: "bev_shot", kind: "screenshot", ref: "/evidence/shot.png" },
+          },
+        };
+      }
+      if (input.command[0] === "open") currentUrl = pageUrl ?? input.command[1];
+      return {
+        ok: true,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        label: LABEL.TASK_SUCCEEDED,
+        evidence: { console: { entries: [], issues: [] }, network: { entries: [], failing: [] } },
+      };
+    },
+    async page_map(input) {
+      return {
+        ok: true,
+        operation: "page_map",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        page_map: {
+          url: currentUrl,
+          text: pageText ?? "",
+          elements: [{ ref: "e1", role: "button", label: "Sign in" }],
+        },
+      };
+    },
+    async stop_session(input) {
+      return { ok: true, operation: "stop_session", provider: "fake", session_id: input.session_id };
+    },
+  };
+}
+
+function textVisibleSuite() {
+  return JSON.stringify({
+    suite: "facts",
+    target: "https://app.test/login",
+    steps: [{ open: "https://app.test/login", expect: { text_visible: "Welcome back" } }],
+  });
+}
+
+test("verify CLI: failed assertion prints its message, observed facts, and screenshot ref", async () => {
+  await withTempSuite(textVisibleSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () =>
+        createFailureFactsClient({
+          pageText: "Sign in to continue with your account.",
+          pageUrl: "https://app.test/login",
+        }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1);
+    const out = cap.outText();
+    assert.match(out, /FAIL text_visible: .*Welcome back/, "message printed on the FAIL line");
+    assert.match(out, /https:\/\/app\.test\/login/, "observed page url printed");
+    assert.match(out, /Sign in to continue/, "observed visible text printed");
+    assert.match(out, /\/evidence\/shot\.png/, "failure screenshot ref printed");
+  });
+});
+
+test("verify CLI: passing suite prints no failure detail block", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 0);
+    assert.doesNotMatch(cap.outText(), /observed|screenshot/i, "no failure facts on pass");
+  });
+});
+
+test("verify CLI: HUMAN failure output redacts secrets (token= URL, Bearer page text)", async () => {
+  await withTempSuite(textVisibleSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () =>
+        createFailureFactsClient({
+          pageText: `Authorization: Bearer ${LEAK_JWT} — please sign in`,
+          pageUrl: LEAK_URL,
+        }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1);
+    const out = cap.outText();
+    // Raw secrets absent from the human summary.
+    assert.ok(!out.includes(LEAK_JWT), "raw JWT must not reach human stdout");
+    assert.ok(!/Bearer\s+eyJ/.test(out), "raw Bearer token must not reach human stdout");
+    assert.ok(!/token=eyJ/.test(out), "raw token= query value must not reach human stdout");
+    // Placeholder present: scrubbed, not dropped.
+    assert.match(out, /\[redacted/, "redaction placeholder present");
+    // The failure facts still render around the redactions.
+    assert.match(out, /FAIL text_visible/);
+    assert.match(out, /please sign in/, "non-secret page text survives redaction");
+  });
+});
+
+test("verify CLI: unknown assertion kind -> exit 2 and the error lists the valid kinds", async () => {
+  const suite = JSON.stringify({
+    suite: "typo",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000", expect: "text_visable" }],
+  });
+  await withTempSuite(suite, async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 2);
+    const err = cap.errText();
+    assert.match(err, /unknown assertion kind/i);
+    assert.match(err, /text_visible/, "menu offers the near-miss kind");
+    assert.match(err, /no_console_errors/, "menu includes verification kinds");
+  });
+});
+
 test("verify CLI: --json deep-redacts receipt secrets (JWT / token= / Bearer) before stdout", async () => {
   const suite = JSON.stringify({
     suite: "leak",
