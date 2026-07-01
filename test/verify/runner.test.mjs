@@ -486,6 +486,38 @@ test("runPlan: a step with no evidence blocks does not poison aggregation when o
   }
 });
 
+test("runPlan: a passing suite-level no_failed_requests lists each step's capture window", async () => {
+  const client = createFakeClient({
+    reports: {
+      0: {
+        console: { entries: [], issues: [], watched: true },
+        network: { entries: [], failing: [], watched: true, capture_window: "post-load" },
+      },
+      1: {
+        console: { entries: [], issues: [], watched: true },
+        network: { entries: [], failing: [], watched: true, capture_window: "full" },
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "windows",
+    target: "http://localhost:3000",
+    expect: ["no_failed_requests"],
+    steps: [{ open: "http://localhost:3000" }, { run: ["click", "@e1"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+  assert.equal(result.ok, true);
+  assert.deepEqual(
+    result.runChecks[0].details.capture_windows,
+    [
+      { step: 1, window: "post-load" },
+      { step: 2, window: "full" },
+    ],
+    "a pass reads 'clean within the observed windows', never silently total",
+  );
+});
+
 test("runPlan per-step no_console_errors fails with watcher_inactive when the step is unwatched", async () => {
   const client = createFakeClient({
     reports: {

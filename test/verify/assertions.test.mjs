@@ -157,6 +157,64 @@ test("no_failed_requests ignore allowlist filters matching request urls", () => 
   assert.equal(allIgnored.ok, true);
 });
 
+test("no_failed_requests fallback filter flags status-0 entries (entries-only report)", () => {
+  // Reports without a pre-shaped failing list fall back to filtering entries;
+  // the fallback must agree with shapeObserverReport that status 0 (XHR
+  // connection-refused / DNS / CORS) is a failure, not a clean request.
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    {
+      report: reportWith({
+        network: { entries: [{ kind: "xhr", url: "http://127.0.0.1:9/dead", status: 0, ok: false }] },
+      }),
+    },
+  );
+  assert.equal(result.ok, false, "status-0 XHR must fail the check");
+  assert.equal(result.details.entries[0].status, 0);
+});
+
+// --- capture-window disclosure ----------------------------------------------
+
+test("a passing no_failed_requests disclosed the step's capture window", () => {
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    {
+      report: reportWith({
+        network: { entries: [], failing: [], watched: true, capture_window: "post-load" },
+      }),
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.details.capture_window,
+    "post-load",
+    "a pass names the observed window, never a silent claim of total coverage",
+  );
+});
+
+test("a passing aggregate no_failed_requests lists every step's capture window", () => {
+  const windows = [
+    { step: 1, window: "post-load" },
+    { step: 2, window: "full" },
+  ];
+  const result = evaluateAssertion(
+    { kind: "no_failed_requests" },
+    {
+      report: {
+        network: {
+          entries: [],
+          failing: [],
+          watched_steps: [1, 2],
+          unwatched_steps: [],
+          capture_windows: windows,
+        },
+      },
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.details.capture_windows, windows);
+});
+
 // --- failure facts: offending entries are capped -----------------------------
 
 test("no_console_errors failure caps the attached entries at 10", () => {
@@ -256,6 +314,9 @@ test("aggregate: hard fail when no step carried an active watcher", () => {
   assert.equal(result.ok, false);
   assert.equal(result.details.watcher_inactive, true);
   assert.match(result.message, /any step/);
+  // Names the honest cause: a provider (e.g. Firecrawl today) that carries no
+  // capture evidence at all, rather than implying a transient watcher glitch.
+  assert.match(result.message, /provider carried no network capture/);
 });
 
 test("aggregate: watched everywhere and clean passes; watched with entries fails on the entries", () => {

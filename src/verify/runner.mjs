@@ -66,7 +66,9 @@ export async function runPlan(plan, options = {}) {
       if (stepResult.screenshotReceipt) {
         collectEvidenceRefs(evidenceRefs, stepResult.screenshotReceipt);
       }
-      if (stepResult.report) runReports.push(stepResult.report);
+      // Unconditional: aggregation step numbers are 1-based positions in this
+      // list, so every plan step must contribute exactly one report.
+      runReports.push(stepResult.report);
       priorState = stepResult.afterState;
     }
   } catch (error) {
@@ -161,8 +163,8 @@ function evaluateRunChecks(runChecks, runReports) {
 
 function aggregateReports(runReports) {
   const aggregate = {
-    console: { entries: [], issues: [], watched_steps: [], unwatched_steps: [] },
-    network: { entries: [], failing: [], watched_steps: [], unwatched_steps: [] },
+    console: { entries: [], issues: [], watched_steps: [], unwatched_steps: [], capture_windows: [] },
+    network: { entries: [], failing: [], watched_steps: [], unwatched_steps: [], capture_windows: [] },
   };
   runReports.forEach((report, index) => {
     collectChannel(aggregate.console, report?.console, "issues", index + 1);
@@ -176,11 +178,17 @@ function aggregateReports(runReports) {
 // screenshot step) count toward NEITHER list: absent is not unwatched. The
 // assertion layer then fails on any unwatched step, and hard-fails when
 // watched_steps is empty (a suite that asserts a channel nothing watched).
+// capture_windows collects each step's disclosed observation span (network:
+// "post-load" on open steps, "full" otherwise) so a passing check can name
+// exactly what was observed.
 function collectChannel(target, channel, failKey, stepNumber) {
   target.entries.push(...(channel?.entries ?? []));
   target[failKey].push(...(channel?.[failKey] ?? []));
   if (channel?.watched === true) target.watched_steps.push(stepNumber);
   else if (channel?.watched === false) target.unwatched_steps.push(stepNumber);
+  if (typeof channel?.capture_window === "string") {
+    target.capture_windows.push({ step: stepNumber, window: channel.capture_window });
+  }
 }
 
 function buildStartInput(plan) {
@@ -215,6 +223,11 @@ function channelReport(block, failKey) {
     entries: block.entries ?? [],
     [failKey]: block[failKey] ?? [],
     watched: block.watched === true,
+    // Capture-window disclosure rides through so both the aggregate and a
+    // step-level pass can name the observed span.
+    ...(typeof block.capture_window === "string"
+      ? { capture_window: block.capture_window }
+      : {}),
   };
 }
 

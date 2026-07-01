@@ -94,20 +94,34 @@ function evaluateNoConsoleErrors(condition, report) {
 }
 
 function evaluateNoFailedRequests(condition, report) {
-  const inactive = watcherInactiveFailure("no_failed_requests", "network", report?.network);
+  const summary = report?.network;
+  const inactive = watcherInactiveFailure("no_failed_requests", "network", summary);
   if (inactive) return inactive;
 
   const failing = failingRequests(report);
   const matcher = ignoreMatcher(condition.ignore);
   const offending = failing.filter((entry) => !matcher(requestText(entry)));
 
+  // A pass discloses the observed capture window(s): the eval-injected observer
+  // attaches post-load on open steps, so a pass means "clean within the
+  // observed windows", never a silent claim of total coverage.
   return offending.length === 0
-    ? passed("no_failed_requests")
+    ? passed("no_failed_requests", captureWindowDetails(summary))
     : failed(
         "no_failed_requests",
         `Expected no failed requests; found ${offending.length}.`,
         { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
       );
+}
+
+function captureWindowDetails(summary) {
+  if (Array.isArray(summary?.capture_windows)) {
+    return { capture_windows: summary.capture_windows };
+  }
+  if (typeof summary?.capture_window === "string") {
+    return { capture_window: summary.capture_window };
+  }
+  return {};
 }
 
 // --- watcher attestation gate ------------------------------------------------
@@ -130,7 +144,7 @@ function watcherInactiveFailure(kind, channel, summary) {
     if (watchedSteps.length === 0) {
       return failed(
         kind,
-        `${channel} watcher was not active for any step — result unknown.`,
+        `${channel} watcher was not active for any step — the provider carried no ${channel} capture evidence; result unknown.`,
         { watcher_inactive: true, watched_steps: [] },
       );
     }
@@ -158,9 +172,14 @@ function consoleIssues(report) {
 function failingRequests(report) {
   const summary = report?.network;
   if (Array.isArray(summary?.failing)) return summary.failing;
+  // Fallback filter for reports without a pre-shaped failing list. Mirrors
+  // shapeObserverReport: status 0 (XHR connection-refused/DNS/CORS) is failing.
   const entries = Array.isArray(summary?.entries) ? summary.entries : [];
   return entries.filter(
-    (entry) => entry?.error || (Number.isFinite(entry?.status) && entry.status >= 400),
+    (entry) =>
+      entry?.error ||
+      (Number.isFinite(entry?.status) &&
+        (entry.status >= 400 || (entry.status === 0 && entry.ok !== true))),
   );
 }
 

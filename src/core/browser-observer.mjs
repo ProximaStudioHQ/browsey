@@ -173,8 +173,15 @@ export function shapeObserverReport(rawState) {
   const state = normalizeState(rawState);
   const networkEntries = Array.isArray(state.network) ? state.network : [];
 
+  // Failing = an explicit error, a >= 400 status, or a status-0 non-ok entry.
+  // Status 0 is how XHR reports connection-refused / DNS / CORS failures (only
+  // loadend fires, no error field); `ok !== true` leaves room for capture paths
+  // that know a 0 was a legitimate non-http success.
   const failingNetwork = networkEntries.filter(
-    (entry) => entry?.error || (Number.isFinite(entry?.status) && entry.status >= 400),
+    (entry) =>
+      entry?.error ||
+      (Number.isFinite(entry?.status) &&
+        (entry.status >= 400 || (entry.status === 0 && entry.ok !== true))),
   );
 
   return {

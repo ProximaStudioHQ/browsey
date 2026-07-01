@@ -76,6 +76,20 @@ test("shapeObserverReport flags failing network and passes the marker through", 
   assert.equal(report.network.length, 3);
 });
 
+test("shapeObserverReport flags status-0 XHR (connection refused / DNS / CORS) as failing", () => {
+  // A dead endpoint hit via XHR (axios et al) fires only loadend with status 0
+  // and no error field — it must be a failing request, never a silent pass.
+  const report = shapeObserverReport({
+    network: [
+      { kind: "xhr", method: "GET", url: "http://127.0.0.1:9/dead", status: 0, ok: false },
+      { kind: "fetch", method: "GET", url: "/fine", status: 200, ok: true },
+    ],
+  });
+  assert.equal(report.failingNetwork.length, 1);
+  assert.equal(report.failingNetwork[0].status, 0);
+  assert.equal(report.hasFailures, true);
+});
+
 test("shapeObserverReport reports no failures for a clean page", () => {
   const report = shapeObserverReport({
     network: [{ kind: "fetch", method: "GET", url: "/ok", status: 200, ok: true }],

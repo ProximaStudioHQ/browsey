@@ -14,14 +14,21 @@ function ids() {
 // embedded in it. Mirrors how the Firecrawl test injects a fake fetch.
 //
 // It models the two observation channels like the real binary:
-//   - native console/errors: `--json console` / `--json errors` answer from
-//     `options.consoleMessages` / `options.pageErrors`.
+//   - native console/errors: `--json console` / `--json errors` answer from the
+//     MUTABLE `shell.consoleBuffer` / `shell.errorsBuffer` (seeded from
+//     `options.consoleMessages` / `options.pageErrors`), which accumulate for
+//     the whole session like the real buffers — tests mutate them between steps
+//     to simulate new output, ring rotation, or a daemon restart.
 //   - injected network observer: an `eval -b` injection stores the MARKER nonce
 //     embedded in the base64 source (unless `options.swallowInjection`), and
 //     the readback echoes it back like a live page global would.
+//     `options.wipeMarkerOnCommand` simulates a full-page navigation triggered
+//     by a matching step command (the page global is destroyed).
 function createShell(overrides = {}, options = {}) {
   const calls = [];
   let observerMarker = null;
+  const consoleBuffer = [...(options.consoleMessages ?? [])];
+  const errorsBuffer = [...(options.pageErrors ?? [])];
   const respond = (stdout) => ({ stdout, stderr: "", exit_code: 0, killed: false });
   const shell = async (code, shellOptions = {}) => {
     calls.push({ code, options: shellOptions });
@@ -40,14 +47,21 @@ function createShell(overrides = {}, options = {}) {
     if (code.includes("base64") && !code.includes("eval")) {
       return respond(Buffer.from("fake-png").toString("base64"));
     }
+    if (code.includes("console --clear")) {
+      // Faithful to the real binary: a clear DESTROYS unread entries. The
+      // adapter must never issue it; this branch exists so any regression back
+      // to clear-based deltas visibly loses buffered entries in tests.
+      consoleBuffer.length = 0;
+      return respond("✓ Console log cleared");
+    }
     if (code.includes("--json console")) {
       return respond(
-        JSON.stringify({ success: true, data: { messages: options.consoleMessages ?? [] }, error: null }),
+        JSON.stringify({ success: true, data: { messages: [...consoleBuffer] }, error: null }),
       );
     }
     if (code.includes("--json errors")) {
       return respond(
-        JSON.stringify({ success: true, data: { errors: options.pageErrors ?? [] }, error: null }),
+        JSON.stringify({ success: true, data: { errors: [...errorsBuffer] }, error: null }),
       );
     }
     if (code.includes("eval") && code.includes(" -b ")) {
@@ -63,9 +77,15 @@ function createShell(overrides = {}, options = {}) {
         JSON.stringify({ marker: observerMarker, network: options.network ?? [] }),
       );
     }
+    if (options.wipeMarkerOnCommand && code.includes(options.wipeMarkerOnCommand)) {
+      observerMarker = null;
+      return respond("");
+    }
     return respond("");
   };
   shell.calls = calls;
+  shell.consoleBuffer = consoleBuffer;
+  shell.errorsBuffer = errorsBuffer;
   return shell;
 }
 
@@ -637,7 +657,7 @@ test("run_command yields an observation-failed receipt when the after snapshot e
 
 // --- per-action observer reset (finding 4) --------------------------------
 
-test("run_command clears the native console and resets the observer at the step boundary", async () => {
+test("run_command resets the observer at the step boundary and never clears the native buffers", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
@@ -649,7 +669,6 @@ test("run_command clears the native console and resets the observer at the step 
   );
 
   const afterCommand = codesOf(shell).slice(before);
-  const clearIdx = afterCommand.findIndex((c) => c.includes("console --clear"));
   const commandIdx = afterCommand.findIndex((c) => c.includes("'find' 'text' 'Go' 'click'"));
   const resetIdx = afterCommand.findIndex((c) => c.includes("eval") && c.includes("resetAt"));
   // Readback is the eval that serializes the global but is NOT the reset.
@@ -657,15 +676,42 @@ test("run_command clears the native console and resets the observer at the step 
     (c) => c.includes("eval") && c.includes("JSON.stringify") && !c.includes("resetAt"),
   );
   const consoleReadIdx = afterCommand.findIndex((c) => c.includes("--json console"));
-  assert.ok(clearIdx >= 0, "issued a native console clear before the action");
   assert.ok(resetIdx >= 0, "issued an observer reset before the action");
   assert.ok(commandIdx >= 0, "ran the action command");
   assert.ok(readbackIdx >= 0, "issued an observer readback after the action");
   assert.ok(consoleReadIdx >= 0, "issued a native console read after the action");
-  assert.ok(clearIdx < commandIdx, "console clear precedes the command");
   assert.ok(resetIdx < commandIdx, "observer reset precedes the command");
   assert.ok(commandIdx < consoleReadIdx, "console read follows the command");
   assert.ok(resetIdx < readbackIdx, "reset precedes the readback within the same action");
+  // Destructive-read guard: the native console/errors buffers are diffed, never
+  // cleared — a clear would wipe entries logged since the previous read
+  // (session-start load logs, between-step stragglers) before anything saw them.
+  assert.ok(
+    !codesOf(shell).some((c) => c.includes("console --clear") || c.includes("errors --clear")),
+    "no native clear is ever issued",
+  );
+});
+
+test("run_command attributes session-start load-time console errors to the first step", async () => {
+  // The target page logged during start_session's open, BEFORE any step ran.
+  // Nothing may destroy that unread; step 1's delta starts from an empty tail
+  // and therefore includes it.
+  const shell = createShell({}, {
+    consoleMessages: [{ type: "error", text: "load-time boom", args: [] }],
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.evidence.console.watched, true);
+  assert.ok(
+    receipt.evidence.console.issues.some((e) => /load-time boom/.test(e.text)),
+    "load-time console.error reaches the first step's evidence",
+  );
 });
 
 // --- watcher attestation ----------------------------------------------------
@@ -695,9 +741,9 @@ test("run_command console evidence maps native types and merges page errors as i
   );
 });
 
-test("run_command page errors use a session cursor: a second step does not re-report them", async () => {
+test("run_command page errors are a per-step delta: a second step does not re-report them", async () => {
   // The native errors buffer accumulates for the whole session and has no
-  // working clear, so the adapter diffs it with a cursor.
+  // working clear, so the adapter diffs it with a ring-aware tail delta.
   const shell = createShell({}, {
     pageErrors: [{ text: "Error: uncaught boom", line: 0, column: 4, url: null }],
   });
@@ -718,6 +764,111 @@ test("run_command page errors use a session cursor: a second step does not re-re
   assert.equal(second.evidence.console.watched, true, "second step is still watched");
 });
 
+test("run_command ring delta survives a saturated drop-oldest rotation (tail found at a lower index)", async () => {
+  // A saturated ring keeps a CONSTANT length while rotating — length-cursor
+  // arithmetic returns an empty delta forever. The tail entry's identity must
+  // be located at its shifted position and fresh entries reported after it.
+  const e = (n) => ({ text: `Error: e${n}`, line: n, column: 0, url: null });
+  const shell = createShell({}, { pageErrors: [e(1), e(2), e(3)] });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  ); // tail = e3 @ index 2
+
+  // Saturated rotation: e1 dropped, e4 appended — length stays 3, e3 shifts down.
+  shell.errorsBuffer.splice(0, shell.errorsBuffer.length, e(2), e(3), e(4));
+  const second = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(second.evidence.console.watched, true, "tail located despite rotation");
+  assert.equal(second.evidence.console.issues.length, 1, "exactly the fresh entry is reported");
+  assert.match(second.evidence.console.issues[0].text, /e4/);
+});
+
+test("run_command ring delta degrades honestly when the tail rotated out (never watched:true with a lost span)", async () => {
+  const e = (n) => ({ text: `Error: e${n}`, line: n, column: 0, url: null });
+  const shell = createShell({}, { pageErrors: [e(1)] });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  ); // tail = e1
+
+  // e1 rotated out entirely: the span between reads is incomplete.
+  shell.errorsBuffer.splice(0, shell.errorsBuffer.length, e(2), e(3));
+  const second = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(second.evidence.console.watched, false, "lost tail -> watched:false");
+  // Surviving buffer contents are provably newer than the lost tail: reported
+  // as best-effort facts, but they can never produce a pass (watched:false).
+  assert.equal(second.evidence.console.issues.length, 2);
+
+  // Re-baselined: the next stable read is watched again.
+  const third = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(third.evidence.console.watched, true, "re-baselined after honest degradation");
+  assert.equal(third.evidence.console.issues.length, 0);
+});
+
+test("run_command ring delta treats a daemon restart (buffer emptied) as unwatched, then recovers", async () => {
+  const shell = createShell({}, {
+    pageErrors: [{ text: "Error: before-restart", line: 0, column: 0, url: null }],
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+
+  shell.errorsBuffer.length = 0; // daemon restarted with a fresh buffer
+  const second = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(second.evidence.console.watched, false, "restart -> watched:false");
+
+  shell.errorsBuffer.push({ text: "Error: after-restart", line: 0, column: 0, url: null });
+  const third = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(third.evidence.console.watched, true);
+  assert.ok(third.evidence.console.issues.some((e) => /after-restart/.test(e.text)));
+});
+
+test("run_command console messages use the same ring delta (saturation cannot yield watched-clean)", async () => {
+  const m = (n) => ({ type: "error", text: `boom ${n}`, args: [] });
+  const shell = createShell({}, { consoleMessages: [m(1), m(2)] });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  ); // tail = m2
+
+  // In-step rotation drops the tail: the console span is unknowable.
+  shell.consoleBuffer.splice(0, shell.consoleBuffer.length, m(3), m(4));
+  const second = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(second.evidence.console.watched, false, "rotated console buffer -> watched:false");
+});
+
 test("run_command console watched:false when the native console read fails", async () => {
   const shell = createShell({ "--json console": { exit_code: 1, stderr: "daemon gone" } });
   const adapter = createLocalAdapter({ runShell: shell });
@@ -732,6 +883,34 @@ test("run_command console watched:false when the native console read fails", asy
   assert.equal(receipt.evidence.console.watched, false);
 });
 
+test("run_command console watched:false for every malformed native payload shape (no throw, no fabricated entries)", async () => {
+  // Negative space of the --json parser: each shape must degrade to
+  // watched:false without throwing and without inventing entries.
+  const badPayloads = [
+    { name: "malformed JSON", stdout: "not json {" },
+    { name: "success:false", stdout: JSON.stringify({ success: false, data: null, error: "boom" }) },
+    { name: "plain-mode output", stdout: "[error] boom\n[log] hello" },
+    { name: "missing data key", stdout: JSON.stringify({ success: true }) },
+    { name: "wrong list type", stdout: JSON.stringify({ success: true, data: { messages: "nope" } }) },
+    { name: "empty stdout", stdout: "" },
+  ];
+
+  for (const payload of badPayloads) {
+    const shell = createShell({ "--json console": { stdout: payload.stdout } });
+    const adapter = createLocalAdapter({ runShell: shell });
+    const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+    const receipt = await adapter.run_command(
+      { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+      { idFactory: ids() },
+    );
+
+    assert.equal(receipt.ok, true, `${payload.name}: capture failure does not fail the command`);
+    assert.equal(receipt.evidence.console.watched, false, `${payload.name}: watched:false`);
+    assert.deepEqual(receipt.evidence.console.entries, [], `${payload.name}: no fabricated entries`);
+  }
+});
+
 test("run_command console watched:false when the errors read fails (page errors unknowable)", async () => {
   const shell = createShell({ "--json errors": { exit_code: 1 } });
   const adapter = createLocalAdapter({ runShell: shell });
@@ -743,6 +922,53 @@ test("run_command console watched:false when the errors read fails (page errors 
   );
 
   assert.equal(receipt.evidence.console.watched, false);
+});
+
+test("run_command re-injects after every non-screenshot step: a click-navigation blinds only its own step", async () => {
+  // The click swaps the document (fake wipes the page global). The click step
+  // itself must be unwatched — but the observer is re-primed afterwards, so the
+  // NEXT step is watched again instead of the whole rest of the suite going dark.
+  const shell = createShell({}, { wipeMarkerOnCommand: "'click' '@nav'" });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const navStep = await adapter.run_command(
+    { session_id: start.session_id, command: ["click", "@nav"] },
+    { idFactory: ids() },
+  );
+  assert.equal(navStep.evidence.network.watched, false, "the navigating step is honestly unwatched");
+
+  const nextStep = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(nextStep.evidence.network.watched, true, "the following step is watched again");
+});
+
+test("run_command network evidence discloses its capture window (post-load on open, full otherwise)", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const openStep = await adapter.run_command(
+    { session_id: start.session_id, command: ["open", "https://example.com/next"] },
+    { idFactory: ids() },
+  );
+  assert.equal(
+    openStep.evidence.network.capture_window,
+    "post-load",
+    "open steps: observer attaches after navigation — load-time requests unobserved",
+  );
+
+  const actionStep = await adapter.run_command(
+    { session_id: start.session_id, command: ["find", "text", "Go", "click"] },
+    { idFactory: ids() },
+  );
+  assert.equal(
+    actionStep.evidence.network.capture_window,
+    "full",
+    "non-open steps: observer primed before the command",
+  );
 });
 
 test("run_command network watched:true only when the readback echoes the injected marker", async () => {

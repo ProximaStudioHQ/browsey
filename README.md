@@ -111,6 +111,23 @@ strings), and assertions. This is the current canonical frontend-verification
 path: it drives a local headless Chromium via the local adapter with no cloud
 credits, no tunnels, and no browser-manager infrastructure.
 
+Observation coverage contract for `no_console_errors` / `no_failed_requests`:
+
+- **Network load-window limitation.** The network observer is injected into the
+  page AFTER a navigation completes, so requests fired during page load
+  (mount-time API calls) are architecturally out of coverage on `open` steps.
+  Each step's network evidence discloses its span as
+  `capture_window: "post-load"` (open steps) or `"full"` (observer primed
+  before the command), and a passing `no_failed_requests` lists the observed
+  windows in its details — a pass means "clean within the observed windows",
+  never total coverage. To cover a page's own API traffic, trigger it with an
+  in-page step (click/wait) after the open.
+- **End-of-suite settle.** Console/network entries produced after the last
+  step's evidence read are unseen. If the final action triggers async work
+  (a fetch, a delayed console.error), end the suite with a trailing settle step
+  such as `{ "run": ["wait", "500"] }` so its output lands inside an observed
+  step.
+
 ### Legacy Commands (salvage-only, not canonical)
 
 The `--project` commands below are **not supported**. They exist only as salvage

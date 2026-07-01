@@ -99,16 +99,29 @@ test(
         true,
         `click failed: ${JSON.stringify(clicked.error ?? clicked.label)}`,
       );
-      // The rejected fetch lands asynchronously; give the observer a beat, then
-      // read the evidence off a follow-up step (per-step network delta).
+      // LOAD-BEARING settle step (the documented end-of-suite settle contract):
+      // the rejected fetch lands asynchronously, and entries produced after the
+      // last step's evidence read are unseen — the trailing wait gives the
+      // async failure an observed step to land in.
       const settled = await browsey.run_command({
         session_id: sessionId,
         command: ["wait", "750"],
       });
+      t.diagnostic(`open network capture_window: ${opened.evidence?.network?.capture_window}`);
       t.diagnostic(`click network evidence: ${JSON.stringify(clicked.evidence?.network)}`);
       t.diagnostic(`wait network evidence: ${JSON.stringify(settled.evidence?.network)}`);
       assert.equal(clicked.evidence?.network?.watched, true, "network channel attested watched");
       assert.equal(settled.evidence?.network?.watched, true, "network still watched on the next step");
+      assert.equal(
+        opened.evidence?.network?.capture_window,
+        "post-load",
+        "open step discloses the post-load window",
+      );
+      assert.equal(
+        clicked.evidence?.network?.capture_window,
+        "full",
+        "in-page step discloses a full window",
+      );
       const failing = [
         ...(clicked.evidence?.network?.failing ?? []),
         ...(settled.evidence?.network?.failing ?? []),

@@ -48,13 +48,15 @@ const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
 
 const OBSERVER_MAX_NETWORK = 120;
 
-// Native console/errors commands. The console buffer accumulates for the whole
-// session and survives navigation, so the adapter clears it at each step
-// boundary and reads it back after the command (a true per-step delta). The
-// errors buffer ALSO accumulates but `errors --clear` is broken in
-// agent-browser v0.25.4 (prints a bare ✗, exits 0, does NOT clear — probed
-// live), so page errors are diffed with a per-session cursor instead.
-const CONSOLE_CLEAR_COMMAND = "agent-browser console --clear";
+// Native console/errors commands. Both buffers accumulate for the whole
+// session and survive navigation, and NEITHER is cleared by the adapter:
+//   - `errors --clear` is broken in agent-browser v0.25.4 (prints a bare ✗,
+//     exits 0, does NOT clear — probed live);
+//   - `console --clear` works but is destructive: clearing at a step boundary
+//     wipes entries logged since the previous read (session-start load logs,
+//     between-step stragglers) before anything observed them.
+// Per-step deltas therefore come from a ring-aware tail diff (`ringDelta`)
+// against the accumulating buffers, never from clearing.
 const CONSOLE_READ_COMMAND = "agent-browser --json console";
 const PAGE_ERRORS_READ_COMMAND = "agent-browser --json errors";
 const CONSOLE_SOURCE = "agent-browser-console";
@@ -87,10 +89,11 @@ export class LocalAdapter {
       profile_key: input.profile_key ?? null,
       stopped: false,
       // Watcher attestation state: the nonce the network-observer readback must
-      // echo (set at every injection), and the cursor into the accumulating
-      // native page-errors buffer (no working native clear).
+      // echo (set at every injection), and the ring-delta tails (identity of
+      // the last-seen entry) into the two accumulating native buffers.
       observer_marker: null,
-      page_error_cursor: 0,
+      console_tail: null,
+      page_error_tail: null,
     };
     this.#sessions.set(sessionId, session);
 
@@ -218,14 +221,13 @@ export class LocalAdapter {
         beforeState = observation.state;
       }
 
-      // Step-boundary prep so this action's console/network evidence reflects
-      // only this action, not a prior one on the same page:
-      //  - clear the native console buffer (it accumulates session-wide and
-      //    survives navigation). A failed clear can only bleed PRIOR entries
-      //    into this step — over-reporting, never a vacuous pass.
-      //  - reset the injected network observer (no-op if not installed).
+      // Step-boundary prep: reset the injected network observer so this step's
+      // network evidence reflects only this step (no-op if not installed). The
+      // native console/errors buffers are deliberately NOT cleared — clearing
+      // destroys unread entries (session-start load logs, between-step
+      // stragglers); their per-step deltas come from the ring-aware tail diff
+      // at capture time instead.
       if (command.evidence_kind !== "screenshot") {
-        await this.#execRaw(session, CONSOLE_CLEAR_COMMAND, input.timeout_ms, context);
         await this.#resetObserver(session, input.timeout_ms, context);
       }
 
@@ -268,9 +270,29 @@ export class LocalAdapter {
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
       } else {
+        // Network capture-window disclosure: on `open` steps the observer only
+        // attaches after the navigation completes, so this step's network
+        // evidence starts post-load (load-time requests are architecturally
+        // unrecordable with an eval-injected observer). On every other step the
+        // observer was primed before the command ran — the window is full.
+        const captureWindow = command.verb === "open" ? "post-load" : "full";
         const consoleEvidence = await this.#captureConsoleEvidence(session, input.timeout_ms, context);
-        const networkEvidence = await this.#captureNetworkEvidence(session, input.timeout_ms, context);
+        const networkEvidence = await this.#captureNetworkEvidence(
+          session,
+          input.timeout_ms,
+          context,
+          captureWindow,
+        );
         evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
+
+        // Prime the NEXT step's network window. If this command navigated
+        // (link click, form submit), the page global was wiped and this step's
+        // readback already (correctly) reported watched:false; re-injecting now
+        // means a navigation blinds only the step it happened in, never the
+        // rest of the suite. Open steps were re-injected above.
+        if (command.verb !== "open") {
+          await this.#injectObserver(session, input.timeout_ms, context);
+        }
       }
 
       const postcondition = await this.#evaluatePostcondition(
@@ -449,26 +471,47 @@ export class LocalAdapter {
 
   // Console evidence comes from agent-browser's NATIVE console/errors buffers
   // (zero injection, survives navigation), not the injected observer:
-  //   - `--json console`: console.* messages, a per-step delta because the
-  //     buffer is cleared at the step boundary.
-  //   - `--json errors`: uncaught exceptions / page errors, diffed with a
-  //     per-session cursor (no working native clear; see CONSOLE_CLEAR_COMMAND
-  //     note). Page errors thrown during session start are attributed to the
-  //     first step that captures evidence.
+  //   - `--json console`: console.* messages;
+  //   - `--json errors`: uncaught exceptions / page errors, folded in as
+  //     level:"error" issues.
+  // Both buffers accumulate session-wide, so each is diffed with a ring-aware
+  // tail delta (`ringDelta`). Attribution: a step's console evidence is
+  // everything since the previous capturing step's read — entries logged
+  // between steps, during session start, or before step 1 (load-time console
+  // errors of the target page) are attributed to the FIRST step that observes
+  // them. Steps that capture no console evidence (screenshot steps) leave the
+  // tails untouched, so nothing is ever silently dropped between reads.
   // `watched` is a VERIFIED claim: true only when BOTH reads round-tripped as
-  // well-formed success payloads for THIS step. Anything less — read failure,
-  // timeout, unparseable output — is watched:false with no entries claimed.
+  // well-formed success payloads AND both tail deltas were sound (last-seen
+  // entry still present — a rotated-out tail means the true delta is
+  // unknowable). Entries captured on an unwatched step are still reported as
+  // best-effort facts, but can never produce a pass.
   async #captureConsoleEvidence(session, timeoutMs, context) {
     const consoleOut = await this.#execRaw(session, CONSOLE_READ_COMMAND, timeoutMs, context);
     const errorsOut = await this.#execRaw(session, PAGE_ERRORS_READ_COMMAND, timeoutMs, context);
 
     const messages = parseAgentBrowserJsonList(consoleOut, "messages");
     const pageErrors = parseAgentBrowserJsonList(errorsOut, "errors");
-    const watched = messages.ok && pageErrors.ok;
+
+    // Tails only advance on a successful read: after a failed read, the next
+    // successful one diffs from the last KNOWN point (over-attribution to a
+    // later step, never a silent gap).
+    let messagesDelta = { ok: false, entries: [] };
+    if (messages.ok) {
+      messagesDelta = ringDelta(session.console_tail, messages.list);
+      session.console_tail = messagesDelta.tail;
+    }
+    let errorsDelta = { ok: false, entries: [] };
+    if (pageErrors.ok) {
+      errorsDelta = ringDelta(session.page_error_tail, pageErrors.list);
+      session.page_error_tail = errorsDelta.tail;
+    }
+
+    const watched = messages.ok && pageErrors.ok && messagesDelta.ok && errorsDelta.ok;
 
     const entries = [
-      ...(messages.ok ? messages.list.map(normalizeConsoleMessage) : []),
-      ...(pageErrors.ok ? pageErrorDelta(session, pageErrors.list) : []),
+      ...messagesDelta.entries.map(normalizeConsoleMessage),
+      ...errorsDelta.entries.map(normalizePageError),
     ];
     const issues = entries.filter((entry) => ["error", "warn"].includes(entry.level));
 
@@ -493,11 +536,15 @@ export class LocalAdapter {
   // fetch/XHR results, so re-injection after navigation remains structural.
   // `watched` is a VERIFIED claim: the readback must echo the nonce marker
   // embedded at the most recent injection. A swallowed injection, a mid-step
-  // full-page navigation (global wiped; non-open verbs do not re-inject), or a
-  // failed/unparseable readback all leave the marker unmatched => false.
-  // Note the capture window: on `open` steps the observer attaches after the
-  // navigation completes, so requests fired during page load are not recorded.
-  async #captureNetworkEvidence(session, timeoutMs, context) {
+  // full-page navigation (global wiped mid-step), or a failed/unparseable
+  // readback all leave the marker unmatched => false. Entries captured on an
+  // unwatched step are still reported as best-effort facts, but can never
+  // produce a pass.
+  // `capture_window` discloses the observed span: "post-load" on open steps
+  // (the observer attaches after navigation completes, so load-time requests
+  // are architecturally unrecordable), "full" when the observer was primed
+  // before the command ran.
+  async #captureNetworkEvidence(session, timeoutMs, context, captureWindow) {
     const output = await this.#execRaw(
       session,
       `agent-browser eval ${shellQuote(buildObserverReadbackSource())}`,
@@ -519,7 +566,7 @@ export class LocalAdapter {
       name: "network_log",
       session_id: session.session_id,
       content_type: "application/json",
-      data: { network, failing: report.failingNetwork, watched },
+      data: { network, failing: report.failingNetwork, watched, capture_window: captureWindow },
       metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
     });
 
@@ -534,7 +581,11 @@ export class LocalAdapter {
     // treat the inline summary as reduced, not provably secret-free.
     return {
       network_log: networkArtifact,
-      network: { ...summarizeNetworkEvidence(network, report.failingNetwork), watched },
+      network: {
+        ...summarizeNetworkEvidence(network, report.failingNetwork),
+        watched,
+        capture_window: captureWindow,
+      },
     };
   }
 
@@ -696,15 +747,59 @@ function normalizeConsoleMessage(message) {
   };
 }
 
-// Per-step delta over the accumulating native page-errors buffer. The cursor
-// only advances on a successful read (the caller gates on ok), and re-baselines
-// if the buffer shrank underneath it (rotation/daemon restart).
-function pageErrorDelta(session, allErrors) {
-  let cursor = session.page_error_cursor ?? 0;
-  if (cursor > allErrors.length) cursor = 0;
-  const fresh = allErrors.slice(cursor);
-  session.page_error_cursor = allErrors.length;
-  return fresh.map((entry) => ({ level: "error", text: String(entry?.text ?? "") }));
+function normalizePageError(entry) {
+  return { level: "error", text: String(entry?.text ?? "") };
+}
+
+// Per-step delta over an accumulating drop-oldest ring buffer, keyed by the
+// IDENTITY of the last-seen entry (fingerprint + index), never by length
+// arithmetic: a saturated ring keeps a constant length while rotating, so a
+// length cursor would return an empty delta forever while fresh entries scroll
+// past unseen. Semantics:
+//   - no tail yet (first capture, or the buffer was empty last read): the
+//     whole buffer is the delta;
+//   - tail found — at its remembered index (fast path) or scanned DOWNWARD to
+//     cover rotation (drop-oldest only ever moves entries down): delta =
+//     entries after it;
+//   - tail not found (rotated out under saturation, or the daemon restarted
+//     with a fresh buffer): some span was lost unseen, so the delta is
+//     incomplete — ok:false, re-baseline to the current end. The current buffer
+//     contents ARE still returned as best-effort facts: under drop-oldest,
+//     everything still present is provably newer than the lost tail, so none of
+//     it was reported before.
+// Known limit: if the tail's fingerprint recurs (identical repeated errors)
+// during a rotation, the scan may match a later duplicate and under-report the
+// span between; the fast-path index check keeps the common no-rotation case
+// exact.
+function ringDelta(tail, list) {
+  const nextTail =
+    list.length > 0
+      ? { fingerprint: ringFingerprint(list[list.length - 1]), index: list.length - 1 }
+      : null;
+
+  if (!tail) {
+    return { ok: true, entries: list, tail: nextTail };
+  }
+
+  if (tail.index < list.length && ringFingerprint(list[tail.index]) === tail.fingerprint) {
+    return { ok: true, entries: list.slice(tail.index + 1), tail: nextTail };
+  }
+
+  for (let i = Math.min(tail.index, list.length) - 1; i >= 0; i -= 1) {
+    if (ringFingerprint(list[i]) === tail.fingerprint) {
+      return { ok: true, entries: list.slice(i + 1), tail: nextTail };
+    }
+  }
+
+  return { ok: false, entries: list, tail: nextTail };
+}
+
+function ringFingerprint(entry) {
+  try {
+    return JSON.stringify(entry) ?? String(entry);
+  } catch {
+    return String(entry);
+  }
 }
 
 // Inline receipt summary caps. Independent of the observer ring-buffer caps;
