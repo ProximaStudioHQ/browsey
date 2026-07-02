@@ -662,12 +662,16 @@ export class LocalAdapter {
 
   // --- profile / storage_state -------------------------------------------
 
+  // agent-browser sets ONE cookie / ONE localStorage entry per call (it has no
+  // bulk/JSON form), so reseed iterates the storage_state and emits a command
+  // per item. Every token is shell-quoted; the traced form is a fixed
+  // placeholder so no cookie/localStorage payload byte ever reaches the log.
   async #reseedStorageState(session, state, timeoutMs, context) {
     const cookies = Array.isArray(state?.cookies) ? state.cookies : [];
-    if (cookies.length > 0) {
+    for (const cookie of cookies) {
       await this.#execRaw(
         session,
-        `agent-browser cookies set ${shellQuote(JSON.stringify(cookies))}`,
+        buildCookieSetCommand(cookie),
         timeoutMs,
         context,
         "agent-browser cookies set '[storage-state]'",
@@ -675,10 +679,10 @@ export class LocalAdapter {
     }
 
     const localStorage = collectLocalStorage(state);
-    if (localStorage.length > 0) {
+    for (const entry of localStorage) {
       await this.#execRaw(
         session,
-        `agent-browser storage local set ${shellQuote(JSON.stringify(localStorage))}`,
+        buildLocalStorageSetCommand(entry),
         timeoutMs,
         context,
         "agent-browser storage local set '[storage-state]'",
@@ -691,21 +695,23 @@ export class LocalAdapter {
   // caller never overwrites a good profile with empty state on a transient
   // failure (the spike's destructive sharp edge).
   async #captureStorageState(session, timeoutMs, context) {
-    const cookiesOut = await this.#execRaw(session, "agent-browser cookies get", timeoutMs, context);
-    const storageOut = await this.#execRaw(session, "agent-browser storage local get", timeoutMs, context);
+    // agent-browser prints plain `name=value` lines WITHOUT `--json`; only the
+    // `--json` form emits the wrapped { success, data } payload we can parse.
+    const cookiesOut = await this.#execRaw(session, "agent-browser --json cookies get", timeoutMs, context);
+    const storageOut = await this.#execRaw(session, "agent-browser --json storage local get", timeoutMs, context);
 
-    const captureOk =
-      cookiesOut.exit_code === 0 &&
-      !cookiesOut.killed &&
-      storageOut.exit_code === 0 &&
-      !storageOut.killed;
+    // cookies live at data.cookies (array); localStorage at data.data (OBJECT
+    // map). A capture is ok ONLY if BOTH --json reads are well-formed successes.
+    const cookiesParsed = parseAgentBrowserJsonData(cookiesOut);
+    const storageParsed = parseAgentBrowserJsonData(storageOut);
+    const captureOk = cookiesParsed.ok && storageParsed.ok;
 
-    const cookies = parseJsonArray(cookiesOut.stdout);
-    const localStorage = parseJsonArray(storageOut.stdout);
+    const cookies = mapAgentBrowserCookies(cookiesParsed.data?.cookies);
+    const localStorage = localStorageEntriesFromMap(storageParsed.data?.data);
     const origin = originFromUrl(session.current_url);
     const state = {
       cookies,
-      origins: origin ? [{ origin, localStorage }] : localStorage.length > 0 ? [{ origin: null, localStorage }] : [],
+      origins: localStorage.length > 0 ? [{ origin, localStorage }] : [],
     };
 
     return {
@@ -878,14 +884,89 @@ function collectLocalStorage(state) {
   );
 }
 
-function parseJsonArray(stdout) {
-  if (typeof stdout !== "string" || stdout.trim() === "") return [];
+// Extract the `data` object from an agent-browser `--json` success payload
+// ({ success, data, error }). ok:false on nonzero exit, kill, unparseable
+// stdout, success!==true, or a non-object data — so a plain `name=value` dump
+// (the non-json output) can never masquerade as a successful capture.
+function parseAgentBrowserJsonData(output) {
+  if (output.exit_code !== 0 || output.killed) return { ok: false, data: null };
   try {
-    const parsed = JSON.parse(stdout);
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = JSON.parse(output.stdout);
+    if (parsed?.success !== true || parsed?.data == null || typeof parsed.data !== "object") {
+      return { ok: false, data: null };
+    }
+    return { ok: true, data: parsed.data };
   } catch {
-    return [];
+    return { ok: false, data: null };
   }
+}
+
+// agent-browser cookie -> Playwright storage_state cookie. expires is kept as-is
+// (seconds; -1 = session). sameSite is normalized to Playwright's exact
+// Strict|Lax|None (dropped otherwise); httpOnly/secure default to false.
+function mapAgentBrowserCookies(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((c) => {
+    const cookie = {
+      name: String(c?.name ?? ""),
+      value: String(c?.value ?? ""),
+      domain: typeof c?.domain === "string" ? c.domain : "",
+      path: typeof c?.path === "string" ? c.path : "/",
+      expires: Number.isFinite(c?.expires) ? c.expires : -1,
+      httpOnly: c?.httpOnly === true,
+      secure: c?.secure === true,
+    };
+    const sameSite = normalizeSameSite(c?.sameSite);
+    if (sameSite) cookie.sameSite = sameSite;
+    return cookie;
+  });
+}
+
+function normalizeSameSite(value) {
+  if (typeof value !== "string") return null;
+  const v = value.toLowerCase();
+  if (v === "strict") return "Strict";
+  if (v === "lax") return "Lax";
+  if (v === "none") return "None";
+  return null;
+}
+
+// localStorage arrives as a { key: value } object map at data.data; Playwright
+// storage_state wants a [{ name, value }] list.
+function localStorageEntriesFromMap(map) {
+  if (map == null || typeof map !== "object" || Array.isArray(map)) return [];
+  return Object.entries(map).map(([name, value]) => ({ name: String(name), value: String(value) }));
+}
+
+// Build one `agent-browser cookies set <name> <value> [flags]` command. Only
+// flags that apply are emitted; a session cookie (expires <= 0 / -1) omits
+// --expires so it stays session-scoped. Every token is shell-quoted.
+function buildCookieSetCommand(cookie) {
+  const tokens = [
+    "agent-browser",
+    "cookies",
+    "set",
+    shellQuote(String(cookie?.name ?? "")),
+    shellQuote(String(cookie?.value ?? "")),
+  ];
+  if (typeof cookie?.domain === "string" && cookie.domain !== "") {
+    tokens.push("--domain", shellQuote(cookie.domain));
+  }
+  if (typeof cookie?.path === "string" && cookie.path !== "") {
+    tokens.push("--path", shellQuote(cookie.path));
+  }
+  if (cookie?.httpOnly === true) tokens.push("--httpOnly");
+  if (cookie?.secure === true) tokens.push("--secure");
+  const sameSite = normalizeSameSite(cookie?.sameSite);
+  if (sameSite) tokens.push("--sameSite", shellQuote(sameSite));
+  if (Number.isFinite(cookie?.expires) && cookie.expires > 0) {
+    tokens.push("--expires", shellQuote(String(cookie.expires)));
+  }
+  return tokens.join(" ");
+}
+
+function buildLocalStorageSetCommand(entry) {
+  return `agent-browser storage local set ${shellQuote(String(entry?.name ?? ""))} ${shellQuote(String(entry?.value ?? ""))}`;
 }
 
 function originFromUrl(url) {
