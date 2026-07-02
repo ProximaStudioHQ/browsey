@@ -18,12 +18,14 @@ import { createSteelClient } from "./client.mjs";
 
 const PROVIDER = "steel";
 
-// Same lifecycle capabilities as local (raw command passthrough, page_map,
-// run_prompt unsupported) plus provider flags callers may branch on.
+// Steel reuses the agent-browser command layer verbatim, so its capabilities
+// mirror the local adapter's proven shape (raw command passthrough, page_map,
+// no prompt support) and add provider flags callers may branch on.
 const STEEL_CAPABILITIES = Object.freeze({
+  session_prompt: false,
+  sessionless_prompt: false,
   command: "raw_passthrough",
   page_map: true,
-  run_prompt: false,
   residential_proxy: true,
   captcha_solving: true,
 });

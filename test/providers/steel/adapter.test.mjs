@@ -132,11 +132,15 @@ test("stop_session does not call release for a bare (auto-managed) session", asy
   assert.equal(client.calls.release.length, 0);
 });
 
-test("steel adapter advertises residential_proxy + captcha capability flags", () => {
+test("steel adapter mirrors the local capability shape plus proxy/captcha flags", () => {
   const adapter = createSteelAdapter({ client: fakeClient() });
   const caps = adapter.capabilities();
+  // Same command layer as local -> same command/page_map/prompt shape.
+  assert.equal(caps.command, "raw_passthrough");
+  assert.equal(caps.page_map, true);
+  assert.equal(caps.session_prompt, false);
+  assert.equal(caps.sessionless_prompt, false);
+  // Steel-specific provider flags.
   assert.equal(caps.residential_proxy, true);
   assert.equal(caps.captcha_solving, true);
-  assert.equal(caps.run_prompt, false);
-  assert.equal(caps.page_map, true);
 });
