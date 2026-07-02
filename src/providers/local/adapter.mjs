@@ -69,14 +69,26 @@ export class LocalAdapter {
   name = PROVIDER;
 
   #runShell;
+  #capabilities;
+  #lifecycle;
   #sessions = new Map();
 
   constructor(options = {}) {
     this.#runShell = options.runShell ?? defaultRunShell;
+    if (typeof options.name === "string" && options.name.trim() !== "") {
+      this.name = options.name;
+    }
+    this.#capabilities = options.capabilities ?? LOCAL_LIFECYCLE_CAPABILITIES;
+    // Optional browser-acquisition lifecycle. Default (local) self-launches
+    // Chromium on the first `open` and needs neither hook. A remote runtime
+    // (e.g. Steel) injects onAcquire — provision + `connect` to a CDP URL before
+    // any command runs — and onRelease — tear the remote session down on stop.
+    // Housing the seam here lets the whole proven command layer be shared.
+    this.#lifecycle = options.lifecycle ?? null;
   }
 
   capabilities() {
-    return LOCAL_LIFECYCLE_CAPABILITIES;
+    return this.#capabilities;
   }
 
   async start_session(input = {}, context = {}) {
@@ -98,6 +110,18 @@ export class LocalAdapter {
     this.#sessions.set(sessionId, session);
 
     try {
+      // Remote runtimes provision + `connect` to their CDP URL before any
+      // command runs; the local default has no hook and self-launches on `open`.
+      // runCommand accepts a `trace` override so secret-bearing commands (a
+      // connect URL carries the API key) never reach the trace log.
+      if (this.#lifecycle?.onAcquire) {
+        await this.#lifecycle.onAcquire({
+          session,
+          runCommand: (code, opts = {}) =>
+            this.#execRaw(session, code, input.timeout_ms, context, opts.trace ?? code),
+        });
+      }
+
       // Session state comes from EITHER a persisted profile_key OR an injected
       // storage_state file path (the suite parser enforces XOR; if both are
       // somehow present, profile_key wins as the durable source). Either way it
@@ -171,6 +195,10 @@ export class LocalAdapter {
         }
       }
       await this.#exec(session, ["close"], input.timeout_ms, context);
+      // Remote runtimes release their provisioned session here; local is a no-op.
+      if (this.#lifecycle?.onRelease) {
+        await this.#lifecycle.onRelease({ session });
+      }
       session.stopped = true;
       return stoppedReceipt(sessionId, context);
     } catch (error) {

@@ -14,7 +14,7 @@
   },
   "scripts": {
     "check": "bash scripts/check.sh",
-    "test": "node --test test/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/verify/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/providers/steel/*.test.mjs test/verify/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"
   },
   "dependencies": {

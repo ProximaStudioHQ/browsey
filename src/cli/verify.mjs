@@ -21,30 +21,48 @@ import { fileURLToPath } from "node:url";
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
+import { createSteelAdapter } from "../providers/steel/index.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <path-to-suite.json> [--headed] [--json]
+  browsey verify <path-to-suite.json> [--headed] [--json] [--provider <name>]
 
-Runs a verification suite (a *.suite.json file) against a local browser and
-reports a per-step PASS/FAIL summary plus an overall verdict.
+Runs a verification suite (a *.suite.json file) against a browser and reports a
+per-step PASS/FAIL summary plus an overall verdict.
 
 Options:
-  --headed   Run with a visible browser window. NOTE: the current
-             agent-browser version does not honor a headed flag, so this is
-             accepted but is currently a no-op (runs headless either way).
-  --json     Emit the machine-readable structured result to stdout instead of
-             the readable summary.
-  --help     Show this help.
+  --headed          Run with a visible browser window. NOTE: the current
+                    agent-browser version does not honor a headed flag, so this
+                    is accepted but is currently a no-op (runs headless either
+                    way).
+  --json            Emit the machine-readable structured result to stdout
+                    instead of the readable summary.
+  --provider <name> Browser runtime: "local" (default) drives local Chromium;
+                    "steel" drives a hosted Steel session (requires STEEL_API_KEY
+                    in the environment; optional STEEL_USE_PROXY / STEEL_SOLVE_CAPTCHA).
+  --help            Show this help.
 
 Exit codes: 0 = all passed, 1 = a step/assertion failed, 2 = usage/file/parse error.
 `;
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 
-function defaultCreateClient({ headed } = {}) {
+function defaultCreateClient({ headed, provider } = {}) {
+  if (provider === "steel") {
+    const apiKey = process.env.STEEL_API_KEY;
+    if (!apiKey) {
+      throw new Error("Provider 'steel' requires STEEL_API_KEY in the environment.");
+    }
+    const useProxy = isEnvTrue(process.env.STEEL_USE_PROXY);
+    const solveCaptcha = isEnvTrue(process.env.STEEL_SOLVE_CAPTCHA);
+    return createBrowsey({ adapter: createSteelAdapter({ apiKey, useProxy, solveCaptcha }) });
+  }
   return createBrowsey({ adapter: createLocalAdapter({ headed }) });
+}
+
+function isEnvTrue(value) {
+  return value === "1" || value === "true";
 }
 
 export async function runVerifyCli(argv = [], deps = {}) {
@@ -79,7 +97,7 @@ export async function runVerifyCli(argv = [], deps = {}) {
   // them on the result), but guard anyway so the CLI never throws uncaught.
   let result;
   try {
-    const client = createClient({ headed: parsedArgs.headed });
+    const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
     result = await runPlan(plan, { client });
   } catch (error) {
     stderr(`Verification run failed: ${errorMessage(error)}\n`);
@@ -102,8 +120,9 @@ export async function runVerifyCli(argv = [], deps = {}) {
 }
 
 function parseArgs(argv) {
-  const args = { ok: true, help: false, headed: false, json: false, path: null };
-  for (const arg of argv) {
+  const args = { ok: true, help: false, headed: false, json: false, path: null, provider: "local" };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
     switch (arg) {
       case "-h":
       case "--help":
@@ -115,7 +134,19 @@ function parseArgs(argv) {
       case "--json":
         args.json = true;
         break;
+      case "--provider": {
+        const value = argv[++i];
+        if (!value || value.startsWith("-")) {
+          return { ok: false, error: "--provider requires a value (local or steel)." };
+        }
+        args.provider = value;
+        break;
+      }
       default:
+        if (arg.startsWith("--provider=")) {
+          args.provider = arg.slice("--provider=".length);
+          break;
+        }
         if (arg.startsWith("-")) {
           return { ok: false, error: `Unknown flag: ${arg}` };
         }
@@ -124,6 +155,9 @@ function parseArgs(argv) {
         }
         args.path = arg;
     }
+  }
+  if (args.provider !== "local" && args.provider !== "steel") {
+    return { ok: false, error: `Unknown provider: ${args.provider} (expected local or steel).` };
   }
   return args;
 }
