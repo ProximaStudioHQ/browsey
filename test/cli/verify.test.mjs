@@ -390,7 +390,7 @@ function createLeakyClient() {
 // A fake client shaped to fail a text_visible assertion with observable page
 // state: the page_map carries visible text and elements, and the diagnostic
 // screenshot (issued by the runner on step failure) returns an evidence ref.
-function createFailureFactsClient({ pageText, pageUrl, elements } = {}) {
+function createFailureFactsClient({ pageText, pageUrl, elements, screenshotArtifact } = {}) {
   let currentUrl = null;
   return {
     capabilities() {
@@ -417,7 +417,11 @@ function createFailureFactsClient({ pageText, pageUrl, elements } = {}) {
           current_url: currentUrl,
           label: LABEL.TASK_SUCCEEDED,
           evidence: {
-            screenshot: { evidence_id: "bev_shot", kind: "screenshot", ref: "/evidence/shot.png" },
+            screenshot: screenshotArtifact ?? {
+              evidence_id: "bev_shot",
+              kind: "screenshot",
+              ref: "/evidence/shot.png",
+            },
           },
         };
       }
@@ -479,6 +483,33 @@ test("verify CLI: failed assertion prints its message, observed facts, and scree
     assert.match(out, /https:\/\/app\.test\/login/, "observed page url printed");
     assert.match(out, /Sign in to continue/, "observed visible text printed");
     assert.match(out, /\/evidence\/shot\.png/, "failure screenshot ref printed");
+  });
+});
+
+test("verify CLI: failure screenshot with a file-store object ref prints the path, not [object Object]", async () => {
+  // The real file artifact store returns `ref` as an OBJECT ({ kind:"file",
+  // path, ... }), not a string — the summary must render the path.
+  await withTempSuite(textVisibleSuite(), async (file) => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file], {
+      createClient: () =>
+        createFailureFactsClient({
+          pageText: "Sign in to continue.",
+          pageUrl: "https://app.test/login",
+          screenshotArtifact: {
+            evidence_id: "bev_shot",
+            kind: "screenshot",
+            ref: { kind: "file", path: "/home/u/.browsey/evidence/bev_shot.png", evidence_id: "bev_shot" },
+          },
+        }),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1);
+    const out = cap.outText();
+    assert.match(out, /\/home\/u\/\.browsey\/evidence\/bev_shot\.png/, "file path printed");
+    assert.ok(!out.includes("[object Object]"), "no stringified object in the summary");
   });
 });
 

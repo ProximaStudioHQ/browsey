@@ -28,6 +28,9 @@ function createFakeClient(options = {}) {
           error: { label: LABEL.NAVIGATION_FAILED, message: "Local navigation failed." },
         };
       }
+      if (options.startWithoutSessionId) {
+        return { ok: true, operation: "start_session", provider: "fake", current_url: input.url ?? null };
+      }
       return {
         ok: true,
         operation: "start_session",
@@ -54,6 +57,17 @@ function createFakeClient(options = {}) {
               ref: "/evidence/shot.png",
             },
           },
+        };
+      }
+      if (options.failSettle && input.command[0] === "wait") {
+        return {
+          ok: false,
+          operation: "run_command",
+          provider: "fake",
+          session_id: input.session_id,
+          current_url: finalUrl,
+          label: LABEL.TIMEOUT,
+          error: { label: LABEL.TIMEOUT, message: "Local command execution timed out." },
         };
       }
       return {
@@ -353,6 +367,122 @@ test("inspect CLI: --settle 0 skips the wait command entirely", async () => {
   assert.match(cap.outText(), /not captured/i, "report discloses console/network were not captured");
 });
 
+test("inspect CLI: settle wait failure -> exit 0 with honest disclosure on both channels (human)", async () => {
+  const client = createFakeClient({ failSettle: true });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 0, "a failed settle is disclosed, not an inspection failure");
+  const out = cap.outText();
+  assert.match(out, /Console: \(settle wait failed: timeout/, "console line names the settle failure");
+  assert.match(out, /Network: \(settle wait failed: timeout/, "network line names the settle failure");
+  assert.doesNotMatch(out, /settle disabled/, "must not claim the user disabled the settle");
+  assert.equal(callsOf(client, "stop_session").length, 1, "session still stopped");
+});
+
+test("inspect CLI: settle wait failure -> --json carries settle_failed + label", async () => {
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--json"], {
+    createClient: () => createFakeClient({ failSettle: true }),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 0);
+  const parsed = JSON.parse(cap.outText());
+  assert.equal(parsed.settle_failed, true, "settle failure marked in the structured result");
+  assert.equal(parsed.settle_failure_label, "timeout", "failure label carried");
+  assert.equal(parsed.console, null);
+  assert.equal(parsed.network, null);
+});
+
+test("inspect CLI: successful run marks settle_failed false in --json", async () => {
+  const cap = createCapture();
+  await runInspectCli(["https://app.test/", "--json"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  const parsed = JSON.parse(cap.outText());
+  assert.equal(parsed.settle_failed, false);
+  assert.equal(parsed.settle_failure_label, null);
+});
+
+test("inspect CLI: the wait command's timeout_ms covers the settle interval (--settle 25000)", async () => {
+  const client = createFakeClient();
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--settle", "25000"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 0);
+  const waits = callsOf(client, "run_command").filter(([, input]) => input.command[0] === "wait");
+  assert.equal(waits.length, 1);
+  assert.deepEqual(waits[0][1].command, ["wait", "25000"]);
+  assert.equal(
+    waits[0][1].timeout_ms,
+    35000,
+    "timeout_ms = settle + margin, so a long settle is not brushed by the 30s default",
+  );
+});
+
+test("inspect CLI: --settle above the max (e.g. 31000) -> exit 2, error names the max", async () => {
+  // 25000 is a live-probed provider limit: agent-browser's daemon fails wait
+  // commands around >=30s, so a bigger settle is rejected up front instead of
+  // dying mid-run.
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--settle", "31000"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 2);
+  assert.match(cap.errText(), /--settle .*25000/, "error names the max");
+});
+
+test("inspect CLI: --settle rejects non-plain-digit forms (1e3, 0x10, 12.5, -1)", async () => {
+  for (const value of ["1e3", "0x10", "12.5", "-1"]) {
+    const cap = createCapture();
+    const code = await runInspectCli(["https://app.test/", "--settle", value], {
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 2, `--settle ${value} is a usage error`);
+    assert.match(cap.errText(), /--settle/);
+  }
+});
+
+test("inspect CLI: --help wins over other/unknown flags (exit 0)", async () => {
+  const cap = createCapture();
+  const code = await runInspectCli(["--help", "--bogus"], {
+    createClient: () => createFakeClient(),
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 0);
+  assert.match(cap.outText(), /browsey inspect <url>/);
+});
+
+test("inspect CLI: ok start receipt WITHOUT a session id -> exit 1, no doomed page_map", async () => {
+  const client = createFakeClient({ startWithoutSessionId: true });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+  assert.equal(code, 1);
+  assert.match(cap.errText(), /session id/i, "error names the missing session id");
+  assert.equal(callsOf(client, "page_map").length, 0, "no page_map without a session");
+  assert.equal(callsOf(client, "stop_session").length, 0, "nothing to stop");
+});
+
 test("inspect CLI: --settle 1200 issues wait 1200", async () => {
   const client = createFakeClient();
   const cap = createCapture();
@@ -430,6 +560,33 @@ test("inspect CLI: --json output deep-redacts the same secrets", async () => {
     assert.ok(Object.hasOwn(parsed, key), `json result has ${key}`);
   }
   assert.equal(parsed.page_map.elements[0].value, "[redacted]", "element value key-aware redacted");
+});
+
+test("inspect CLI: text cap never splits a redaction placeholder mid-token", async () => {
+  // Redacted text: 495 a's + "[redacted-bearer-token]" (spans the 500 cap) +
+  // trailing text. The cut must extend past the placeholder, never split it.
+  const raw = `${"a".repeat(495)}Bearer ${LEAK_JWT} trailing words beyond the cap`;
+  const client = createFakeClient({
+    pageMap: {
+      url: "https://app.test/",
+      text: raw,
+      elements: [],
+      element_count: 0,
+      truncated: false,
+    },
+  });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 0);
+  const out = cap.outText();
+  assert.match(out, /\[redacted-bearer-token\]/, "placeholder rendered whole");
+  assert.doesNotMatch(out, /\[redacted[^\]]*…/, "no placeholder split by the truncation cut");
+  assert.ok(!out.includes(LEAK_JWT), "raw JWT still absent");
 });
 
 test("inspect CLI: visible text is capped (~500 chars) and elements capped at 40 with a truncation note", async () => {

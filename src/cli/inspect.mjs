@@ -40,15 +40,22 @@ Options:
                    instead of the readable report.
   --screenshot     Also capture a screenshot and print its evidence ref.
   --settle <ms>    Milliseconds to wait after open before reading evidence
-                   (default 500; 0 disables the wait). The settle wait is what
-                   lets mount-time console output land in the captured window;
-                   with 0, no console/network evidence is captured at all.
+                   (default 500; 0 disables the wait; max 25000 — longer
+                   waits exceed what the local browser daemon can execute).
+                   The settle wait is what lets mount-time console output
+                   land in the captured window; with 0, no console/network
+                   evidence is captured at all.
   --help           Show this help.
 
 Coverage note: the network observer attaches only after the page load
 completes, so mount-time network REQUESTS are never captured (the report
 discloses each capture window). Mount-time CONSOLE output IS captured (native
 buffer read during the settle step).
+
+Redaction note: output redaction is key- and shape-based (Bearer/JWT tokens,
+token=/password= pairs, sensitive keys). A bare secret rendered in page text
+or an element label (e.g. an sk-live-... key printed on the page) has no
+recognizable shape and WILL print — treat inspected page text accordingly.
 
 Exit codes: 0 = inspection succeeded (page errors included as facts),
 1 = the inspection itself failed (could not start/open/map), 2 = usage error.
@@ -57,6 +64,17 @@ Exit codes: 0 = inspection succeeded (page errors included as facts),
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 
 const DEFAULT_SETTLE_MS = 500;
+// Cap probed live, not chosen from the validator's 120000 timeout ceiling:
+// agent-browser's daemon client gives up on `wait` commands around >=30s
+// ("Resource temporarily unavailable ... daemon may be busy", exit 1, and the
+// daemon stays busy long enough to time out the FOLLOWING page_map). 25000
+// stays safely under that with the evidence-capture overhead on top. A page
+// that needs longer than this to settle needs a verify suite with wait-for
+// steps, not a bigger inspect settle.
+const MAX_SETTLE_MS = 25000;
+// The wait command's timeout_ms must cover the settle interval itself, or the
+// default 30s exec timeout kills any settle >= 30000 and the evidence vanishes.
+const SETTLE_TIMEOUT_MARGIN_MS = 10000;
 const TEXT_CAP = 500;
 const ELEMENTS_CAP = 40;
 
@@ -119,13 +137,13 @@ function parseArgs(argv) {
     settleMs: DEFAULT_SETTLE_MS,
     url: null,
   };
+  // Help wins over everything else, including flags we would otherwise reject.
+  if (argv.includes("-h") || argv.includes("--help")) {
+    return { ...args, help: true };
+  }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     switch (arg) {
-      case "-h":
-      case "--help":
-        args.help = true;
-        break;
       case "--json":
         args.json = true;
         break;
@@ -134,14 +152,18 @@ function parseArgs(argv) {
         break;
       case "--settle": {
         const value = argv[i + 1];
-        const ms = Number(value);
-        if (value === undefined || !Number.isInteger(ms) || ms < 0) {
+        // Plain digits only: Number() would accept 1e3 / 0x10 / 12.5-ish forms.
+        if (value === undefined || !/^\d+$/.test(value)) {
           return {
             ok: false,
-            error: `--settle requires a non-negative integer in milliseconds${
+            error: `--settle requires a non-negative integer in milliseconds (plain digits)${
               value === undefined ? "" : `, got: ${value}`
             }`,
           };
+        }
+        const ms = Number(value);
+        if (ms > MAX_SETTLE_MS) {
+          return { ok: false, error: `--settle must be at most ${MAX_SETTLE_MS} ms, got: ${value}` };
         }
         args.settleMs = ms;
         i += 1;
@@ -171,24 +193,46 @@ async function inspectPage(client, args) {
     if (!start.ok) {
       return { ok: false, error: receiptError(start, "could not open the page") };
     }
+    if (!sessionId) {
+      // An ok receipt with no session id leaves nothing to drive (or stop):
+      // every follow-up op would fail against a session we cannot name.
+      return {
+        ok: false,
+        error: "could not open the page (start_session returned ok but no session id)",
+      };
+    }
 
     let currentUrl = start.current_url ?? args.url;
 
     // Settle wait. Its receipt is the run's only evidence-carrying step: the
     // local adapter reads the native console buffer (which HAS the mount-time
     // output) and the injected network observer (post-load only) at this step.
-    // A failed wait is not an inspection failure — evidence just stays empty.
+    // A failed wait is not an inspection failure, but it MUST be disclosed —
+    // "no evidence" and "evidence read failed" are different facts. Its
+    // timeout_ms covers the settle interval itself, or the 30s exec default
+    // would kill any settle >= 30000.
     let evidence = null;
+    let settleFailed = false;
+    let settleFailureLabel = null;
     if (args.settleMs > 0) {
       const settle = await client.run_command(
-        { session_id: sessionId, command: ["wait", String(args.settleMs)] },
+        {
+          session_id: sessionId,
+          command: ["wait", String(args.settleMs)],
+          timeout_ms: Math.max(30000, args.settleMs + SETTLE_TIMEOUT_MARGIN_MS),
+        },
         {},
       );
       if (settle.current_url) currentUrl = settle.current_url;
-      evidence = {
-        console: settle.evidence?.console ?? null,
-        network: settle.evidence?.network ?? null,
-      };
+      if (settle.ok === false) {
+        settleFailed = true;
+        settleFailureLabel = settle.label ?? settle.error?.label ?? "unknown";
+      } else {
+        evidence = {
+          console: settle.evidence?.console ?? null,
+          network: settle.evidence?.network ?? null,
+        };
+      }
     }
 
     const mapped = await client.page_map({ session_id: sessionId }, {});
@@ -208,6 +252,8 @@ async function inspectPage(client, args) {
         ok: true,
         url: currentUrl,
         settle_ms: args.settleMs,
+        settle_failed: settleFailed,
+        settle_failure_label: settleFailureLabel,
         page_map: mapped.page_map ?? null,
         console: evidence?.console ?? null,
         network: evidence?.network ?? null,
@@ -252,8 +298,18 @@ async function safeStop(client, sessionId) {
 //   2. per-line string scrubbing of the whole report (redactEvidenceString) —
 //      catches secret-SHAPED substrings (Bearer/JWT, token=..., basic-auth
 //      URLs) anywhere in free text.
+// Known residual limitation (same as verify's summary): a non-shaped secret
+// embedded in free page text or an element label (e.g. a bare sk-live-... key
+// rendered on the page) is caught by neither layer — string-level scrubbing
+// cannot recognize it, and inspect prints page text on every run. The --help
+// text discloses this to users.
 function formatReport(result) {
   const pageMap = redactEvidenceData(result.page_map ?? {});
+  const settle = {
+    attempted: result.settle_ms > 0,
+    failed: result.settle_failed === true,
+    label: result.settle_failure_label,
+  };
   const lines = [];
 
   lines.push(`URL: ${result.url ?? "(unknown)"}`);
@@ -262,9 +318,9 @@ function formatReport(result) {
   lines.push("");
   lines.push(...formatElements(pageMap));
   lines.push("");
-  lines.push(...formatConsole(result.console));
+  lines.push(...formatConsole(result.console, settle));
   lines.push("");
-  lines.push(...formatNetwork(result.network));
+  lines.push(...formatNetwork(result.network, settle));
   if (result.screenshot) {
     lines.push("");
     lines.push(`Screenshot: ${formatEvidenceRef(result.screenshot)}`);
@@ -276,12 +332,24 @@ function formatReport(result) {
 function formatText(pageMap) {
   const text = typeof pageMap.text === "string" ? pageMap.text : "";
   if (!text) return ["Visible text: (none captured)"];
-  const capped = text.length > TEXT_CAP;
-  const header = capped
-    ? `Visible text (first ${TEXT_CAP} of ${text.length} chars):`
-    : "Visible text:";
-  const shown = capped ? `${text.slice(0, TEXT_CAP)}…` : text;
-  return [header, ...shown.split("\n").map((line) => `  ${line}`)];
+  if (text.length <= TEXT_CAP) {
+    return ["Visible text:", ...text.split("\n").map((line) => `  ${line}`)];
+  }
+  const end = capEndAvoidingPlaceholderSplit(text, TEXT_CAP);
+  const header = `Visible text (first ${end} of ${text.length} chars):`;
+  return [header, ...`${text.slice(0, end)}…`.split("\n").map((line) => `  ${line}`)];
+}
+
+// Truncation must never split a `[redacted...]` placeholder mid-token. The
+// text is deep-redacted BEFORE capping (capping raw text could leave a
+// partial, still-decodable secret prefix that no longer matches any redaction
+// shape), so a cut landing inside a placeholder extends to its closing
+// bracket instead.
+function capEndAvoidingPlaceholderSplit(text, cap) {
+  const open = text.lastIndexOf("[redacted", cap);
+  if (open === -1) return cap;
+  const close = text.indexOf("]", open);
+  return close >= cap ? close + 1 : cap;
 }
 
 function formatElements(pageMap) {
@@ -299,8 +367,8 @@ function formatElements(pageMap) {
   return lines;
 }
 
-function formatConsole(block) {
-  if (!block) return ["Console: (not captured — settle disabled)"];
+function formatConsole(block, settle) {
+  if (!block) return [`Console: ${missingEvidenceNote(settle)}`];
   const data = redactEvidenceData(block);
   const entries = data.entries ?? [];
   const issues = data.issues ?? [];
@@ -317,8 +385,19 @@ function formatConsole(block) {
   return lines;
 }
 
-function formatNetwork(block) {
-  if (!block) return ["Network: (not captured — settle disabled)"];
+// Why the evidence is missing matters: a settle the USER disabled and a settle
+// wait that DIED are different facts, and reporting the latter as the former
+// hides a real capture failure behind an intentional-looking message.
+function missingEvidenceNote(settle) {
+  if (settle.failed) {
+    return `(settle wait failed: ${settle.label ?? "unknown"} — evidence not captured)`;
+  }
+  if (settle.attempted) return "(no evidence on the settle receipt)";
+  return "(not captured — settle disabled)";
+}
+
+function formatNetwork(block, settle) {
+  if (!block) return [`Network: ${missingEvidenceNote(settle)}`];
   const data = redactEvidenceData(block);
   const entries = data.entries ?? [];
   const failing = data.failing ?? [];

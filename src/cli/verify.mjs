@@ -264,8 +264,13 @@ function formatDetailValue(value) {
   return String(value);
 }
 
+// The file artifact store returns `ref` as an OBJECT ({ kind:"file", path,
+// ... }); string refs come from other stores and fakes. Render something a
+// human can open either way, never [object Object].
 function formatEvidenceRef(artifact) {
-  return artifact.ref ?? artifact.evidence_id ?? "(unrecorded)";
+  if (typeof artifact.ref === "string") return artifact.ref;
+  if (typeof artifact.ref?.path === "string") return artifact.ref.path;
+  return artifact.evidence_id ?? "(unrecorded)";
 }
 
 function verdict(ok) {
