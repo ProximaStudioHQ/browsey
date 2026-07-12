@@ -7,6 +7,15 @@
   "bin": {
     "browsey": "bin/browsey"
   },
+  "files": [
+    "bin",
+    "src",
+    "scripts/check.sh",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "exports": {
     ".": "./src/browsey.mjs",
     "./core": "./src/core/index.mjs",

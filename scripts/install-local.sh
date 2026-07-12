@@ -18,9 +18,6 @@ if [ "$INSTALL_ROOT" != "$ROOT" ]; then
   tar \
     --exclude='.git' \
     --exclude='node_modules' \
-    --exclude='browser-manager/local.env' \
-    --exclude='browser-manager/logs' \
-    --exclude='proxy/Caddyfile.generated' \
     -C "$ROOT" -cf - . | tar -C "$INSTALL_ROOT" -xf -
 fi
 

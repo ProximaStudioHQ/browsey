@@ -1,126 +1,55 @@
-#!/bin/zsh
+#!/usr/bin/env bash
 set -euo pipefail
-unsetopt xtrace verbose 2>/dev/null || true
-setopt typesetsilent 2>/dev/null || true
 
-SCRIPT_DIR=${0:A:h}
-STACK_ROOT=${SCRIPT_DIR:h}
-PROJECT_ROOT=${BROWSEY_PROJECT_ROOT:-$PWD}
-CONFIG_FILE=${BROWSEY_CONFIG_FILE:-}
-VERIFY_SCRIPT="$STACK_ROOT/scripts/verify-project.sh"
-ACTION_SCRIPT="$STACK_ROOT/scripts/agent-browser-project.sh"
-AUTH_SCRIPT="$STACK_ROOT/scripts/ensure-auth.sh"
-INSPECT_SCRIPT="$STACK_ROOT/scripts/browser-inspect.sh"
-VERIFY_CLI="$STACK_ROOT/src/cli/verify.mjs"
-INSPECT_CLI="$STACK_ROOT/src/cli/inspect.mjs"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STACK_ROOT="$(dirname "$SCRIPT_DIR")"
 
 usage() {
-  print "Usage:"
-  print "  browsey [--project <path>] [--config-file <path>] doctor"
-  print "  browsey [--project <path>] open [--signed-in] [--url <path-or-url>] [--viewport <desktop|mobile|WIDTHxHEIGHT>] [--reuse-session]"
-  print "  browsey [--project <path>] action <click|fill|type|press|wait-for-visible|wait-for-text|reload|snapshot|...> ..."
-  print "  browsey [--project <path>] inspect [--json]   (deprecated: salvage-only legacy)"
-  print "  browsey [--project <path>] cleanup"
-  print "  browsey [--project <path>] teardown"
-  print "  browsey verify <path-to-suite.json> [--headed] [--json]"
-  print "  browsey inspect <url> [--json] [--screenshot] [--settle <ms>]"
+  cat <<'EOF'
+Usage:
+  browsey verify <suite.json> [--headed] [--json] [--provider <name>]
+  browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
+  browsey doctor
+  browsey --help
+
+Commands:
+  verify    Run a *.suite.json verification suite (exit 0 pass / 1 fail / 2 usage).
+  inspect   One-shot page inspection: open a URL and report what is on the page.
+  doctor    Check that node and the agent-browser CLI are available.
+EOF
 }
 
-# `verify` targets a suite file, not a project — it is independent of the
-# --project/--config-file flags, so dispatch it BEFORE the project-flag parsing
-# below and pass the remaining args straight through to the Node CLI.
-if [[ "${1:-}" == "verify" ]]; then
-  shift
-  exec node "$VERIFY_CLI" "$@"
-fi
+doctor() {
+  echo "node:          $(node --version)"
+  if command -v agent-browser >/dev/null 2>&1; then
+    echo "agent-browser: $(agent-browser --version 2>&1 | head -1)"
+  else
+    echo "agent-browser: NOT FOUND on PATH" >&2
+    echo "Install it with: npm i -g agent-browser" >&2
+    exit 1
+  fi
+}
 
-# `inspect` as the FIRST argument is the new one-shot page-inspection CLI (a
-# url, not a project). The legacy project inspect (deprecated, salvage-only)
-# still lives in the dispatch below and stays reachable ONLY via
-# `browsey --project <path> inspect`.
-if [[ "${1:-}" == "inspect" ]]; then
-  shift
-  exec node "$INSPECT_CLI" "$@"
-fi
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --project|--project-root)
-      [[ $# -ge 2 ]] || { print "$1 requires a value" >&2; exit 1; }
-      PROJECT_ROOT=$2
-      shift 2
-      ;;
-    --config-file)
-      [[ $# -ge 2 ]] || { print "--config-file requires a value" >&2; exit 1; }
-      CONFIG_FILE=$2
-      shift 2
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      shift
-      break
-      ;;
-    *)
-      break
-      ;;
-  esac
-done
-
-PROJECT_ROOT=$(cd "$PROJECT_ROOT" && pwd)
-export BROWSEY_STACK_ROOT="$STACK_ROOT"
-project_args=(--project-root "$PROJECT_ROOT")
-if [[ -n "$CONFIG_FILE" ]]; then
-  project_args+=(--config-file "$CONFIG_FILE")
-fi
-
-if [[ $# -lt 1 ]]; then
-  usage
-  exit 1
-fi
-
-command=$1
-shift
+command="${1:-}"
+[[ $# -gt 0 ]] && shift || true
 
 case "$command" in
-  doctor|preflight|cleanup|teardown)
-    exec "$VERIFY_SCRIPT" "${project_args[@]}" "$command" "$@"
+  verify)
+    exec node "$STACK_ROOT/src/cli/verify.mjs" "$@"
     ;;
   inspect)
-    exec "$INSPECT_SCRIPT" "${project_args[@]}" report "$@"
+    exec node "$STACK_ROOT/src/cli/inspect.mjs" "$@"
     ;;
-  action)
-    exec "$ACTION_SCRIPT" "${project_args[@]}" "$@"
+  doctor)
+    doctor
     ;;
-  click|focus|fill|type|press|reload|wait|wait-for-visible|wait-for-gone|wait-for-text|wait-for-url|text|snapshot|eval|set|is|close|open)
-    if [[ "$command" == "open" ]]; then
-      signed_in=false
-      open_args=()
-      while [[ $# -gt 0 ]]; do
-        case "$1" in
-          --signed-in)
-            signed_in=true
-            shift
-            ;;
-          *)
-            open_args+=("$1")
-            shift
-            ;;
-        esac
-      done
-      "$VERIFY_SCRIPT" "${project_args[@]}" open "${open_args[@]}"
-      if [[ "$signed_in" == true ]]; then
-        "$AUTH_SCRIPT" "${project_args[@]}" --no-open
-      fi
-      exit 0
-    fi
-    exec "$ACTION_SCRIPT" "${project_args[@]}" "$command" "$@"
+  -h|--help|help|"")
+    usage
     ;;
   *)
-    print "Unknown browsey command: $command" >&2
-    usage
-    exit 1
+    echo "Unknown command: $command" >&2
+    echo >&2
+    usage >&2
+    exit 2
     ;;
 esac
