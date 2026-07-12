@@ -135,6 +135,13 @@ Supabase stores its session as a JWT in a `localStorage` key shaped like
   write the resulting JWT into a `storage_state` file's `localStorage`
   under `sb-<project-ref>-auth-token`, e.g.:
 
+  > The **service-role key is high-privilege** (it bypasses row-level
+  > security — full database access). Keep it in your environment/local
+  > config exactly as you already do for your backend; run the mint script
+  > locally with it. Only the resulting **test-user session** goes into the
+  > `storage_state` file — the service-role key itself must never land in a
+  > suite, a `storage_state` file, or the repo.
+
   ```json
   {
     "cookies": [],
@@ -161,3 +168,28 @@ Supabase stores its session as a JWT in a `localStorage` key shaped like
 Pick (a) when you don't yet have (or don't want to script) admin-API
 access; pick (b) once you do — it skips the UI on every run, the same way
 capture-and-reseed does for any other provider.
+
+## Handling the sensitive bits
+
+None of this asks you to do anything beyond normal secret hygiene — but be
+deliberate about three things so nothing becomes hidden debt:
+
+- **Use a test user on a dev/test instance, never production.** The whole
+  approach assumes a throwaway account with no real data. That keeps every
+  credential and session below in the "sandbox" blast radius.
+- **A `storage_state` / profile file is a live bearer token.** It holds real
+  session cookies/JWTs — anyone with the file can act as that user until it
+  expires. Keep these files out of the repo (`.gitignore` them). Captured
+  profiles already live outside your project at `~/.browsey/profiles/` by
+  default; only a `storage_state` path you choose could land in-repo, so
+  point it somewhere gitignored.
+- **Admin/service keys stay in the environment.** If you script
+  mint-and-inject, the admin key is read from your env (as it already is for
+  your backend) and never written into a suite, a `storage_state`, or the
+  repo. Only the minted test-user session travels into the artifact.
+
+Two things Browsey does for you: it stores captured sessions outside your
+repo by default, and it **redacts session values (cookies, storage, connect
+URLs) from its trace/evidence logs**, so tokens don't leak into output you
+might paste or share. Redaction is a safety net, not a licence to point it
+at production with real secrets.
