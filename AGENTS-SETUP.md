@@ -65,6 +65,16 @@ changing anything, then fix and re-run.
   gets a new suite, a reported bug gets a suite that reproduces it and then
   stays on as a regression guard.
 
+## 6. Run it in CI (optional)
+
+The same suites double as a CI gate — no rewrite. A copy-paste starting point
+for GitHub Actions lives at
+[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/main/examples/github-actions-verify.yml):
+it installs agent-browser + headless Chrome, starts your app, and runs
+`browsey verify` so the exit code gates the build. Credentials flow from GitHub
+Actions secrets → env → `${VAR}` in the suite (a missing secret fails the run
+loudly instead of logging in blank).
+
 ## Notes worth knowing up front
 
 - **Prefer `127.0.0.1` over `localhost`** in the suite `target` and any API

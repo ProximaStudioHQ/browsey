@@ -1,0 +1,69 @@
+# Sample Browsey frontend-verification workflow.
+#
+# Copy this into your OWN project at .github/workflows/verify.yml and fill in
+# the four TODOs (install browsey, start your app, the port, your secrets).
+# It starts your app, runs `browsey verify`, and the exit code gates the build:
+# a broken frontend fails the job, with the screenshot + observed facts in the log.
+#
+# Prereq in your repo: add Browsey as a dev dependency once —
+#   npm install --save-dev github:yusuf-jkhan1/browsey
+# and commit at least one suite (e.g. verify/smoke.suite.json).
+
+name: frontend-verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Installs your project deps. With Browsey in devDependencies (see prereq
+      # above), `npm ci` brings it in; `npx browsey` then resolves.
+      - name: Install dependencies
+        run: npm ci
+
+      # agent-browser is the browser driver Browsey shells out to.
+      # `--with-deps` also installs the Linux system libraries headless Chrome
+      # needs (uses apt; on some runners prefix with `sudo`).
+      - name: Install agent-browser + headless Chrome
+        run: |
+          npm i -g agent-browser
+          agent-browser install --with-deps
+
+      # Fail fast if the browser or CLI isn't ready.
+      - name: Doctor
+        run: npx browsey doctor
+
+      # TODO: start YOUR app in the background and wait until it answers.
+      # Swap the build/start commands and the port for your own. Use 127.0.0.1
+      # (not localhost) — some runners resolve localhost to IPv6 while the server
+      # binds IPv4, which makes the browser's requests fail.
+      - name: Start the app
+        run: |
+          npm run build
+          npm run start &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3000 >/dev/null && break
+            sleep 2
+          done
+
+      # Secrets flow: GitHub Actions secret -> env var -> ${VAR} in the suite.
+      # A referenced-but-unset ${VAR} fails the run loudly (exit 2) naming the
+      # variable, so a forgotten secret never runs with a blank credential.
+      # AGENT_BROWSER_ARGS=--no-sandbox is required for headless Chrome on CI.
+      - name: Verify
+        env:
+          AGENT_BROWSER_ARGS: "--no-sandbox"
+          # TODO: map your own test-user secrets (names must match your suite's ${VAR}s).
+          CLERK_TEST_EMAIL: ${{ secrets.CLERK_TEST_EMAIL }}
+          CLERK_TEST_PASSWORD: ${{ secrets.CLERK_TEST_PASSWORD }}
+        run: npx browsey verify verify/smoke.suite.json
