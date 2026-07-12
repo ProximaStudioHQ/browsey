@@ -1,15 +1,18 @@
 // Steel provider adapter. Steel is a hosted remote-browser runtime. The entire
 // agent-browser command layer (run_command, page_map, screenshots, storage_state
-// reseed, the network observer) is reused verbatim from LocalAdapter through its
-// lifecycle seam. This module supplies ONLY the remote-acquisition glue:
-//   - onAcquire: optionally provision a Steel session, then `connect`
-//     agent-browser to its CDP URL before the first command.
-//   - onRelease: release the provisioned session on stop.
+// reseed, the network observer) is reused verbatim from LocalAdapter through two
+// seams:
+//   - lifecycle.onAcquire/onRelease: provision a Steel session on start, release
+//     it on stop.
+//   - execDecorator: inject `--cdp <wss-url>` into EVERY agent-browser command.
 //
-// This is Path A of .ystack/plans/steel-provider-adapter.md, validated by the
-// CDP portability spike (2026-07-02): every command the adapter depends on
-// works identically over an agent-browser `connect` to a browser it did not
-// launch.
+// Why per-command --cdp (not a one-shot `connect`): agent-browser is a
+// client-daemon CLI and Browsey issues each command as a SEPARATE invocation. A
+// one-shot `connect` does NOT persist the remote attachment across those
+// invocations — the next `open` silently self-launches a LOCAL browser. Passing
+// `--cdp <url>` on every command makes each invocation target the Steel session.
+// Verified live 2026-07-03: egress IP resolves to Steel's cloud, not the host.
+// See .ystack/plans/steel-provider-adapter.md.
 
 import { LocalAdapter } from "../local/adapter.mjs";
 import { runShell as defaultRunShell } from "../local/exec.mjs";
@@ -17,6 +20,7 @@ import { shellQuote } from "../agent-browser-commands.mjs";
 import { createSteelClient } from "./client.mjs";
 
 const PROVIDER = "steel";
+const TRACE_PLACEHOLDER = "[steel-cdp-url]";
 
 // Steel reuses the agent-browser command layer verbatim, so its capabilities
 // mirror the local adapter's proven shape (raw command passthrough, page_map,
@@ -43,25 +47,15 @@ export function createSteelAdapter(options = {}) {
   const useProxy = options.useProxy ?? false;
   const solveCaptcha = options.solveCaptcha ?? false;
   const apiTimeout = options.apiTimeout;
-  // An explicit session is required to pass proxy/captcha options; otherwise the
-  // bare connect URL lets Steel auto-provision and auto-release.
-  const explicitSession = useProxy || solveCaptcha || options.explicitSession === true;
 
   const lifecycle = {
-    async onAcquire({ session, runCommand }) {
-      let sessionId = null;
-      if (explicitSession) {
-        const created = await client.createSession({ useProxy, solveCaptcha, apiTimeout });
-        sessionId = created.id;
-        session.steel_session_id = sessionId;
-      }
-      const url = client.connectUrl(sessionId);
-      // The URL carries the API key — pass a redaction placeholder as the trace
-      // string so the secret never reaches the trace log (structural redaction,
-      // matching the observer-inject / cookies-set call sites).
-      await runCommand(`agent-browser connect ${shellQuote(url)}`, {
-        trace: "agent-browser connect [steel-cdp-url]",
-      });
+    // Always provision an explicit session (the free tier allows plain sessions;
+    // useProxy/solveCaptcha add residential egress / captcha solving) and stash
+    // its CDP URL so every command can target it.
+    async onAcquire({ session }) {
+      const created = await client.createSession({ useProxy, solveCaptcha, apiTimeout });
+      session.steel_session_id = created.id;
+      session.steel_cdp_url = client.connectUrl(created.id);
     },
 
     async onRelease({ session }) {
@@ -75,10 +69,25 @@ export function createSteelAdapter(options = {}) {
     },
   };
 
+  // Insert `--cdp <url>` after every `agent-browser` token. The exec form carries
+  // the real (API-key-bearing) URL; the trace form carries a redaction
+  // placeholder so the secret never reaches the trace log.
+  const execDecorator = (session, code) => {
+    const url = session.steel_cdp_url;
+    if (!url) return { exec: code, trace: code };
+    const execInject = `agent-browser --cdp ${shellQuote(url)} `;
+    const traceInject = `agent-browser --cdp ${shellQuote(TRACE_PLACEHOLDER)} `;
+    return {
+      exec: code.split("agent-browser ").join(execInject),
+      trace: code.split("agent-browser ").join(traceInject),
+    };
+  };
+
   return new LocalAdapter({
     name: PROVIDER,
     capabilities: STEEL_CAPABILITIES,
     lifecycle,
+    execDecorator,
     runShell: options.runShell ?? defaultRunShell,
   });
 }

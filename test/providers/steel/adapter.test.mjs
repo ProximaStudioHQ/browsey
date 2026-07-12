@@ -9,17 +9,15 @@ function ids() {
 }
 
 // Fake Steel client: records create/release/connectUrl calls, never touches the
-// network. The connect URL carries a stand-in secret so tests can prove it does
-// NOT reach the recorded trace command.
+// network. connectUrl returns a URL carrying a stand-in secret so tests can prove
+// the API key reaches the shell (for execution) but NOT the trace.
 function fakeClient({ id = "sess_test" } = {}) {
   const calls = { create: [], release: [], connect: [] };
   return {
     calls,
     connectUrl(sessionId) {
       calls.connect.push(sessionId ?? null);
-      return sessionId
-        ? `wss://connect.steel.dev/?apiKey=SECRET_KEY&sessionId=${sessionId}`
-        : "wss://connect.steel.dev/?apiKey=SECRET_KEY";
+      return `wss://connect.steel.dev/?apiKey=SECRET_KEY&sessionId=${sessionId}`;
     },
     async createSession(body) {
       calls.create.push(body);
@@ -33,7 +31,7 @@ function fakeClient({ id = "sess_test" } = {}) {
 }
 
 // Fake shell that records every command string and answers success. Enough for
-// start_session (connect -> open -> observer inject) and stop_session (close).
+// start_session (open + observer inject) and stop_session (close).
 function fakeShell() {
   const commands = [];
   const runShell = async (code) => {
@@ -46,12 +44,8 @@ function fakeShell() {
   return { commands, runShell };
 }
 
-function firstIndex(commands, needle) {
-  return commands.findIndex((c) => c.includes(needle));
-}
-
-test("start_session connects to the CDP URL BEFORE the first open (bare, no proxy)", async () => {
-  const client = fakeClient();
+test("start_session provisions a Steel session and injects --cdp into every command", async () => {
+  const client = fakeClient({ id: "sess_a" });
   const shell = fakeShell();
   const adapter = createSteelAdapter({ client, runShell: shell.runShell });
 
@@ -59,19 +53,20 @@ test("start_session connects to the CDP URL BEFORE the first open (bare, no prox
   assert.equal(receipt.ok, true);
   assert.equal(adapter.name, "steel");
 
-  // Commands are shell-quoted per argument: `agent-browser 'open' 'https://…'`.
-  const connectAt = firstIndex(shell.commands, "agent-browser connect");
-  const openAt = firstIndex(shell.commands, "'open'");
-  assert.ok(connectAt >= 0, "connect command was issued");
-  assert.ok(openAt >= 0, "open command was issued");
-  assert.ok(connectAt < openAt, "connect precedes open");
+  // A session is always created on start; connectUrl scoped to it.
+  assert.equal(client.calls.create.length, 1);
+  assert.deepEqual(client.calls.connect, ["sess_a"]);
 
-  // Bare path: no explicit session created, connectUrl called with no sessionId.
-  assert.equal(client.calls.create.length, 0);
-  assert.deepEqual(client.calls.connect, [null]);
+  // Every agent-browser command carries --cdp with the session's CDP URL.
+  const agentCmds = shell.commands.filter((c) => c.includes("agent-browser"));
+  assert.ok(agentCmds.length > 0, "issued agent-browser commands");
+  for (const c of agentCmds) {
+    assert.ok(c.includes("--cdp"), `command carries --cdp: ${c.slice(0, 60)}`);
+  }
+  assert.ok(shell.commands.some((c) => c.includes("'open'")), "open command present");
 });
 
-test("start_session provisions an explicit session when useProxy is set", async () => {
+test("useProxy is forwarded to createSession", async () => {
   const client = fakeClient({ id: "sess_proxy" });
   const shell = fakeShell();
   const adapter = createSteelAdapter({ client, runShell: shell.runShell, useProxy: true });
@@ -80,14 +75,9 @@ test("start_session provisions an explicit session when useProxy is set", async 
 
   assert.equal(client.calls.create.length, 1);
   assert.equal(client.calls.create[0].useProxy, true);
-  assert.deepEqual(client.calls.connect, ["sess_proxy"]);
 });
 
-test("the connect URL (with its secret) never appears in a recorded command string beyond the shell", async () => {
-  // The shell legitimately receives the real URL (it must, to run). What must be
-  // redacted is the TRACE. We assert the trace path indirectly: the adapter uses
-  // a fixed placeholder as the trace command, so capture the trace via a context
-  // sink and confirm the secret is absent.
+test("the CDP URL's API key reaches the shell (for execution) but NOT the trace", async () => {
   const client = fakeClient();
   const shell = fakeShell();
   const adapter = createSteelAdapter({ client, runShell: shell.runShell });
@@ -103,17 +93,18 @@ test("the connect URL (with its secret) never appears in a recorded command stri
   };
   await adapter.start_session({ url: "https://example.com" }, context);
 
-  // The shell DID receive the secret-bearing URL (execution correctness).
-  assert.ok(shell.commands.some((c) => c.includes("SECRET_KEY")), "shell ran the real connect URL");
-  // No trace event's serialized form leaks the secret.
+  // Execution: the real API-key-bearing URL is in the shell commands.
+  assert.ok(shell.commands.some((c) => c.includes("SECRET_KEY")), "shell ran the real CDP URL");
+  // Trace: the secret is replaced by the placeholder — it must never be recorded.
   const serialized = JSON.stringify(traced);
   assert.equal(serialized.includes("SECRET_KEY"), false, "secret must not reach the trace");
+  assert.ok(serialized.includes("[steel-cdp-url]"), "trace shows the redaction placeholder");
 });
 
-test("stop_session releases an explicitly-provisioned session", async () => {
+test("stop_session releases the provisioned session", async () => {
   const client = fakeClient({ id: "sess_rel" });
   const shell = fakeShell();
-  const adapter = createSteelAdapter({ client, runShell: shell.runShell, useProxy: true });
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
 
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
   await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
@@ -121,26 +112,13 @@ test("stop_session releases an explicitly-provisioned session", async () => {
   assert.deepEqual(client.calls.release, ["sess_rel"]);
 });
 
-test("stop_session does not call release for a bare (auto-managed) session", async () => {
-  const client = fakeClient();
-  const shell = fakeShell();
-  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
-
-  const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
-  await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
-
-  assert.equal(client.calls.release.length, 0);
-});
-
 test("steel adapter mirrors the local capability shape plus proxy/captcha flags", () => {
   const adapter = createSteelAdapter({ client: fakeClient() });
   const caps = adapter.capabilities();
-  // Same command layer as local -> same command/page_map/prompt shape.
   assert.equal(caps.command, "raw_passthrough");
   assert.equal(caps.page_map, true);
   assert.equal(caps.session_prompt, false);
   assert.equal(caps.sessionless_prompt, false);
-  // Steel-specific provider flags.
   assert.equal(caps.residential_proxy, true);
   assert.equal(caps.captcha_solving, true);
 });

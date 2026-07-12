@@ -71,6 +71,7 @@ export class LocalAdapter {
   #runShell;
   #capabilities;
   #lifecycle;
+  #execDecorator;
   #sessions = new Map();
 
   constructor(options = {}) {
@@ -81,10 +82,16 @@ export class LocalAdapter {
     this.#capabilities = options.capabilities ?? LOCAL_LIFECYCLE_CAPABILITIES;
     // Optional browser-acquisition lifecycle. Default (local) self-launches
     // Chromium on the first `open` and needs neither hook. A remote runtime
-    // (e.g. Steel) injects onAcquire — provision + `connect` to a CDP URL before
-    // any command runs — and onRelease — tear the remote session down on stop.
-    // Housing the seam here lets the whole proven command layer be shared.
+    // (e.g. Steel) injects onAcquire — provision the remote session on start —
+    // and onRelease — tear it down on stop.
     this.#lifecycle = options.lifecycle ?? null;
+    // Optional per-command decorator: (session, code) => { exec, trace }. A
+    // remote runtime uses it to inject its CDP target (e.g. `--cdp <wss-url>`)
+    // into EVERY agent-browser invocation — the per-invocation shell model means
+    // there is no persistent connection to hold, so each command must carry it.
+    // `exec` is run; `trace` is the redacted form recorded to the trace log (the
+    // CDP URL carries an API key and must never be traced). Default: identity.
+    this.#execDecorator = options.execDecorator ?? null;
   }
 
   capabilities() {
@@ -449,10 +456,18 @@ export class LocalAdapter {
   // payload bytes NEVER reach the trace log — redaction is structural, not a
   // regex over an already shell-quoted blob.
   async #execRaw(session, code, timeoutMs, context, traceCommand = code) {
-    const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${code}`;
+    // A remote runtime decorates every command with its CDP target. `exec` is
+    // what runs; `trace` is the API-key-free form. When a call-site supplied its
+    // own redaction placeholder (traceCommand !== code), keep it — the decorated
+    // `trace` is only used for the default (no explicit placeholder) case.
+    const hadExplicitTrace = traceCommand !== code;
+    const { exec, trace } = this.#execDecorator
+      ? this.#execDecorator(session, code)
+      : { exec: code, trace: code };
+    const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${exec}`;
     const raw = await this.#runShell(prefixed, { timeout_ms: timeoutMs });
     const output = normalizeExecuteOutput(raw);
-    await recordProviderCall(context, traceCommand, output);
+    await recordProviderCall(context, hadExplicitTrace ? traceCommand : trace, output);
     return output;
   }
 
