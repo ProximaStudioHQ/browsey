@@ -10,6 +10,7 @@
   "files": [
     "bin",
     "src",
+    "skills",
     "scripts/check.sh",
     "README.md"
   ],
