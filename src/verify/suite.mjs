@@ -19,6 +19,8 @@
 // Assertion sugar: a bare string (zero-arg kind) or a single-key map
 //   { kind: {args} }, mirroring the runtime postcondition object.
 
+import process from "node:process";
+
 import { ASSERTION_KINDS, isAssertionKind } from "./assertions.mjs";
 
 const RESERVED_STEP_KEYS = new Set(["expect"]);
@@ -39,16 +41,66 @@ const PRIMARY_ARG_FIELD = Object.freeze({
   no_failed_requests: "ignore",
 });
 
-export function parseSuite(obj) {
-  if (!isPlainObject(obj)) {
+// Matches `${VAR}` (interpolate) and `$${VAR}` (escape -> literal `${VAR}`,
+// env untouched). The optional inner `\$` distinguishes the two: present ->
+// escape, absent -> interpolate.
+const ENV_REF_PATTERN = /\$(\$?)\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+// Env-var interpolation runs before any suite validation, over the RAW parsed
+// JSON, so every string anywhere in the tree (target, session, step argv,
+// assertion args, ...) is covered uniformly. Missing vars are collected
+// across the WHOLE tree and reported together — never substituted silently,
+// since a blank credential in CI is the exact failure this guards against.
+export function interpolateEnv(value, env) {
+  const missing = new Set();
+  const result = interpolateValue(value, env, missing);
+  if (missing.size > 0) {
+    throw new SuiteError(
+      `Suite references undefined environment variable(s): ${[...missing].join(", ")}`,
+    );
+  }
+  return result;
+}
+
+function interpolateValue(value, env, missing) {
+  if (typeof value === "string") return interpolateString(value, env, missing);
+  if (Array.isArray(value)) return value.map((item) => interpolateValue(item, env, missing));
+  if (isPlainObject(value)) {
+    const result = {};
+    for (const [key, val] of Object.entries(value)) {
+      result[key] = interpolateValue(val, env, missing);
+    }
+    return result;
+  }
+  return value; // numbers, booleans, null, undefined pass through untouched
+}
+
+function interpolateString(str, env, missing) {
+  return str.replace(ENV_REF_PATTERN, (match, escape, varName) => {
+    if (escape === "$") return `\${${varName}}`;
+    if (env[varName] === undefined) {
+      missing.add(varName);
+      return match;
+    }
+    return env[varName];
+  });
+}
+
+export function parseSuite(obj, { env = process.env } = {}) {
+  const interpolated = interpolateEnv(obj, env);
+
+  if (!isPlainObject(interpolated)) {
     throw new SuiteError("Suite must be a plain object.");
   }
 
-  const suite = typeof obj.suite === "string" && obj.suite.trim() !== "" ? obj.suite.trim() : null;
-  const target = parseTarget(obj.target);
-  const session = parseSession(obj.session);
-  const runChecks = parseExpect(obj.expect, "suite-level expect");
-  const steps = parseSteps(obj.steps);
+  const suite =
+    typeof interpolated.suite === "string" && interpolated.suite.trim() !== ""
+      ? interpolated.suite.trim()
+      : null;
+  const target = parseTarget(interpolated.target);
+  const session = parseSession(interpolated.session);
+  const runChecks = parseExpect(interpolated.expect, "suite-level expect");
+  const steps = parseSteps(interpolated.steps);
 
   return { suite, target, session, runChecks, steps };
 }

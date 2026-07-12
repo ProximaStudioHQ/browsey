@@ -86,6 +86,18 @@ command actually run is `#sel value` — broken.
 { "command": ["fill", "#sel", "value"] }
 ```
 
+**Environment variables.** Any string value in the suite may reference
+`${VAR}` to pull from the environment at parse time — the standard way to
+keep credentials out of the committed JSON:
+
+```json
+{ "command": ["fill", "#password-field", "${APP_TEST_PASSWORD}"] }
+```
+
+A `${VAR}` referencing a variable that isn't set is a parse error (exit 2)
+naming the missing variable — it never silently runs with a blank value. Use
+`$${VAR}` for a literal `${VAR}` that should not be interpolated.
+
 Full annotated examples: [references/examples.md](references/examples.md).
 
 ## Assertion vocabulary (closed by design)

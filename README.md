@@ -89,3 +89,18 @@ Do **not** use the `{ "fill": ["#email", "value"] }` sugar for multi-arg
 commands: an array value is passed through as raw argv, so the verb key name is
 dropped and the command loses its verb. The `{ verb: "value" }` string sugar is
 only correct for single-argument commands (e.g. `{ "open": "https://…" }`).
+
+### Environment variables
+
+Any string value anywhere in a suite may reference an environment variable
+with `${VAR}` — handy for keeping credentials and per-environment config out
+of the committed JSON:
+
+```json
+{ "command": ["fill", "#password-field", "${APP_TEST_PASSWORD}"] }
+```
+
+`${VAR}` is replaced with `process.env.VAR` at parse time; a suite referencing
+a variable that isn't set **fails fast** (exit 2) naming the missing
+variable(s), rather than silently running with a blank value. Write `$${VAR}`
+to emit a literal `${VAR}` without interpolating it.

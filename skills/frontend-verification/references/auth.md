@@ -93,8 +93,8 @@ instance) sign-in has no bot-protection challenge to defeat.
     {
       "run": ["find", "text", "Sign in", "click"]
     },
-    { "command": ["fill", "#identifier-field", "your-test-user@example.com"] },
-    { "command": ["fill", "#password-field", "YOUR_TEST_USER_PASSWORD"] },
+    { "command": ["fill", "#identifier-field", "${CLERK_TEST_EMAIL}"] },
+    { "command": ["fill", "#password-field", "${CLERK_TEST_PASSWORD}"] },
     {
       "click": "button.cl-formButtonPrimary",
       "expect": { "url_contains": "/dashboard" }
@@ -114,8 +114,16 @@ instance) sign-in has no bot-protection challenge to defeat.
 - The final `click` step uses the plain string-sugar form (`"click":
   "<selector>"` → `["click", "<selector>"]`) since `button.cl-formButtonPrimary`
   is itself a stable selector and needs no `find`.
-- Never hardcode a real password into a committed suite file; treat suite
-  files carrying credentials like any other secret-bearing config.
+- **Never hardcode a real credential into a committed suite file.** Reference
+  it via `${VAR}` (e.g. `${CLERK_TEST_EMAIL}`, `${CLERK_TEST_PASSWORD}`
+  above) and provide the value through the environment instead — this is
+  what makes the suite CI-ready: put the value in your CI secret store,
+  export it as an env var for the job, and the suite references it by name.
+  A `${VAR}` left unset is a parse error (exit 2) naming the missing
+  variable, so a forgotten secret fails the run loudly instead of executing
+  with a blank credential. Locally, export the same variables in your shell
+  (or an untracked `.env` you load yourself) before running `browsey
+  verify`.
 
 ## Worked example: Supabase (mint-and-inject)
 
