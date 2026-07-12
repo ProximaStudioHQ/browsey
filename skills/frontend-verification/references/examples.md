@@ -2,8 +2,8 @@
 
 Both examples below are schema-valid against `src/verify/suite.mjs` and use
 only step/assertion forms confirmed in the codebase (`test/verify/suite.test.mjs`,
-`src/cli/inspect.mjs`). A Clerk login example lives separately in
-[clerk-auth.md](clerk-auth.md).
+`src/cli/inspect.mjs`). Auth login examples (Clerk, Supabase) live separately
+in [auth.md](auth.md).
 
 ## 1. Anonymous smoke check
 

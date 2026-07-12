@@ -20,6 +20,26 @@ against a real browser.
 - The app under test must already be **running locally** at the target URL.
   Browsey does not start your dev server for you.
 
+## Using it well
+
+Suites are durable artifacts, not throwaway scratch files: check them into
+the repo (e.g. `verify/*.suite.json`), one suite per meaningful flow
+(sign-in, a form, a dashboard page). The loop is: edit code → `browsey
+verify <suite>` → green means proceed, red means read the screenshot and
+the observed facts in the failure output and fix — no human round-trip
+required to know what broke or why.
+
+Grow the suite library by real need. A new flow gets a new suite. A
+reported bug gets a suite that reproduces it — write the suite first, watch
+it fail against the bug, fix the bug, watch it turn green, then keep the
+suite as a permanent regression guard for that bug.
+
+The watched checks (`no_console_errors`, `no_failed_requests`) give every
+suite a free "nothing exploded" baseline for the whole run. Layer targeted
+`text_visible`/`visible` assertions on top for the specific behavior you
+changed — the baseline catches the unexpected, the targeted assertions
+confirm the expected.
+
 ## How
 
 1. Write a suite file, e.g. `my-change.suite.json`.
@@ -55,11 +75,12 @@ Each entry in `steps` is an object with **exactly one verb key** (e.g. `open`,
   (zero-arg kind, e.g. `"no_console_errors"`) or a single-key map
   (e.g. `{ "url_contains": "/dashboard" }`).
 
-**Footgun — multi-arg commands.** `{ "fill": ["#sel", "value"] }` does **not**
-mean "fill `#sel` with `value`". Because an array value is raw argv
-passthrough, the verb `fill` is silently dropped and the command actually run
-is `#sel value` — broken. For any command that needs more than one argument,
-use the `command` key instead, whose array value already includes the verb:
+**Multi-arg commands.** For any command that needs more than one argument
+(e.g. `fill`, which takes a selector and a value), use the `command` key
+instead, whose array value already includes the verb — `{ "fill": ["#sel",
+"value"] }` does **not** mean "fill `#sel` with `value`": because an array
+value is raw argv passthrough, the verb `fill` is silently dropped and the
+command actually run is `#sel value` — broken.
 
 ```json
 { "command": ["fill", "#sel", "value"] }
@@ -130,27 +151,40 @@ answer "what was actually on the page" without you re-running anything.
 
 ## Auth
 
-Browsey's only auth *mechanism* is session reuse: a suite's `session` field
-carries either `profile_key` (named browser profile) or `storage_state` (a
-saved storage-state file) — vendor-agnostic, the suite doesn't know or care
-what auth provider sits behind the login. **Login-in-suite** (driving the
-actual login form as ordinary steps) is the more reliable pattern when the
-target uses Clerk. See the full recipe and a complete login suite:
-[references/clerk-auth.md](references/clerk-auth.md).
+Auth is a solve-it-once-then-it's-a-repeatable-script problem. Browsey's
+only auth *mechanism* is session reuse under a key: a suite's `session`
+field carries either `profile_key` (named browser profile) or
+`storage_state` (a saved storage-state file) — vendor-agnostic, the suite
+doesn't know or care what auth provider sits behind the login. Work out the
+login path for your stack ONCE, then reuse it forever with one of three
+patterns:
 
-## Footguns
+- **Login-in-suite** — drive the real login form as ordinary steps.
+- **Capture-and-reseed** — log in once, save the resulting `storage_state`
+  under a `profile_key`, and reuse it across runs.
+- **Programmatic mint-and-inject** — for token-based auth, mint a session
+  for a test user via the provider's admin API and inject it straight into
+  a `storage_state` file, no UI required.
 
-- **`{ "fill": [...] }` sugar drops the verb.** Use `{ "command": [...] }`
-  for any multi-arg command (see above).
-- **Wait/settle has a hard ceiling.** agent-browser's daemon gives up on
-  `wait` calls around **≥30s**; stay comfortably under that — **25000ms is
-  the safe ceiling** used elsewhere in Browsey. If a page genuinely needs
-  longer, use multiple `wait-for-*` steps rather than one long wait.
-- **`--provider steel` is remote, not local.** Steel runs the browser in
-  Steel's own cloud, so it can only reach **public** sites — it cannot see
-  `localhost`. For verifying a local dev server, always use the default
-  `local` provider; never pass `--provider steel` for local app verification.
-- **Session is XOR.** A suite with both `profile_key` and `storage_state`
-  (or neither) is rejected at parse time (exit 2), not silently coerced.
-- **One verb per step.** A step object may have exactly one verb key besides
-  `expect` — anything else is a parse-time error (exit 2), not a warning.
+See the full principle plus worked Clerk and Supabase examples:
+[references/auth.md](references/auth.md).
+
+## Practical tips
+
+- **Use the `{ "command": [...] }` form for multi-arg commands.** `{ "fill":
+  [...] }` sugar drops the verb (see above) — `command` always carries the
+  full argv including the verb, so it's the reliable form whenever a step
+  needs more than one argument.
+- **Keep waits under 25s.** agent-browser's daemon gives up on `wait` calls
+  around **≥30s**, so **25000ms is the safe ceiling** used elsewhere in
+  Browsey. If a page genuinely needs longer, chain multiple `wait-for-*`
+  steps rather than one long wait.
+- **For local apps, use the default `local` provider.** It drives local
+  Chromium and can reach `localhost`. `--provider steel` drives a remote
+  Steel cloud session — reach for it only when the target is a public site.
+- **`session` takes exactly one of `profile_key` or `storage_state`.**
+  Supplying both (or neither) is caught at parse time (exit 2), so a typo'd
+  session block fails fast rather than silently coercing.
+- **One verb per step.** A step object carries exactly one verb key besides
+  `expect`; the parser catches anything else at parse time (exit 2), not a
+  warning.
