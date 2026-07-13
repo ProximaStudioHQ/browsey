@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { runDoctorCli } from "../../src/cli/doctor.mjs";
+
+function capture() {
+  const out = [];
+  const err = [];
+  return {
+    stdout: (value) => out.push(value),
+    stderr: (value) => err.push(value),
+    out: () => out.join(""),
+    err: () => err.join(""),
+  };
+}
+
+test("doctor fails with the browser launch stderr when agent-browser cannot launch Chrome", async () => {
+  const cap = capture();
+  const calls = [];
+  const run = async (_command, args) => {
+    calls.push(args);
+    if (args[0] === "--version") {
+      return { stdout: "agent-browser 0.31.1\n", stderr: "", exit_code: 0, killed: false };
+    }
+    if (args[0] === "open") {
+      return {
+        stdout: "",
+        stderr: "Auto-launch failed: Chrome not found. Checked browser cache.",
+        exit_code: 1,
+        killed: false,
+      };
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+
+  const code = await runDoctorCli({
+    ...cap,
+    run,
+    platform: "linux",
+    arch: "arm64",
+    resolveEnvironment: async ({ env }) => ({
+      env,
+      source: "agent-browser",
+      executable_path: null,
+      error: null,
+    }),
+  });
+
+  assert.equal(code, 1);
+  assert.match(cap.out(), /agent-browser 0\.31\.1/);
+  assert.match(cap.err(), /Chrome not found/);
+  assert.match(cap.err(), /playwright-core install chromium/);
+  assert.ok(calls.some((args) => args[0] === "close"), "partial launch was cleaned up");
+});
+
+test("doctor reports the resolved Playwright browser after a successful launch probe", async () => {
+  const cap = capture();
+  const calls = [];
+  const run = async (_command, args, options) => {
+    calls.push({ args, options });
+    return {
+      stdout: args[0] === "--version" ? "agent-browser 0.31.1\n" : "",
+      stderr: "",
+      exit_code: 0,
+      killed: false,
+    };
+  };
+
+  const code = await runDoctorCli({
+    ...cap,
+    run,
+    resolveEnvironment: async ({ env }) => ({
+      env: { ...env, AGENT_BROWSER_EXECUTABLE_PATH: "/cache/chromium" },
+      source: "playwright",
+      executable_path: "/cache/chromium",
+      error: null,
+    }),
+  });
+
+  assert.equal(code, 0);
+  assert.match(cap.out(), /browser:\s+ok - Playwright Chromium/);
+  const open = calls.find((call) => call.args[0] === "open");
+  assert.equal(open.options.env.AGENT_BROWSER_EXECUTABLE_PATH, "/cache/chromium");
+});

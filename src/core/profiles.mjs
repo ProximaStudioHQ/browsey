@@ -11,6 +11,7 @@
 // is Playwright's storage_state: { cookies: [...], origins: [...] }.
 
 import {
+  chmod,
   mkdir,
   readFile,
   writeFile,
@@ -30,8 +31,14 @@ export async function writeProfile(context = {}, profileKey, state) {
   }
 
   const filePath = profileFilePath(context, profileKey);
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, `${JSON.stringify(state ?? emptyStorageState(), null, 2)}\n`, "utf8");
+  const directory = path.dirname(filePath);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
+  await writeFile(filePath, `${JSON.stringify(state ?? emptyStorageState(), null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  await chmod(filePath, 0o600);
   return { kind: "file", path: filePath, profile_key: profileKey };
 }
 

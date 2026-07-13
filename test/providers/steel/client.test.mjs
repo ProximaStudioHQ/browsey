@@ -81,6 +81,18 @@ test("releaseSession POSTs to the release endpoint and returns ok", async () => 
   assert.equal(calls[0].init.method, "POST");
 });
 
+test("Steel requests have a bounded network timeout", async () => {
+  const fetchImpl = async (_url, init) => new Promise((resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl, requestTimeoutMs: 10 });
+
+  await assert.rejects(
+    () => client.createSession(),
+    (error) => error instanceof SteelClientError && /timed out after 10ms/.test(error.message),
+  );
+});
+
 test("createSteelClient requires an apiKey", () => {
   assert.throws(() => createSteelClient({ fetch: async () => jsonResponse({}) }), /apiKey/);
 });

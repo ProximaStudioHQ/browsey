@@ -26,6 +26,9 @@ function createFakeClient(options = {}) {
           session_id: options.startSessionId ?? null,
           label: LABEL.NAVIGATION_FAILED,
           error: { label: LABEL.NAVIGATION_FAILED, message: "Local navigation failed." },
+          output: options.startStderr
+            ? { stdout: "", stderr: options.startStderr, exit_code: 1, killed: false }
+            : undefined,
         };
       }
       if (options.startWithoutSessionId) {
@@ -43,6 +46,26 @@ function createFakeClient(options = {}) {
     async run_command(input) {
       calls.push(["run_command", input]);
       if (input.command[0] === "screenshot") {
+        if (options.throwScreenshot) {
+          throw new Error("screenshot transport disconnected");
+        }
+        if (options.failScreenshot) {
+          return {
+            ok: false,
+            operation: "run_command",
+            provider: "fake",
+            session_id: input.session_id,
+            current_url: finalUrl,
+            label: LABEL.ACTION_FAILED,
+            error: { label: LABEL.ACTION_FAILED, message: "Screenshot command failed." },
+            output: {
+              stdout: "[screenshot-output:0]",
+              stderr: "browser screenshot process exited 1",
+              exit_code: 1,
+              killed: false,
+            },
+          };
+        }
         return {
           ok: true,
           operation: "run_command",
@@ -50,7 +73,7 @@ function createFakeClient(options = {}) {
           session_id: input.session_id,
           current_url: finalUrl,
           label: LABEL.TASK_SUCCEEDED,
-          evidence: {
+          evidence: options.missingScreenshotEvidence ? {} : {
             screenshot: options.screenshotArtifact ?? {
               evidence_id: "bev_shot",
               kind: "screenshot",
@@ -210,7 +233,11 @@ test("inspect CLI: console errors + failing requests are printed as facts and st
 });
 
 test("inspect CLI: start_session failure -> exit 1, clear stderr, stop_session still attempted (session id known)", async () => {
-  const client = createFakeClient({ failStart: true, startSessionId: "bsn_dead" });
+  const client = createFakeClient({
+    failStart: true,
+    startSessionId: "bsn_dead",
+    startStderr: "Auto-launch failed: Chrome not found.",
+  });
   const cap = createCapture();
   const code = await runInspectCli(["https://app.test/"], {
     createClient: () => client,
@@ -221,6 +248,7 @@ test("inspect CLI: start_session failure -> exit 1, clear stderr, stop_session s
   assert.equal(code, 1);
   assert.match(cap.errText(), /Inspection failed/i, "clear failure line on stderr");
   assert.match(cap.errText(), /navigation failed/i, "receipt error message surfaced");
+  assert.match(cap.errText(), /Chrome not found/, "browser stderr surfaced");
   const stops = callsOf(client, "stop_session");
   assert.equal(stops.length, 1, "stop_session attempted for the known session id");
   assert.equal(stops[0][1].session_id, "bsn_dead");
@@ -339,6 +367,51 @@ test("inspect CLI: --screenshot with a file-store object ref prints the file pat
   const out = cap.outText();
   assert.match(out, /\/home\/u\/\.browsey\/evidence\/bev_shot\.png/, "file path printed");
   assert.ok(!out.includes("[object Object]"), "no stringified object in the report");
+});
+
+test("inspect CLI: an explicitly requested screenshot failure is surfaced and exits 1", async () => {
+  const client = createFakeClient({ failScreenshot: true });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--screenshot"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.equal(cap.outText(), "", "no successful inspection is printed");
+  assert.match(cap.errText(), /could not capture screenshot/i);
+  assert.match(cap.errText(), /Screenshot command failed/);
+  assert.match(cap.errText(), /screenshot process exited 1/);
+  assert.equal(callsOf(client, "stop_session").length, 1, "session is still stopped");
+});
+
+test("inspect CLI: ok screenshot receipt without evidence is a visible contract failure", async () => {
+  const client = createFakeClient({ missingScreenshotEvidence: true });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--screenshot"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.match(cap.errText(), /returned ok but no screenshot evidence/i);
+  assert.equal(callsOf(client, "stop_session").length, 1, "session is still stopped");
+});
+
+test("inspect CLI: screenshot transport errors are surfaced instead of becoming null", async () => {
+  const client = createFakeClient({ throwScreenshot: true });
+  const cap = createCapture();
+  const code = await runInspectCli(["https://app.test/", "--screenshot"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.match(cap.errText(), /screenshot transport disconnected/i);
+  assert.equal(callsOf(client, "stop_session").length, 1, "session is still stopped");
 });
 
 test("inspect CLI: no --screenshot -> no screenshot command issued", async () => {
@@ -615,7 +688,7 @@ test("inspect CLI: visible text is capped (~500 chars) and elements capped at 40
   assert.equal(code, 0);
   const out = cap.outText();
   assert.match(out, /first 500 of \d+ chars/, "text cap disclosed");
-  assert.match(out, /Elements \(40 of 55\)/, "element cap disclosed");
+  assert.match(out, /Actionable elements \(40 of 55\)/, "element cap disclosed");
   assert.match(out, /15 more/, "truncation note names the hidden count");
   assert.ok(!out.includes("Item 41"), "elements past the cap are not printed");
 });

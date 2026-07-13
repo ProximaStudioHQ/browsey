@@ -44,6 +44,18 @@ function fakeShell() {
   return { commands, runShell };
 }
 
+function failingOpenShell() {
+  const shell = fakeShell();
+  const runShell = async (code) => {
+    shell.commands.push(code);
+    if (code.includes("'open'")) {
+      return { stdout: "", stderr: "navigation failed", exit_code: 1, killed: false };
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  return { commands: shell.commands, runShell };
+}
+
 test("start_session provisions a Steel session and injects --cdp into every command", async () => {
   const client = fakeClient({ id: "sess_a" });
   const shell = fakeShell();
@@ -110,6 +122,20 @@ test("stop_session releases the provisioned session", async () => {
   await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
 
   assert.deepEqual(client.calls.release, ["sess_rel"]);
+});
+
+test("failed Steel startup releases the provisioned remote session", async () => {
+  const client = fakeClient({ id: "sess_failed" });
+  const shell = failingOpenShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.deepEqual(client.calls.release, ["sess_failed"]);
 });
 
 test("steel adapter mirrors the local capability shape plus proxy/captcha flags", () => {

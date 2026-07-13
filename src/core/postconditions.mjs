@@ -45,27 +45,27 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
       );
     }
     case "visible": {
-      const element = findElement(after, condition.target);
-      const ok = Boolean(element && element.visible !== false);
+      const observation = findObservation(after, condition.target);
+      const ok = Boolean(observation && observation.visible !== false);
       return result(
         kind,
         ok,
         `Expected target to be visible: ${condition.target}`,
         ok
           ? { target: condition.target }
-          : { target: condition.target, observed_elements: observedElements(after) },
+          : { target: condition.target, ...observedTargetFacts(after) },
       );
     }
     case "gone": {
-      const element = findElement(after, condition.target);
-      const ok = !element || element.visible === false;
+      const observation = findObservation(after, condition.target);
+      const ok = !observation || observation.visible === false;
       return result(
         kind,
         ok,
         `Expected target to be gone: ${condition.target}`,
         ok
           ? { target: condition.target }
-          : { target: condition.target, observed_elements: observedElements(after) },
+          : { target: condition.target, ...observedTargetFacts(after) },
       );
     }
     case "value_equals": {
@@ -171,7 +171,30 @@ function collectText(state, elementFields) {
     }
   }
 
+  for (const item of pageMapContent(state)) {
+    for (const field of ["role", "text"]) {
+      if (hasText(item[field])) chunks.push(item[field]);
+    }
+  }
+
   return chunks.join("\n");
+}
+
+function findObservation(state, target) {
+  return findElement(state, target) ?? findContent(state, target);
+}
+
+function findContent(state, target) {
+  const terms = targetTerms(target);
+  if (terms.length === 0) return null;
+
+  return pageMapContent(state).find((item) => {
+    const haystack = [item.ref, item.role, item.text]
+      .filter(hasText)
+      .map(normalize)
+      .join(" ");
+    return terms.some((term) => haystack.includes(term));
+  }) ?? null;
 }
 
 function findElement(state, target) {
@@ -200,6 +223,11 @@ function pageMapElements(state) {
   return Array.isArray(elements) ? elements : [];
 }
 
+function pageMapContent(state) {
+  const content = state.page_map?.content;
+  return Array.isArray(content) ? content : [];
+}
+
 // What IS on the page, for a failed element assertion: a capped {ref, role,
 // label} listing so the caller can see the candidates without a page_map call.
 function observedElements(state) {
@@ -210,6 +238,19 @@ function observedElements(state) {
       role: element.role ?? null,
       label: element.label ?? null,
     }));
+}
+
+function observedTargetFacts(state) {
+  return {
+    observed_elements: observedElements(state),
+    observed_content: pageMapContent(state)
+      .slice(0, OBSERVED_ELEMENTS_LIMIT)
+      .map((item) => ({
+        ref: item.ref ?? null,
+        role: item.role ?? null,
+        text: item.text ?? null,
+      })),
+  };
 }
 
 function pageSignature(state) {
@@ -224,6 +265,12 @@ function pageSignature(state) {
       visible: element.visible ?? null,
       enabled: element.enabled ?? null,
       checked: element.checked ?? null,
+    })),
+    content: pageMapContent(state).map((item) => ({
+      ref: item.ref ?? null,
+      role: item.role ?? null,
+      text: item.text ?? null,
+      visible: item.visible ?? null,
     })),
   });
 }

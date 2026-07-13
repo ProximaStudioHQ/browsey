@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -434,6 +434,9 @@ test("createBrowsey records command traces under the artifact root", async () =>
     JSON.stringify(events),
     /access-token-secret|fc_test_secret|abc123|fc-live-secret/,
   );
+  const tracePath = traceFilePath({ artifact_root: artifactRoot }, receipt.trace_id);
+  assert.equal((await stat(tracePath)).mode & 0o777, 0o600);
+  assert.equal((await stat(path.dirname(tracePath))).mode & 0o777, 0o700);
 });
 
 test("createBrowsey can write traces through an injected artifact store", async () => {

@@ -1,5 +1,5 @@
 import { LABEL } from "../../core/labels.mjs";
-import { writeEvidenceArtifact } from "../../core/evidence.mjs";
+import { redactEvidenceString, writeEvidenceArtifact } from "../../core/evidence.mjs";
 import {
   createErrorReceipt,
   createReceipt,
@@ -24,6 +24,7 @@ import {
   normalizePageMap,
   parseOpenUrl,
   snapshotText,
+  summarizePageMapExecuteOutput,
   summarizeScreenshotExecuteOutput,
 } from "../agent-browser-commands.mjs";
 
@@ -342,7 +343,8 @@ export class FirecrawlAdapter {
             provider: this.name,
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
-            output,
+            output: summarizePageMapExecuteOutput(output, (value) =>
+              redactEvidenceString(redactProviderString(value, session))),
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
@@ -366,7 +368,8 @@ export class FirecrawlAdapter {
             provider: this.name,
             label: LABEL.ACTION_FAILED,
             current_url: session.current_url,
-            output,
+            output: summarizePageMapExecuteOutput(output, (value) =>
+              redactEvidenceString(redactProviderString(value, session))),
             error: {
               label: LABEL.ACTION_FAILED,
               message: normalized.message,

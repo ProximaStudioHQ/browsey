@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -58,6 +58,8 @@ test("writes JSON evidence to the local file artifact store by default", async (
     value: "[redacted]",
     note: "[redacted-bearer-token] and [redacted-firecrawl-key]",
   });
+  assert.equal((await stat(result.ref.path)).mode & 0o777, 0o600);
+  assert.equal((await stat(path.dirname(result.ref.path))).mode & 0o777, 0o700);
 });
 
 test("redactEvidenceString scrubs secret-shaped substrings beyond Bearer/fc-", () => {

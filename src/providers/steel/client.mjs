@@ -11,6 +11,7 @@
 
 const DEFAULT_API_BASE = "https://api.steel.dev/v1";
 const DEFAULT_CONNECT_BASE = "wss://connect.steel.dev";
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 export class SteelClientError extends Error {
   constructor(message, { status } = {}) {
@@ -31,6 +32,7 @@ export function createSteelClient(options = {}) {
   }
   const apiBase = stripTrailingSlash(options.apiBase ?? DEFAULT_API_BASE);
   const connectBase = options.connectBase ?? DEFAULT_CONNECT_BASE;
+  const requestTimeoutMs = positiveTimeout(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
 
   return {
     // With a sessionId the URL targets an explicitly-provisioned session; with
@@ -43,11 +45,11 @@ export function createSteelClient(options = {}) {
     },
 
     async createSession(body = {}) {
-      const res = await fetchImpl(`${apiBase}/sessions`, {
+      const res = await request(fetchImpl, `${apiBase}/sessions`, {
         method: "POST",
         headers: { "content-type": "application/json", "steel-api-key": apiKey },
         body: JSON.stringify(pruneUndefined(body)),
-      });
+      }, requestTimeoutMs);
       if (!res.ok) {
         throw new SteelClientError(`Steel create-session failed (HTTP ${res.status}).`, {
           status: res.status,
@@ -64,10 +66,10 @@ export function createSteelClient(options = {}) {
     // Best-effort teardown; provisioned sessions also self-expire via apiTimeout,
     // so a release failure is swallowed by the caller and is never fatal.
     async releaseSession(sessionId) {
-      const res = await fetchImpl(`${apiBase}/sessions/${encodeURIComponent(sessionId)}/release`, {
+      const res = await request(fetchImpl, `${apiBase}/sessions/${encodeURIComponent(sessionId)}/release`, {
         method: "POST",
         headers: { "steel-api-key": apiKey },
-      });
+      }, requestTimeoutMs);
       return Boolean(res?.ok);
     },
   };
@@ -87,4 +89,25 @@ async function safeJson(res) {
   } catch {
     return null;
   }
+}
+
+async function request(fetchImpl, url, init, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new SteelClientError(`Steel request timed out after ${timeoutMs}ms.`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function positiveTimeout(value, fallback) {
+  const timeout = Number(value);
+  return Number.isFinite(timeout) && timeout > 0 ? timeout : fallback;
 }

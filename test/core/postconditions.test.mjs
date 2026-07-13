@@ -90,6 +90,31 @@ test("evaluates target visibility and absence from page map elements", () => {
   );
 });
 
+test("visible and gone evaluate display-only page-map content", () => {
+  const after = {
+    page_map: {
+      elements: [],
+      content: [
+        { role: "heading", text: "Revenue", visible: true },
+        { role: "StaticText", text: "$12,345", visible: true },
+      ],
+    },
+  };
+
+  assert.equal(
+    evaluatePostcondition({ kind: "visible", target: "$12,345" }, { after }).ok,
+    true,
+  );
+  assert.equal(
+    evaluatePostcondition({ kind: "gone", target: "Old total" }, { after }).ok,
+    true,
+  );
+  assert.equal(
+    evaluatePostcondition({ kind: "gone", target: "Revenue" }, { after }).ok,
+    false,
+  );
+});
+
 test("evaluates form state postconditions from matched elements", () => {
   const after = {
     page_map: {

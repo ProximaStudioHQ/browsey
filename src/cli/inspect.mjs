@@ -38,7 +38,8 @@ page are reported as facts but do NOT change the exit code.
 Options:
   --json           Emit the machine-readable structured result (deep-redacted)
                    instead of the readable report.
-  --screenshot     Also capture a screenshot and print its evidence ref.
+  --screenshot     Also capture a screenshot and print its evidence ref. If the
+                   screenshot fails, inspection exits 1 with the provider error.
   --settle <ms>    Milliseconds to wait after open before reading evidence
                    (default 500; 0 disables the wait; max 25000 — longer
                    waits exceed what the local browser daemon can execute).
@@ -267,18 +268,31 @@ async function inspectPage(client, args) {
   }
 }
 
-// Best-effort: a screenshot failure must never mask the inspection result.
+// Unlike verify's diagnostic-on-failure screenshot, this capture was explicitly
+// requested by the caller. Treat a failed receipt, missing evidence, or thrown
+// transport error as an inspection failure instead of silently returning null.
 async function captureScreenshot(client, sessionId) {
+  let receipt;
   try {
-    const receipt = await client.run_command(
+    receipt = await client.run_command(
       { session_id: sessionId, command: ["screenshot"] },
       {},
     );
-    const artifact = receipt?.evidence?.screenshot;
-    return artifact && (artifact.evidence_id || artifact.ref) ? artifact : null;
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(`could not capture screenshot (${errorMessage(error)})`);
   }
+
+  if (receipt?.ok === false) {
+    throw new Error(receiptError(receipt, "could not capture screenshot"));
+  }
+
+  const artifact = receipt?.evidence?.screenshot;
+  if (!artifact || (!artifact.evidence_id && !artifact.ref)) {
+    throw new Error(
+      "could not capture screenshot (provider returned ok but no screenshot evidence)",
+    );
+  }
+  return artifact;
 }
 
 async function safeStop(client, sessionId) {
@@ -331,12 +345,12 @@ function formatReport(result) {
 
 function formatText(pageMap) {
   const text = typeof pageMap.text === "string" ? pageMap.text : "";
-  if (!text) return ["Visible text: (none captured)"];
+  if (!text) return ["Visible content: (none captured)"];
   if (text.length <= TEXT_CAP) {
-    return ["Visible text:", ...text.split("\n").map((line) => `  ${line}`)];
+    return ["Visible content:", ...text.split("\n").map((line) => `  ${line}`)];
   }
   const end = capEndAvoidingPlaceholderSplit(text, TEXT_CAP);
-  const header = `Visible text (first ${end} of ${text.length} chars):`;
+  const header = `Visible content (first ${end} of ${text.length} chars):`;
   return [header, ...`${text.slice(0, end)}…`.split("\n").map((line) => `  ${line}`)];
 }
 
@@ -354,9 +368,9 @@ function capEndAvoidingPlaceholderSplit(text, cap) {
 
 function formatElements(pageMap) {
   const elements = Array.isArray(pageMap.elements) ? pageMap.elements : [];
-  if (elements.length === 0) return ["Elements: (none)"];
+  if (elements.length === 0) return ["Actionable elements: (none)"];
   const shown = elements.slice(0, ELEMENTS_CAP);
-  const lines = [`Elements (${shown.length} of ${elements.length}):`];
+  const lines = [`Actionable elements (${shown.length} of ${elements.length}):`];
   for (const element of shown) {
     const label = element.label ? ` ${JSON.stringify(element.label)}` : "";
     lines.push(`  ${element.ref ?? "(no ref)"}  ${element.role ?? "unknown"}${label}`);
@@ -446,7 +460,11 @@ function count(list, singular, plural) {
 
 function receiptError(receipt, fallback) {
   const message = receipt?.error?.message ?? receipt?.label ?? fallback;
-  return `${fallback} (${message})`;
+  const diagnostic = redactEvidenceString(
+    String(receipt?.output?.stderr ?? receipt?.output?.stdout ?? "").trim(),
+  );
+  const capped = diagnostic.length <= 2000 ? diagnostic : `${diagnostic.slice(0, 2000)}…`;
+  return `${fallback} (${message})${capped ? `: ${capped}` : ""}`;
 }
 
 function errorMessage(error) {

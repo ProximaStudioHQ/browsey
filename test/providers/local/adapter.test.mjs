@@ -155,6 +155,24 @@ test("start_session honors input.url via open and updates current_url", async ()
   assert.equal(receipt.session.current_url, "https://example.com/start");
 });
 
+test("local commands inherit the resolved Playwright browser environment", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveBrowserEnvironment: async () => ({
+      env: { AGENT_BROWSER_EXECUTABLE_PATH: "/cache/chromium" },
+      source: "playwright",
+      executable_path: "/cache/chromium",
+      error: null,
+    }),
+  });
+
+  await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const open = shell.calls.find((call) => call.code.includes("'open'"));
+  assert.equal(open.options.env.AGENT_BROWSER_EXECUTABLE_PATH, "/cache/chromium");
+});
+
 test("start_session honors input.viewport via a viewport command", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
@@ -179,6 +197,26 @@ test("start_session injects the observer after navigation via base64 eval", asyn
   const b64 = injectCall.match(/ -b '([^']+)'/)?.[1];
   assert.ok(b64, "base64 payload present");
   assert.match(Buffer.from(b64, "base64").toString("utf8"), /__BROWSEY_BROWSER_OBSERVER__/);
+});
+
+test("start_session closes and forgets a session when initial navigation fails", async () => {
+  const shell = createShell({ "'open'": { exit_code: 1, stderr: "navigation failed" } });
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.NAVIGATION_FAILED);
+  assert.ok(codesOf(shell).some((code) => code.includes("'close'")), "failed runtime closed");
+
+  const after = await adapter.run_command(
+    { session_id: receipt.session_id, command: ["snapshot"] },
+    { idFactory: ids() },
+  );
+  assert.equal(after.label, LABEL.SESSION_EXPIRED, "failed session was removed");
 });
 
 test("run_command builds the agent-browser command string and runs it through the shell", async () => {
@@ -1053,4 +1091,26 @@ test("the base64 observer source never appears in the recorded trace", async () 
     /eval -b '(?!\[observer-source\])/,
     "no eval -b payload other than the placeholder appears in the trace",
   );
+});
+
+test("failed provider-call traces include capped redacted stderr and are marked failed", async () => {
+  const trace = traceCapturingStore();
+  const shell = createShell({
+    "'open'": {
+      exit_code: 1,
+      stderr: "Auto-launch failed: Chrome not found. Authorization: Bearer secret-token",
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = { idFactory: ids(), artifact_store: trace.store, trace_id: "trc_failed" };
+
+  await adapter.start_session({ url: "https://app.local" }, context);
+
+  const failedCall = trace.events.find(
+    (event) => event.type === "provider.call" && event.input?.exit_code === 1,
+  );
+  assert.equal(failedCall.ok, false);
+  assert.equal(failedCall.label, LABEL.ACTION_FAILED);
+  assert.match(failedCall.input.stderr, /Chrome not found/);
+  assert.doesNotMatch(failedCall.input.stderr, /secret-token/);
 });

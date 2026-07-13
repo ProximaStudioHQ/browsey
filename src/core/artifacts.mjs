@@ -1,4 +1,4 @@
-import { mkdir, appendFile, writeFile, readFile } from "node:fs/promises";
+import { mkdir, appendFile, writeFile, readFile, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -15,14 +15,22 @@ export function createFileArtifactStore(options = {}) {
         traceRoot({ artifact_root: root }),
         `${safeFileName(traceId)}.jsonl`,
       );
-      await mkdir(path.dirname(filePath), { recursive: true });
-      await appendFile(filePath, `${JSON.stringify(event)}\n`, "utf8");
+      await ensurePrivateDirectory(path.dirname(filePath));
+      await appendFile(filePath, `${JSON.stringify(event)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      await chmod(filePath, 0o600);
       return { kind: "file", path: filePath, trace_id: traceId };
     },
     async writeEvidenceArtifact(artifact) {
       const filePath = evidenceFilePath({ artifact_root: root }, artifact);
-      await mkdir(path.dirname(filePath), { recursive: true });
-      await writeFile(filePath, serializeEvidenceData(artifact), writeFileEncoding(artifact));
+      await ensurePrivateDirectory(path.dirname(filePath));
+      await writeFile(filePath, serializeEvidenceData(artifact), {
+        encoding: writeFileEncoding(artifact),
+        mode: 0o600,
+      });
+      await chmod(filePath, 0o600);
       return {
         kind: "file",
         path: filePath,
@@ -33,8 +41,12 @@ export function createFileArtifactStore(options = {}) {
     },
     async writeProfile(profileKey, state) {
       const filePath = profileFilePath({ artifact_root: root }, profileKey);
-      await mkdir(path.dirname(filePath), { recursive: true });
-      await writeFile(filePath, `${JSON.stringify(state ?? {}, null, 2)}\n`, "utf8");
+      await ensurePrivateDirectory(path.dirname(filePath));
+      await writeFile(filePath, `${JSON.stringify(state ?? {}, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+      await chmod(filePath, 0o600);
       return { kind: "file", path: filePath, profile_key: profileKey };
     },
     async readProfile(profileKey) {
@@ -198,6 +210,11 @@ function serializeEvidenceData(artifact) {
 
 function writeFileEncoding(artifact) {
   return artifact.data instanceof Uint8Array ? undefined : "utf8";
+}
+
+async function ensurePrivateDirectory(directory) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
 }
 
 function extensionForContentType(contentType) {

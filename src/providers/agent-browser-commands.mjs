@@ -11,7 +11,10 @@
 // secrets; local has none), so the page-map normalizer takes an injected
 // `redact(value) -> value` string redactor. It defaults to identity.
 
-export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot -i --urls -d 5";
+// Full accessibility snapshot: `-i` drops ordinary rendered text (paragraphs,
+// KPI values, summaries). Browsey parses this into separate bounded content and
+// actionable-element collections, excluding value-bearing control subtrees.
+export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls -d 5";
 export const SCREENSHOT_COMMAND =
   'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"; agent-browser screenshot "$tmp" >/dev/null; base64 "$tmp"; rm -f "$tmp"';
 export const PAGE_MAP_SOURCE = "agent-browser-snapshot";
@@ -33,6 +36,16 @@ const INTERACTIVE_PAGE_MAP_ROLES = new Set([
   "textbox",
   "treeitem",
 ]);
+
+const VALUE_BEARING_ROLES = new Set([
+  "combobox",
+  "searchbox",
+  "slider",
+  "spinbutton",
+  "textbox",
+]);
+const PAGE_MAP_CONTENT_MAX_ITEMS = 200;
+const PAGE_MAP_TEXT_MAX_CHARS = 20000;
 
 const identity = (value) => value;
 
@@ -89,6 +102,16 @@ export function summarizeScreenshotExecuteOutput(output, byteLength = null) {
   };
 }
 
+export function summarizePageMapExecuteOutput(output, redact = identity) {
+  const stderr = redact(String(output?.stderr ?? "")).slice(0, 2000);
+  return {
+    ...output,
+    stdout: `[page-map-output:${String(output?.stdout ?? "").length}]`,
+    stderr,
+    result: null,
+  };
+}
+
 export function normalizePageMap(raw, output, session, options, redact = identity) {
   const extracted = extractAgentBrowserSnapshotPayload(raw, output);
   if (!extracted.ok) {
@@ -104,6 +127,7 @@ export function normalizePageMap(raw, output, session, options, redact = identit
   const refs = isPlainObject(data?.refs) ? data.refs : {};
   const snapshot = typeof data?.snapshot === "string" ? data.snapshot : "";
   const snapshotEntries = extractSnapshotEntries(snapshot);
+  const allContent = extractSnapshotContent(snapshot);
   const elementRefs = orderedElementRefs(refs, snapshotEntries).filter(isInteractivePageMapEntry);
   const url = firstString(data?.origin, data?.url, session.current_url);
   const elements = elementRefs
@@ -111,15 +135,16 @@ export function normalizePageMap(raw, output, session, options, redact = identit
     .map((entry) => normalizePageMapElement(entry, options, redact))
     .filter(Boolean);
 
-  // Visible-text proxy for text assertions: the accessible names of ALL named
-  // snapshot entries (heading/text/link/button), NOT just the interactive
-  // elements kept for click targeting. Without this, `text_visible` could only
-  // ever match an interactive element's label and would miss ordinary heading
-  // and label copy that is plainly on the page.
-  const visibleText = Array.from(snapshotEntries.values())
-    .map((entry) => entry.label)
-    .filter((label) => typeof label === "string" && label.trim() !== "")
-    .join("\n");
+  const content = allContent
+    .slice(0, PAGE_MAP_CONTENT_MAX_ITEMS)
+    .map((item) => ({
+      ...item,
+      text: redact(item.text),
+      ...(item.ref ? { ref: redact(item.ref) } : {}),
+    }));
+  const visibleText = allContent.map((item) => item.text).join("\n");
+  const redactedText = visibleText ? redact(visibleText) : "";
+  const boundedText = redactedText.slice(0, PAGE_MAP_TEXT_MAX_CHARS);
 
   return {
     ok: true,
@@ -127,7 +152,12 @@ export function normalizePageMap(raw, output, session, options, redact = identit
       source: PAGE_MAP_SOURCE,
       scope: options.scope,
       url: url ? redact(url) : null,
-      text: visibleText ? redact(visibleText) : null,
+      text: boundedText || null,
+      text_truncated: redactedText.length > boundedText.length,
+      content,
+      content_count: allContent.length,
+      max_content_items: PAGE_MAP_CONTENT_MAX_ITEMS,
+      content_truncated: allContent.length > content.length,
       elements,
       element_count: elements.length,
       raw_element_count: elementRefs.length,
@@ -212,6 +242,54 @@ function extractSnapshotEntries(snapshot) {
   }
 
   return entries;
+}
+
+// Full snapshots expose form values as descendant StaticText nodes. Parse the
+// indentation tree so content under value-bearing controls is excluded while
+// ordinary page copy remains observable. Accessible control labels still
+// appear elsewhere in the tree and actionable elements retain their labels.
+function extractSnapshotContent(snapshot) {
+  const content = [];
+  const seenText = new Set();
+  let excludedSubtreeIndent = null;
+
+  const addContent = (role, text, ref) => {
+    if (!hasText(text)) return;
+    const key = text.replace(/\s+/g, " ").trim();
+    if (seenText.has(key)) return;
+    seenText.add(key);
+    content.push({
+      role: role.toLowerCase(),
+      text: text.trim(),
+      visible: true,
+      ...(ref ? { ref } : {}),
+    });
+  };
+
+  for (const line of snapshot.split(/\r?\n/)) {
+    const node = line.match(/^(\s*)-\s*([^\s"]+)/);
+    if (!node) continue;
+
+    const indent = node[1].length;
+    if (excludedSubtreeIndent !== null) {
+      if (indent > excludedSubtreeIndent) continue;
+      excludedSubtreeIndent = null;
+    }
+
+    const role = node[2];
+    const text = extractQuotedSnapshotLabel(line);
+    const ref = line.match(/\bref=([^,\]\s]+)/)?.[1] ?? null;
+    if (VALUE_BEARING_ROLES.has(role.toLowerCase())) {
+      // The quoted accessible name is a label, not the value after `:`.
+      addContent(role, text, ref);
+      excludedSubtreeIndent = indent;
+      continue;
+    }
+
+    addContent(role, text, ref);
+  }
+
+  return content;
 }
 
 function extractQuotedSnapshotLabel(line) {

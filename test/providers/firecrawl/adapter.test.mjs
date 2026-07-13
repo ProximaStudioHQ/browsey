@@ -832,7 +832,7 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
     "https://api.firecrawl.test/v2/browser/fc_raw_session/execute",
   );
   assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
-    code: "agent-browser --json snapshot -i --urls -d 5",
+    code: "agent-browser --json snapshot --urls -d 5",
     language: "bash",
     timeout: 120,
   });
@@ -844,6 +844,16 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
     scope: "viewport",
     url: "https://example.com/account",
     text: "Ignored account heading\nSave changes\nPassword\nAccount settings",
+    text_truncated: false,
+    content: [
+      { ref: "e0", role: "heading", text: "Ignored account heading", visible: true },
+      { ref: "e1", role: "button", text: "Save changes", visible: true },
+      { ref: "e2", role: "textbox", text: "Password", visible: true },
+      { ref: "e3", role: "link", text: "Account settings", visible: true },
+    ],
+    content_count: 4,
+    max_content_items: 200,
+    content_truncated: false,
     elements: [
       {
         ref: "e1",
@@ -950,7 +960,7 @@ test("page_map maps snapshot execute failures without leaking provider details",
   assert.equal(receipt.operation, "page_map");
   assert.equal(receipt.label, LABEL.ACTION_FAILED);
   assert.deepEqual(receipt.output, {
-    stdout: "session [redacted-provider-value]",
+    stdout: "[page-map-output:33]",
     stderr: "cdp [redacted-provider-value] [redacted-bearer-token]",
     result: null,
     exit_code: 1,

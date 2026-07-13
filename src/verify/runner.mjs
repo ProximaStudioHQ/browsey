@@ -256,6 +256,9 @@ function buildResult(plan, steps, runChecks, evidenceRefs, startFailureReceipt, 
     steps,
     runChecks,
     evidence_refs: evidenceRefs,
+    // Preserve the actual failed receipt. Without this, `verify --json` knew
+    // only that startup failed and discarded the provider's actionable output.
+    start_failure: startFailureReceipt ?? null,
     summary: {
       steps: steps.length,
       failed_steps: failedSteps,

@@ -162,6 +162,48 @@ test("verify CLI: failing step (non-ok command receipt) -> exit 1", async () => 
   });
 });
 
+test("verify CLI: failed startup prints and preserves the browser launch diagnosis", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const client = createFakeClient();
+    client.start_session = async () => ({
+      ok: false,
+      operation: "start_session",
+      provider: "local",
+      session_id: "bsn_failed",
+      label: LABEL.NAVIGATION_FAILED,
+      error: { label: LABEL.NAVIGATION_FAILED, message: "Local navigation failed." },
+      output: {
+        stdout: "",
+        stderr: "Auto-launch failed: Chrome not found. Checked browser cache.",
+        exit_code: 1,
+        killed: false,
+      },
+    });
+
+    const human = createCapture();
+    const humanCode = await runVerifyCli([file], {
+      createClient: () => client,
+      stdout: human.stdout,
+      stderr: human.stderr,
+    });
+    assert.equal(humanCode, 1);
+    assert.match(human.outText(), /start_session failed \[navigation_failed\]/);
+    assert.match(human.outText(), /Chrome not found/);
+    assert.match(human.outText(), /No suite steps ran/);
+
+    const json = createCapture();
+    const jsonCode = await runVerifyCli([file, "--json"], {
+      createClient: () => client,
+      stdout: json.stdout,
+      stderr: json.stderr,
+    });
+    assert.equal(jsonCode, 1);
+    const result = JSON.parse(json.outText());
+    assert.equal(result.start_failure.label, LABEL.NAVIGATION_FAILED);
+    assert.match(result.start_failure.output.stderr, /Chrome not found/);
+  });
+});
+
 test("verify CLI: unwatched console channel -> exit 1 with the watcher message (vacuous-green is dead)", async () => {
   const suite = JSON.stringify({
     suite: "unwatched",
@@ -263,7 +305,7 @@ test("verify CLI: --json emits the structured result with the expected top-level
     assert.equal(code, 0);
 
     const parsed = JSON.parse(cap.outText());
-    for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "summary"]) {
+    for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "start_failure", "summary"]) {
       assert.ok(Object.hasOwn(parsed, key), `json result has ${key}`);
     }
     assert.equal(parsed.ok, true);

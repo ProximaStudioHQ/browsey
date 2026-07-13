@@ -254,7 +254,16 @@ function formatSummary(result) {
   }
 
   if (result.summary?.start_failed) {
-    lines.push("  start_session failed (the suite never ran its steps).");
+    const failure = result.start_failure;
+    const label = failure?.label ?? failure?.error?.label ?? "unknown";
+    const message = failure?.error?.message ?? "The browser session could not be started.";
+    lines.push(`  start_session failed [${label}]: ${message}`);
+    const diagnostic = formatFailureDiagnostic(failure?.output?.stderr ?? failure?.output?.stdout);
+    if (diagnostic) {
+      lines.push("      browser error:");
+      lines.push(...diagnostic.split(/\r?\n/).map((line) => `        ${line}`));
+    }
+    lines.push("      No suite steps ran.");
   }
   if (result.summary?.driver_error) {
     lines.push(`  driver error: ${result.summary.driver_error}`);
@@ -296,6 +305,12 @@ function formatDetailValue(value) {
   if (value === null || value === undefined) return "(none)";
   if (typeof value === "string" || typeof value === "object") return JSON.stringify(value);
   return String(value);
+}
+
+function formatFailureDiagnostic(value) {
+  const redacted = redactEvidenceString(String(value ?? "").trim());
+  const limit = 2000;
+  return redacted.length <= limit ? redacted : `${redacted.slice(0, limit)}…`;
 }
 
 // The file artifact store returns `ref` as an OBJECT ({ kind:"file", path,

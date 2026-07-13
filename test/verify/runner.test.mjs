@@ -178,7 +178,14 @@ test("runPlan returns ok:false and skips steps when start_session fails", async 
   const client = createFakeClient();
   client.start_session = async (input) => {
     client.calls.push(["start_session", input]);
-    return { ok: false, operation: "start_session", provider: "fake", session_id: null };
+    return {
+      ok: false,
+      operation: "start_session",
+      provider: "fake",
+      session_id: null,
+      label: LABEL.NAVIGATION_FAILED,
+      output: { stderr: "Chrome not found", exit_code: 1, killed: false },
+    };
   };
   const plan = parseSuite({
     suite: "start-fail",
@@ -189,6 +196,8 @@ test("runPlan returns ok:false and skips steps when start_session fails", async 
   const result = await runPlan(plan, { client });
   assert.equal(result.ok, false);
   assert.equal(result.summary.start_failed, true);
+  assert.equal(result.start_failure.label, LABEL.NAVIGATION_FAILED);
+  assert.equal(result.start_failure.output.stderr, "Chrome not found");
   assert.ok(!callKinds(client).includes("run_command"), "no steps run after a failed start");
   // stop_session still runs exactly once (idempotent cleanup, no double-call).
   assert.equal(callKinds(client).filter((k) => k === "stop_session").length, 1);
@@ -549,7 +558,7 @@ test("runPlan result has the documented structured shape", async () => {
   });
 
   const result = await runPlan(plan, { client });
-  for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "summary"]) {
+  for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "start_failure", "summary"]) {
     assert.ok(Object.hasOwn(result, key), `result has ${key}`);
   }
   const step = result.steps[0];

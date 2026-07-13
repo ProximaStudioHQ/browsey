@@ -1,5 +1,9 @@
 import { LABEL } from "../../core/labels.mjs";
-import { redactEvidenceData, writeEvidenceArtifact } from "../../core/evidence.mjs";
+import {
+  redactEvidenceData,
+  redactEvidenceString,
+  writeEvidenceArtifact,
+} from "../../core/evidence.mjs";
 import {
   createErrorReceipt,
   createReceipt,
@@ -23,6 +27,7 @@ import {
   parseOpenUrl,
   shellQuote,
   snapshotText,
+  summarizePageMapExecuteOutput,
   summarizeScreenshotExecuteOutput,
 } from "../agent-browser-commands.mjs";
 import {
@@ -35,6 +40,7 @@ import {
 } from "../../core/browser-observer.mjs";
 import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
+import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
 
 const PROVIDER = "local";
 
@@ -72,6 +78,8 @@ export class LocalAdapter {
   #capabilities;
   #lifecycle;
   #execDecorator;
+  #browserEnvironment;
+  #resolveBrowserEnvironment;
   #sessions = new Map();
 
   constructor(options = {}) {
@@ -92,6 +100,15 @@ export class LocalAdapter {
     // `exec` is run; `trace` is the redacted form recorded to the trace log (the
     // CDP URL carries an API key and must never be traced). Default: identity.
     this.#execDecorator = options.execDecorator ?? null;
+    // Only the local runtime needs a browser executable. Resolve once, lazily,
+    // so Steel's remote CDP adapter never depends on a host browser and tests
+    // with injected shell transports remain cheap.
+    this.#browserEnvironment = null;
+    this.#resolveBrowserEnvironment = this.name === PROVIDER
+      ? () => (options.resolveBrowserEnvironment ?? resolveLocalBrowserEnvironment)({
+          env: options.env ?? process.env,
+        })
+      : null;
   }
 
   capabilities() {
@@ -115,6 +132,7 @@ export class LocalAdapter {
       page_error_tail: null,
     };
     this.#sessions.set(sessionId, session);
+    let browserTouched = false;
 
     try {
       // Remote runtimes provision + `connect` to their CDP URL before any
@@ -142,6 +160,7 @@ export class LocalAdapter {
       // Navigate first: agent-browser self-launches its Chromium on `open`, so
       // the browser does not exist before it. Apply viewport afterwards.
       if (input.url) {
+        browserTouched = true;
         const opened = await this.#navigate(
           session,
           ["open", input.url],
@@ -150,11 +169,14 @@ export class LocalAdapter {
           sessionState,
         );
         if (!opened.ok) {
-          return navigationFailedReceipt("start_session", session, opened, context);
+          const receipt = navigationFailedReceipt("start_session", session, opened, context);
+          await this.#cleanupFailedStart(session, input.timeout_ms, context, browserTouched);
+          return receipt;
         }
       }
 
       if (input.viewport) {
+        browserTouched = true;
         await this.#exec(session, viewportCommand(input.viewport), input.timeout_ms, context);
       }
 
@@ -178,6 +200,7 @@ export class LocalAdapter {
         context,
       );
     } catch (error) {
+      await this.#cleanupFailedStart(session, input.timeout_ms, context, browserTouched);
       await recordProviderError(context, "start_session", error);
       return providerErrorReceipt("start_session", { session_id: sessionId }, context);
     }
@@ -392,7 +415,7 @@ export class LocalAdapter {
             provider: PROVIDER,
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
-            output,
+            output: summarizePageMapExecuteOutput(output, redactEvidenceString),
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
@@ -414,7 +437,7 @@ export class LocalAdapter {
             provider: PROVIDER,
             label: LABEL.ACTION_FAILED,
             current_url: session.current_url,
-            output,
+            output: summarizePageMapExecuteOutput(output, redactEvidenceString),
             error: { label: LABEL.ACTION_FAILED, message: normalized.message },
           },
           context,
@@ -444,6 +467,25 @@ export class LocalAdapter {
 
   // --- internal transport -------------------------------------------------
 
+  async #cleanupFailedStart(session, timeoutMs, context, browserTouched) {
+    if (browserTouched) {
+      try {
+        await this.#exec(session, ["close"], timeoutMs, context);
+      } catch {
+        // Best-effort cleanup must preserve the original startup failure.
+      }
+    }
+    if (this.#lifecycle?.onRelease) {
+      try {
+        await this.#lifecycle.onRelease({ session });
+      } catch {
+        // Remote sessions also expire server-side; preserve the startup failure.
+      }
+    }
+    session.stopped = true;
+    this.#sessions.delete(session.session_id);
+  }
+
   // Run a public agent-browser argv command (built via the shared helper).
   async #exec(session, argv, timeoutMs, context, prebuilt) {
     const command = prebuilt ?? buildExecuteCode(argv);
@@ -465,7 +507,14 @@ export class LocalAdapter {
       ? this.#execDecorator(session, code)
       : { exec: code, trace: code };
     const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${exec}`;
-    const raw = await this.#runShell(prefixed, { timeout_ms: timeoutMs });
+    if (this.#resolveBrowserEnvironment && !this.#browserEnvironment) {
+      this.#browserEnvironment = Promise.resolve().then(this.#resolveBrowserEnvironment);
+    }
+    const runtime = this.#browserEnvironment ? await this.#browserEnvironment : null;
+    const raw = await this.#runShell(prefixed, {
+      timeout_ms: timeoutMs,
+      ...(runtime?.env ? { env: runtime.env } : {}),
+    });
     const output = normalizeExecuteOutput(raw);
     await recordProviderCall(context, hadExplicitTrace ? traceCommand : trace, output);
     return output;
@@ -1039,6 +1088,8 @@ async function recordPostconditionTrace(context, postcondition, result) {
 // `command` is already trace-safe: sensitive call-sites pass a fixed
 // placeholder into #execRaw, so no payload bytes ever reach this function.
 async function recordProviderCall(context, command, output) {
+  const ok = output.exit_code === 0 && !output.killed;
+  const stderr = ok ? null : redactedProviderDiagnostic(output.stderr || output.stdout);
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_CALL,
     operation: "run_command",
@@ -1049,9 +1100,16 @@ async function recordProviderCall(context, command, output) {
       killed: output.killed,
       stdout_length: output.stdout.length,
       stderr_length: output.stderr.length,
+      ...(stderr ? { stderr } : {}),
     },
-    ok: true,
+    ok,
+    label: ok ? null : output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
   });
+}
+
+function redactedProviderDiagnostic(value) {
+  const redacted = redactEvidenceString(String(value ?? "").trim());
+  return redacted.length <= 2000 ? redacted : `${redacted.slice(0, 2000)}…`;
 }
 
 async function recordProviderError(context, operation, error) {

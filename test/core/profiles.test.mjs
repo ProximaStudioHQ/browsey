@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -55,6 +55,8 @@ test("writeProfile writes raw cookie values without redaction", async () => {
     // value (a "value" key) to [redacted]. Profiles must NOT.
     assert.equal(onDisk.cookies[0].value, "abc123");
     assert.equal(onDisk.origins[0].localStorage[0].value, "1");
+    assert.equal((await stat(path.join(root, "profiles", "auth.json"))).mode & 0o777, 0o600);
+    assert.equal((await stat(path.join(root, "profiles"))).mode & 0o777, 0o700);
   });
 });
 

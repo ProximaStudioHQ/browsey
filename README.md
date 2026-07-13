@@ -17,7 +17,24 @@ swappable provider adapter. The same suite/command model runs against:
   npm i -g agent-browser
   ```
 
-Run `browsey doctor` to confirm both are present.
+- A Chromium/Chrome runtime that `agent-browser` can launch:
+
+  ```sh
+  agent-browser install
+  ```
+
+  On Linux ARM64, where Chrome for Testing is not available through
+  `agent-browser install`, install Playwright's ARM64 Chromium instead:
+
+  ```sh
+  npx playwright-core install chromium
+  ```
+
+  Browsey auto-detects the installed Playwright Chromium. An explicit
+  `AGENT_BROWSER_EXECUTABLE_PATH=/path/to/chromium` takes precedence.
+
+Run `browsey doctor` to confirm the CLI is present and prove that an isolated
+browser session can actually launch and close.
 
 ## Install
 
@@ -74,6 +91,11 @@ non-empty `steps` array. Each step is a single **verb key** plus an optional
 - **Step `expect`** takes one assertion or an array. `text_visible`,
   `url_contains`, `visible`, `gone`, `value_equals`, and others map a bare value
   to their primary arg (`{ "text_visible": "Welcome" }`).
+
+`page_map` separates visible `content` from actionable `elements`. Display-only
+headings, paragraphs, summaries, totals, and status text are available to
+`text_visible`, `visible`, and `gone`; form-control values are excluded from
+visible content and remain available only through value-aware assertions.
 
 ### Multi-argument commands
 

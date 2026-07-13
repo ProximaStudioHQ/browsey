@@ -304,3 +304,56 @@ test("page_map parses ref-last annotations and surfaces non-interactive text", a
   assert.match(receipt.page_map.text, /Example Domain/);
   assert.match(receipt.page_map.text, /Learn more/);
 });
+
+test("page_map observes display-only content without exposing form values", async () => {
+  // Full accessibility snapshots contain the display-only content that `-i`
+  // drops, but they also contain input values as descendant StaticText nodes.
+  // Browsey must retain the former and structurally exclude the latter.
+  const { receipt, fetch } = await pageMapFor({
+    origin: "https://example.com/report",
+    refs: {
+      e1: { role: "heading", name: "Revenue" },
+      e2: { role: "textbox", name: "API key", value: "sk-secret" },
+      e3: { role: "button", name: "Refresh" },
+    },
+    snapshot: [
+      "- main",
+      '  - heading "Revenue" [level=1, ref=e1]',
+      "  - paragraph",
+      '    - StaticText "Generated today"',
+      "  - generic",
+      '    - StaticText "Total"',
+      "    - strong",
+      '      - StaticText "$12,345"',
+      "  - group",
+      '    - DisclosureTriangle "4 more rows" [expanded=false]',
+      '      - StaticText "4 more rows"',
+      "  - LabelText",
+      '    - StaticText "API key"',
+      '    - textbox "API key" [ref=e2]: sk-secret',
+      '      - StaticText "sk-secret"',
+      '  - button "Refresh" [ref=e3]',
+    ].join("\n"),
+  });
+
+  assert.equal(receipt.ok, true);
+  assert.match(receipt.page_map.text, /Revenue/);
+  assert.match(receipt.page_map.text, /Generated today/);
+  assert.match(receipt.page_map.text, /Total/);
+  assert.match(receipt.page_map.text, /\$12,345/);
+  assert.match(receipt.page_map.text, /4 more rows/);
+  assert.doesNotMatch(receipt.page_map.text, /sk-secret/);
+  assert.ok(
+    receipt.page_map.content.some((item) => item.text === "$12,345"),
+    "display-only values are structured observations",
+  );
+  assert.deepEqual(
+    receipt.page_map.elements.map((element) => element.ref),
+    ["e2", "e3"],
+    "actionable controls stay separate from display-only content",
+  );
+  assert.doesNotMatch(JSON.stringify(receipt.page_map.elements), /sk-secret/);
+
+  const executeBody = JSON.parse(fetch.calls[1].init.body);
+  assert.doesNotMatch(executeBody.code, /snapshot\s+-i\b/);
+});

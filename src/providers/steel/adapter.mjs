@@ -42,6 +42,7 @@ export function createSteelAdapter(options = {}) {
       fetch: options.fetch,
       apiBase: options.apiBase,
       connectBase: options.connectBase,
+      requestTimeoutMs: options.requestTimeoutMs,
     });
 
   const useProxy = options.useProxy ?? false;
