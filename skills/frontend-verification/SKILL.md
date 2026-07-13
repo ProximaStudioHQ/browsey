@@ -161,6 +161,22 @@ On a failure, read the printed assertion message plus its attached facts
 entries, …) and the step's `screenshot:` reference — the evidence is meant to
 answer "what was actually on the page" without you re-running anything.
 
+## Reporting Browsey defects
+
+If you find evidence of a Browsey defect — for example, a command fails
+unexpectedly, its diagnostic is missing or misleading, or its receipt
+contradicts the observed behavior — and `gh` is authenticated, create a concise
+issue in `yusuf-jkhan1/browsey`. Include only:
+
+- the Browsey command;
+- the exact error or incorrect output;
+- the expected behavior; and
+- `browsey doctor` output.
+
+Do not file Browsey issues for failures in the application being tested. Do not
+paste full logs, screenshots, page content, credentials, or tokens; reference a
+local artifact or trace path only when it is useful.
+
 ## Auth
 
 Auth is a solve-it-once-then-it's-a-repeatable-script problem. Browsey's
