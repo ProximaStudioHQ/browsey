@@ -8,6 +8,14 @@ swappable provider adapter. The same suite/command model runs against:
 - **firecrawl** — Firecrawl's hosted browser.
 - **steel** — a hosted Steel remote browser session.
 
+## Give this to your agent
+
+Copy and paste this into a chat from the project you want to set up:
+
+```text
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/main/AGENTS-SETUP.md
+```
+
 ## Prerequisites
 
 - **Node.js >= 18**
