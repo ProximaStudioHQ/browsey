@@ -1,17 +1,9 @@
 ---
-name: frontend-verification
-description: Verify frontend code changes actually work by driving a real local browser with `browsey verify` — checks the page renders, navigates correctly, and has no console or network errors. Use after changing a frontend component, page, or flow, and before claiming the work is done.
+name: browsey
+description: Use Browsey's CLI to inspect pages and run real-browser verification suites. Use only when setting up Browsey, when a user or project instruction explicitly requests Browsey, or when creating, running, or debugging Browsey suites; do not trigger for generic frontend work or generic browser testing.
 ---
 
-# Frontend Verification (Browsey)
-
-## When to use
-
-After changing frontend code — a component, page, route, or interactive flow —
-run a real-browser check before you say "done". Passing a build/typecheck or a
-unit test is not the same as having watched the page actually render and
-behave. This skill runs `browsey verify` against a small JSON suite you write,
-against a real browser.
+# Browsey
 
 ## Prerequisite
 
