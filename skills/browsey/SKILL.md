@@ -43,12 +43,16 @@ confirm the expected.
 ```
 {
   "suite": "human-readable-name",        // optional
-  "target": "http://localhost:3000",     // required — exactly one URL
+  "target": "http://localhost:3000",     // required; opened before step 1
   "session": { "profile_key": "..." },   // optional — XOR with storage_state
   "expect": [ ... ],                     // optional — suite-level (run) assertions
   "steps": [ ... ]                       // required, non-empty
 }
 ```
+
+`target` is the session's startup URL, not an inert base URL. Browsey opens it
+before running the first step. Point it at the first page the suite actually
+needs, especially when the application's root route is expensive to load.
 
 `session`, when present, carries **exactly one** of `profile_key` (a reusable
 named browser profile) or `storage_state` (a path to a saved storage-state

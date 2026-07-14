@@ -85,6 +85,9 @@ loudly instead of logging in blank).
 
 ## Notes worth knowing up front
 
+- **`target` is opened before step 1.** It is the session's startup URL, not an
+  inert base URL. Point it at the first page the suite actually needs,
+  especially when the application's root route is expensive to load.
 - **Prefer `127.0.0.1` over `localhost`** in the suite `target` and any API
   URLs — it sidesteps an IPv4/IPv6 mismatch some container/dev setups hit
   with `localhost`.
