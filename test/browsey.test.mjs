@@ -157,22 +157,22 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   const browsey = createBrowsey({ adapter });
   const context = { artifact_root: await tempArtifactRoot() };
 
-  assert.deepEqual(browsey.capabilities(), { provider: "fake" });
+  // capabilities() surfaces the derived prompt_loop flag; the fake adapter has
+  // neither command nor page_map, so it is false.
+  assert.deepEqual(browsey.capabilities(), { provider: "fake", prompt_loop: false });
 
   await browsey.start_session(
     { live_view: false, metadata: { task: "smoke" } },
     context,
   );
-  await browsey.run_prompt({
-    session_id: "bsn_1",
-    prompt: "Summarize this page",
-  }, context);
   await browsey.run_command({
     session_id: "bsn_1",
     command: ["click", "@e1"],
   }, context);
   await browsey.stop_session({ session_id: "bsn_1" }, context);
 
+  // run_prompt no longer passes through to adapter.run_prompt (it is the
+  // Browsey-owned brain loop / brain_required gate), so it does not appear here.
   assert.deepEqual(adapter.calls, [
     [
       "start_session",
@@ -185,18 +185,6 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
         live_view: false,
         timeout_ms: 60000,
         metadata: { task: "smoke" },
-      },
-    ],
-    [
-      "run_prompt",
-      {
-        session_id: "bsn_1",
-        prompt: "Summarize this page",
-        url: null,
-        max_steps: 10,
-        timeout_ms: 120000,
-        evidence: {},
-        metadata: {},
       },
     ],
     [

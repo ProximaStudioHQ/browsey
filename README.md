@@ -57,6 +57,7 @@ Pin a ref if you want a fixed version, e.g. `github:yusuf-jkhan1/browsey#<tag-or
 ```sh
 browsey verify path/to/x.suite.json     # run a verification suite
 browsey inspect https://example.com     # one-shot page inspection
+browsey serve                           # HTTP service over the browser primitives
 browsey doctor                          # check node + agent-browser
 ```
 
@@ -134,3 +135,24 @@ of the committed JSON:
 a variable that isn't set **fails fast** (exit 2) naming the missing
 variable(s), rather than silently running with a blank value. Write `$${VAR}`
 to emit a literal `${VAR}` without interpolating it.
+
+## Driving the browser (runtime)
+
+Suites verify; the **command rail** drives. Beyond `verify`, Browsey exposes the
+raw session primitives so a product can use it as a runtime browser-automation
+tool (in place of a hosted browser tool). Two ways in:
+
+- **Library** — `import { BrowseyClient } from "browsey"`: `start_session`,
+  `run_command`, `page_map`, `run_prompt`, `stop_session`.
+- **HTTP service** — `browsey serve` exposes those same primitives over HTTP for
+  non-Node consumers, behind Bearer auth (`BROWSEY_API_KEY`).
+
+The consuming agent drives the command rail directly. Optionally, `run_prompt`
+adds a **bring-your-own-model brain** (goal in, receipt out) that loops
+`page_map → decide → run_command` for you — the model is injected, so you point
+it at OpenRouter or any OpenAI-compatible endpoint; Browsey ships no model of
+its own.
+
+See [`skills/browsey/references/driving.md`](skills/browsey/references/driving.md)
+for the full rail, the HTTP routes, the `run_prompt` brain contract, and a
+Python example.

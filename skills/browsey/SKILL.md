@@ -152,6 +152,10 @@ browsey verify <path-to-suite.json> [--headed] [--json] [--provider <local|steel
 Exit codes: `0` every step + run-check passed · `1` a step/assertion failed
 (or the driver errored) · `2` usage/file-not-found/parse error.
 
+To *drive* a live browser at runtime (the primitive rail, the `run_prompt`
+brain, and the `browsey serve` HTTP surface for non-Node consumers) rather than
+run verification suites, see [references/driving.md](references/driving.md).
+
 On a failure, read the printed assertion message plus its attached facts
 (`observed_elements`, `observed_value`, `observed_text`, failing request/console
 entries, …) and the step's `screenshot:` reference — the evidence is meant to

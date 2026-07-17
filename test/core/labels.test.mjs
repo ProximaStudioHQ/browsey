@@ -28,6 +28,15 @@ test("exports normalized provider-neutral labels only", () => {
   assert.equal(LABELS.includes("browser_failed"), false);
 });
 
+test("exports the run_prompt brain-loop labels as non-challenge core labels", () => {
+  assert.equal(LABEL.BRAIN_REQUIRED, "brain_required");
+  assert.equal(LABEL.PROMPT_STEP_BUDGET_EXHAUSTED, "prompt_step_budget_exhausted");
+  assert.equal(isCoreLabel("brain_required"), true);
+  assert.equal(isCoreLabel("prompt_step_budget_exhausted"), true);
+  assert.equal(isChallengeLabel("brain_required"), false);
+  assert.equal(isChallengeLabel("prompt_step_budget_exhausted"), false);
+});
+
 test("marks challenge labels separately", () => {
   assert.deepEqual(CHALLENGE_LABELS, [
     "auth_required",

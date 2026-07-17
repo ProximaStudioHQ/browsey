@@ -18,12 +18,14 @@ usage() {
 Usage:
   browsey verify <suite.json> [--headed] [--json] [--provider <name>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
+  browsey serve [--provider <name>] [--port <n>] [--host <addr>] [--insecure]
   browsey doctor
   browsey --help
 
 Commands:
   verify    Run a *.suite.json verification suite (exit 0 pass / 1 fail / 2 usage).
   inspect   One-shot page inspection: open a URL and report what is on the page.
+  serve     Start the Browsey HTTP service (needs BROWSEY_API_KEY, or --insecure).
   doctor    Check the CLI and prove that a browser can launch.
 EOF
 }
@@ -41,6 +43,9 @@ case "$command" in
     ;;
   inspect)
     exec node "$STACK_ROOT/src/cli/inspect.mjs" "$@"
+    ;;
+  serve)
+    exec node "$STACK_ROOT/src/cli/serve.mjs" "$@"
     ;;
   doctor)
     doctor

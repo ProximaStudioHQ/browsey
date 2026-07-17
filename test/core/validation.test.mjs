@@ -96,18 +96,23 @@ test("validates start_session against an explicit active provider", () => {
 });
 
 test("validates session-bound run_prompt inputs", () => {
+  const accepted = validateRunPromptInput({
+    session_id: "bsn_123",
+    goal: "Find the checkout button.",
+    max_steps: 500,
+    allowed_commands: ["Open", "click"],
+  });
+  assert.equal(accepted.input.goal, "Find the checkout button.");
+  assert.equal(accepted.input.max_steps, 50);
+  assert.deepEqual(accepted.input.allowed_commands, ["open", "click"]);
+
   assert.equal(
-    validateRunPromptInput({
-      session_id: "bsn_123",
-      prompt: "Find the checkout button.",
-      max_steps: 500,
-      timeout_ms: 1,
-    }).input.max_steps,
-    50,
+    validateRunPromptInput({ session_id: "bsn_123", goal: "Do a thing." }).input.max_steps,
+    12,
   );
 
   const result = validateRunPromptInput(
-    { session_id: "bsn_123", prompt: "" },
+    { session_id: "bsn_123", goal: "" },
     { idFactory: ids },
   );
   assert.equal(result.ok, false);

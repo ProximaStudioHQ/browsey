@@ -70,8 +70,8 @@ function summarizeTraceInput(operation, input) {
   if (!input || typeof input !== "object") return null;
 
   const summary = redactTraceValue(input);
-  if (operation === "run_prompt" && typeof input.prompt === "string") {
-    summary.prompt = `[redacted:${input.prompt.length}]`;
+  if (operation === "run_prompt" && typeof input.goal === "string") {
+    summary.goal = `[redacted:${input.goal.length}]`;
   }
   return summary;
 }

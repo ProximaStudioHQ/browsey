@@ -6,11 +6,14 @@ import {
   validateStopSessionInput,
 } from "./core/validation.mjs";
 import { isChallengeLabel } from "./core/labels.mjs";
+import { createBrainRequiredReceipt } from "./core/receipts.mjs";
+import { deriveCapabilities, hasPromptLoopCapability } from "./core/sessions.mjs";
 import {
   TRACE_EVENT,
   createTraceContext,
   recordTraceEvent,
 } from "./core/traces.mjs";
+import { runPromptLoop } from "./brain/loop.mjs";
 import { createFirecrawlAdapter } from "./providers/firecrawl/adapter.mjs";
 import {
   assertProviderAdapter,
@@ -30,7 +33,7 @@ export class BrowseyClient {
   }
 
   capabilities() {
-    return this.#adapter.capabilities();
+    return deriveCapabilities(this.#adapter.capabilities());
   }
 
   async start_session(input = {}, context = {}) {
@@ -53,14 +56,33 @@ export class BrowseyClient {
     const traceContext = createTraceContext(context);
     await traceStart(traceContext, TRACE_EVENT.PROMPT_START, "run_prompt", input);
 
+    // run_prompt is the Browsey-owned brain loop. It runs when a `brain` is
+    // injected AND the provider structurally supports `command` + `page_map`,
+    // reusing this client's traced run_command/page_map. Without a brain it
+    // returns a clean brain_required receipt — it never silently degrades. The
+    // adapter.run_prompt native seam stays reserved for provider-native prompt
+    // and is not wired here.
     const validation = validateRunPromptInput(input, traceContext);
-    const receipt = validation.ok
-      ? enforceProviderReceiptBoundary(
-          "run_prompt",
-          await this.#adapter.run_prompt(validation.input, traceContext),
-          traceContext,
-        )
-      : validation.receipt;
+    let receipt;
+    if (!validation.ok) {
+      receipt = validation.receipt;
+    } else if (context.brain && hasPromptLoopCapability(this.#adapter.capabilities())) {
+      receipt = enforceProviderReceiptBoundary(
+        "run_prompt",
+        await runPromptLoop({
+          client: this,
+          input: validation.input,
+          brain: context.brain,
+          trace: traceContext,
+        }),
+        traceContext,
+      );
+    } else {
+      receipt = createBrainRequiredReceipt(
+        { session_id: validation.input.session_id, provider: this.#adapter.name },
+        traceContext,
+      );
+    }
     await traceFinal(traceContext, TRACE_EVENT.PROMPT_END, "run_prompt", input, receipt);
     return receipt;
   }

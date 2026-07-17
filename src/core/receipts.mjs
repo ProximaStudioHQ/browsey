@@ -8,6 +8,12 @@ const UNSUPPORTED_SESSION_PROMPT_MESSAGE =
 const UNSUPPORTED_SESSION_PROMPT_RETRY_HINT =
   "Use page_map plus run_command, or use a sessionless scrape/interact prompt task if available.";
 
+const BRAIN_REQUIRED_MESSAGE =
+  "run_prompt requires an injected brain. Provide context.brain (for example createOpenAICompatibleBrain from browsey/brain).";
+
+const BRAIN_REQUIRED_RETRY_HINT =
+  "Pass a brain via context.brain, or drive the session directly with page_map plus run_command.";
+
 export function createReceipt(fields, context = {}) {
   const ok = Boolean(fields.ok);
   const receipt = {
@@ -27,7 +33,7 @@ export function createReceipt(fields, context = {}) {
     error: fields.error ?? null,
   };
 
-  for (const key of ["session", "output", "page_map", "receipts"]) {
+  for (const key of ["session", "output", "page_map", "receipts", "summary", "steps"]) {
     if (Object.hasOwn(fields, key)) {
       receipt[key] = fields[key];
     }
@@ -103,6 +109,19 @@ export function createUnsupportedSessionPromptReceipt(options = {}, context = {}
     {
       ...options,
       retry_hint: options.retry_hint ?? UNSUPPORTED_SESSION_PROMPT_RETRY_HINT,
+    },
+    context,
+  );
+}
+
+export function createBrainRequiredReceipt(options = {}, context = {}) {
+  return createErrorReceipt(
+    "run_prompt",
+    LABEL.BRAIN_REQUIRED,
+    BRAIN_REQUIRED_MESSAGE,
+    {
+      ...options,
+      retry_hint: options.retry_hint ?? BRAIN_REQUIRED_RETRY_HINT,
     },
     context,
   );

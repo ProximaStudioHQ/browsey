@@ -73,47 +73,30 @@ export function validateRunPromptInput(input, context = {}) {
   const sessionId = normalizeRequiredString(input.session_id, "session_id");
   if (!sessionId.ok) return invalid("run_prompt", sessionId.message, context);
 
-  const prompt = normalizeRequiredString(input.prompt, "prompt");
-  if (!prompt.ok) return invalid("run_prompt", prompt.message, context);
-  if (prompt.value.length > 8000) {
-    return invalid("run_prompt", "prompt must be 8000 characters or fewer.", context);
+  const goal = normalizeRequiredString(input.goal, "goal");
+  if (!goal.ok) return invalid("run_prompt", goal.message, context);
+  if (goal.value.length > 8000) {
+    return invalid("run_prompt", "goal must be 8000 characters or fewer.", context);
   }
-
-  const url = normalizeUrl(input.url, { required: false });
-  if (!url.ok) return invalid("run_prompt", url.message, context);
 
   const maxSteps = normalizeInteger(input.max_steps, {
     field: "max_steps",
-    defaultValue: 10,
+    defaultValue: 12,
     min: 1,
     max: 50,
   });
   if (!maxSteps.ok) return invalid("run_prompt", maxSteps.message, context);
 
-  const timeout = normalizeInteger(input.timeout_ms, {
-    field: "timeout_ms",
-    defaultValue: 120000,
-    min: 1000,
-    max: 300000,
-  });
-  if (!timeout.ok) return invalid("run_prompt", timeout.message, context);
-
-  const evidence = normalizeObject(input.evidence, {}, "evidence");
-  if (!evidence.ok) return invalid("run_prompt", evidence.message, context);
-
-  const metadata = normalizeObject(input.metadata, {}, "metadata");
-  if (!metadata.ok) return invalid("run_prompt", metadata.message, context);
+  const allowedCommands = normalizeAllowedCommands(input.allowed_commands);
+  if (!allowedCommands.ok) return invalid("run_prompt", allowedCommands.message, context);
 
   return {
     ok: true,
     input: {
       session_id: sessionId.value,
-      prompt: prompt.value,
-      url: url.value,
+      goal: goal.value,
       max_steps: maxSteps.value,
-      timeout_ms: timeout.value,
-      evidence: evidence.value,
-      metadata: metadata.value,
+      allowed_commands: allowedCommands.value,
     },
   };
 }
@@ -326,6 +309,28 @@ function normalizeBoolean(value, defaultValue, field) {
   }
 
   return { ok: true, value };
+}
+
+function normalizeAllowedCommands(value) {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+
+  if (!Array.isArray(value) || value.length === 0) {
+    return {
+      ok: false,
+      message: "allowed_commands must be a non-empty array of verb strings.",
+    };
+  }
+
+  const verbs = [];
+  for (const verb of value) {
+    if (typeof verb !== "string" || verb.trim() === "") {
+      return { ok: false, message: "allowed_commands entries must be non-empty strings." };
+    }
+    verbs.push(verb.trim().toLowerCase());
+  }
+  return { ok: true, value: verbs };
 }
 
 function normalizeObject(value, defaultValue, field) {

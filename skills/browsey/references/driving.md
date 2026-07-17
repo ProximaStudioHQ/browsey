@@ -1,0 +1,233 @@
+# Driving the Browser (Runtime Automation)
+
+This is the **runtime** rail: how a product *drives a real browser* through
+Browsey — distinct from the verification rail (`browsey verify`, which runs
+`*.suite.json` checks against a build). Same engine, different consumer:
+verification asks "did this build behave?"; driving asks "go do this in a live
+browser right now."
+
+Browsey stays **general-purpose**. It exposes browser *primitives* and one
+goal-driven loop. Your product keeps its own tool schemas, user policy, and
+fallbacks (e.g. a hosted tool like Composio) on its side of the boundary —
+Browsey does not encode your product's decisions. See `SKILL.md` and the
+product boundary for the framing: Browsey is the reusable core, not any one
+consumer's shape.
+
+## The primitive rail
+
+Every provider exposes the same minimal contract:
+
+```
+start_session(input)  ->  open a browser session (optionally at a target URL)
+run_command(input)    ->  drive it with agent-browser verbs (open, click,
+                          fill, find, wait, screenshot, ...)
+page_map(input)       ->  a compact, redacted map of the current page
+                          (url, visible text, actionable elements with @refs)
+stop_session(input)   ->  end the session
+```
+
+`run_command` takes `{ session_id, command: [...] }`, where `command` is an
+agent-browser argv array (`["open","https://example.com"]`,
+`["find","text","Sign in","click"]`, `["fill","@e3","user@example.com"]`).
+`page_map` is how a caller (or the brain) sees the page between actions; prefer
+the element `@refs` it returns over brittle CSS selectors.
+
+Every receipt is already **boundary-redacted** — no `storage_state`, CDP url,
+or secret ever leaves the client. What you get back is safe to log or forward.
+
+### Provider choice: local vs Steel
+
+- **`local`** (default) drives local Chromium. It can reach `localhost`, so it
+  is the right choice for driving your own app or an internal target.
+- **`steel`** drives a **hosted, remote** Steel session — cloud Chromium on the
+  **public web only** (it cannot see your `localhost`). Reach for it when the
+  target is a public site, or when you need Steel's residential proxy /
+  captcha-solving to survive bot defenses. Requires `STEEL_API_KEY`; optional
+  `STEEL_USE_PROXY` / `STEEL_SOLVE_CAPTCHA`.
+
+## `run_prompt` — the brain (goal in, receipt out)
+
+**The primitive rail above is the simple default.** The common way to drive
+Browsey is for the consuming agent to read `page_map` and issue `run_command`s
+itself, using its own model — no Browsey-side LLM, no extra key. `run_prompt` and
+its brain are **optional**: a convenience for when you would rather hand Browsey a
+goal and let a **bring-your-own-model** brain run the loop. Browsey never requires
+a brain or any LLM.
+
+`run_prompt` is the Browsey-owned loop: give it a goal, it reads `page_map`,
+issues `run_command`s, and repeats until the goal is met — over **any** session,
+Steel included. It is provider-agnostic and lives at the client layer.
+
+```
+run_prompt({ session_id, goal, max_steps = 12, allowed_commands? }, { brain })
+```
+
+**Core stays LLM-free — you inject the brain.** Browsey owns the *harness* (the
+loop, the tool schema over `run_command`, `page_map` formatting, stop
+conditions, challenge handling) and delegates only token generation to a
+`brain` function you pass via the call **context**:
+
+```
+brain(state) -> decision
+  state    = { goal, page, history, step, max_steps }   // history is redacted
+  decision = { action: "command", command: [...] }
+           | { action: "done", summary }
+           | { action: "give_up", reason }
+```
+
+- No `brain` in the context → `run_prompt` returns a clean **`brain_required`**
+  receipt. It never silently degrades.
+- `max_steps` (default 12) bounds the loop; exhausting it fails with
+  `prompt_step_budget_exhausted` and a retry hint.
+- `allowed_commands` optionally restricts the leading verb the brain may use, on
+  top of the always-on command safety validation.
+
+### The optional OpenAI-compatible brain (bring your own model)
+
+A convenience factory ships as an **optional** `browsey/brain` export. It talks to
+any **OpenAI-compatible** `/chat/completions` endpoint via `fetch` — **no SDK**,
+and **no baked-in model** (provider flexibility is the point). It defaults to
+OpenRouter, so a single key reaches Anthropic, OpenAI, and many others; point
+`baseURL` at any other OpenAI-compatible endpoint to switch providers.
+
+```js
+import { createBrowsey } from "browsey";
+import { createOpenAICompatibleBrain } from "browsey/brain";
+
+const client = createBrowsey({ /* adapter */ });
+const brain = createOpenAICompatibleBrain({
+  apiKey: process.env.OPENROUTER_API_KEY,
+  model: "anthropic/claude-3.5-sonnet", // or "openai/gpt-4o", etc. — required, no default
+  // baseURL defaults to https://openrouter.ai/api/v1; override for another endpoint
+});
+
+const receipt = await client.run_prompt(
+  { session_id, goal: "Find the pricing page and report the Pro tier price" },
+  { brain },
+);
+```
+
+Or inject your own `brain(state)` — any function matching the contract works.
+
+### Outcomes: challenge / needs-human
+
+Some flows hit a wall a bot should not fight: a captcha, an MFA prompt, an email
+verification. When a challenge surfaces, the loop **yields** rather than
+looping against it. The receipt comes back with `status: "needs_human"`,
+`human_required: true`, and a `challenge` describing what is blocking. (On
+Steel, the proxy/captcha options may auto-solve some of these before they ever
+surface.) Treat `needs_human` as a hand-off signal, not a failure to retry.
+
+The receipt shape:
+
+```
+{ ok, operation: "run_prompt", session_id, action_id, trace_id, provider,
+  status: "succeeded" | "failed" | "needs_human", label, current_url, summary,
+  steps: [{ step, command, label, status, current_url }...],   // redacted
+  evidence, challenge, human_required, retry_hint, error }
+```
+
+## The HTTP surface (for non-Node consumers)
+
+A Python (or any-language) consumer talks to Browsey over HTTP. Start it with
+`browsey serve`; it wraps **one** `BrowseyClient` behind a small JSON API. The
+responses are the same raw, already-redacted receipts.
+
+```
+browsey serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
+```
+
+Environment:
+
+- `BROWSEY_API_KEY` — the bearer token every request must send
+  (`Authorization: Bearer <key>`). **Required** — the server refuses to start
+  without it unless you pass `--insecure` (a loopback-only dev escape hatch;
+  never expose a keyless port).
+- `BROWSEY_BRAIN_API_KEY` (or `OPENROUTER_API_KEY` as a fallback) **and**
+  `BROWSEY_BRAIN_MODEL` — set **both** to wire the optional OpenAI-compatible
+  brain so `/prompt` works out of the box. `BROWSEY_BRAIN_BASE_URL` overrides the
+  endpoint (default OpenRouter, `https://openrouter.ai/api/v1`). All optional;
+  with no brain wired, `/prompt` returns a clean `brain_required` receipt.
+- `PORT` — default port when `--port` is omitted (else 3000). Host defaults to
+  `127.0.0.1`.
+
+Routes (all JSON; the `:id` in the path becomes `session_id`):
+
+| Method | Path | Maps to |
+|---|---|---|
+| `GET` | `/health` | `{ ok, version }` |
+| `GET` | `/capabilities` | `client.capabilities()` |
+| `POST` | `/sessions` | `start_session` (body is the input) |
+| `POST` | `/sessions/:id/command` | `run_command` (body `{ command:[...] }`) |
+| `POST` | `/sessions/:id/page_map` | `page_map` |
+| `POST` | `/sessions/:id/prompt` | `run_prompt` (body `{ goal, max_steps? }`) |
+| `DELETE` | `/sessions/:id` | `stop_session` |
+
+The server logs one request line per call (method, path, status, ms) and
+**never** logs headers or bodies, so bearer tokens and receipt contents stay out
+of logs.
+
+### Python: start → prompt → stop
+
+```python
+import os, requests
+
+BASE = "http://127.0.0.1:3000"
+HEADERS = {"Authorization": f"Bearer {os.environ['BROWSEY_API_KEY']}"}
+
+# 1. Open a session.
+start = requests.post(f"{BASE}/sessions",
+                      json={"url": "https://example.com"},
+                      headers=HEADERS).json()
+sid = start["session_id"]
+
+try:
+    # 2. Drive it with a goal (the server's configured brain runs the loop).
+    result = requests.post(f"{BASE}/sessions/{sid}/prompt",
+                           json={"goal": "Find the pricing page and report the Pro price",
+                                 "max_steps": 8},
+                           headers=HEADERS).json()
+
+    if result["status"] == "needs_human":
+        # A captcha / MFA / verification surfaced — hand off, don't retry.
+        handle_challenge(result["challenge"])
+    elif result["ok"]:
+        print(result["summary"])
+finally:
+    # 3. Always stop the session.
+    requests.delete(f"{BASE}/sessions/{sid}", headers=HEADERS)
+```
+
+An HTTP `200` means the request was handled; the **domain outcome** lives in the
+receipt (`ok`, `status`, `label`). Transport-level errors use small structured
+JSON: `401` (missing/bad bearer), `400` (malformed body), `404` (unknown route),
+`405` (wrong method).
+
+## Embedding the server in a Node process
+
+Node consumers can skip the CLI and mount the server directly:
+
+```js
+import { createBrowsey } from "browsey";
+import { createHttpServer } from "browsey/http";
+
+const client = createBrowsey({ /* adapter */ });
+const server = createHttpServer({ client, apiKey: process.env.BROWSEY_API_KEY /*, brain */ });
+server.listen(3000, "127.0.0.1");
+```
+
+## Where the boundary sits
+
+Keep on **your** side: the tool schemas you expose to your own agent, your user
+policy (what a given user is allowed to drive), your product-specific fallbacks
+(hand off to a hosted browser tool, ask the user, etc.). Browsey gives you the
+primitives and the loop; it does not decide your product's behavior. That
+separation is what lets one Browsey serve many consumers.
+
+## Follow-on (not built): the replayable suite byproduct
+
+A natural next step — **not** in this version — is for a `run_prompt` run to emit
+a **replayable suite** as a byproduct: map a flow once with the brain, then
+capture the successful command sequence as a deterministic `*.suite.json` that
+replays with zero LLM tokens. That is the compile-once-replay path (see the
+parking lot); it is out of scope here and noted only so the seam is visible.

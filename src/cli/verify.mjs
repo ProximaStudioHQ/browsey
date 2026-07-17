@@ -18,10 +18,8 @@ import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
-import { createLocalAdapter } from "../providers/local/index.mjs";
-import { createSteelAdapter } from "../providers/steel/index.mjs";
+import { createProviderClient } from "./provider-client.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { parseSuite, SuiteError } from "../verify/suite.mjs";
 
@@ -48,25 +46,8 @@ Exit codes: 0 = all passed, 1 = a step/assertion failed, 2 = usage/file/parse er
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 
-function defaultCreateClient({ headed, provider } = {}) {
-  if (provider === "steel") {
-    const apiKey = process.env.STEEL_API_KEY;
-    if (!apiKey) {
-      throw new Error("Provider 'steel' requires STEEL_API_KEY in the environment.");
-    }
-    const useProxy = isEnvTrue(process.env.STEEL_USE_PROXY);
-    const solveCaptcha = isEnvTrue(process.env.STEEL_SOLVE_CAPTCHA);
-    return createBrowsey({ adapter: createSteelAdapter({ apiKey, useProxy, solveCaptcha }) });
-  }
-  return createBrowsey({ adapter: createLocalAdapter({ headed }) });
-}
-
-function isEnvTrue(value) {
-  return value === "1" || value === "true";
-}
-
 export async function runVerifyCli(argv = [], deps = {}) {
-  const createClient = deps.createClient ?? defaultCreateClient;
+  const createClient = deps.createClient ?? createProviderClient;
   const stdout = deps.stdout ?? ((s) => process.stdout.write(s));
   const stderr = deps.stderr ?? ((s) => process.stderr.write(s));
 

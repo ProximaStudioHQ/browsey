@@ -8,6 +8,8 @@ export const LABEL = Object.freeze({
   TIMEOUT: "timeout",
   UNKNOWN: "unknown",
 
+  BRAIN_REQUIRED: "brain_required",
+
   VALIDATION_FAILED: "validation_failed",
   COMMAND_REJECTED: "command_rejected",
   NAVIGATION_FAILED: "navigation_failed",
@@ -15,6 +17,7 @@ export const LABEL = Object.freeze({
   POSTCONDITION_FAILED: "postcondition_failed",
   PAGE_DRIFTED: "page_drifted",
   TASK_FAILED: "task_failed",
+  PROMPT_STEP_BUDGET_EXHAUSTED: "prompt_step_budget_exhausted",
 
   AUTH_REQUIRED: "auth_required",
   EMAIL_VERIFICATION_REQUIRED: "email_verification_required",
