@@ -11,6 +11,12 @@ import { evaluatePostcondition } from "../../core/postconditions.mjs";
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
+import { redactPublicUrl } from "../../core/evidence.mjs";
+import {
+  createProviderContext,
+  getStartRuntimeContext,
+  getStopRuntimeContext,
+} from "../../core/provider-context.mjs";
 import {
   TRACE_EVENT,
   recordTraceEvent,
@@ -38,10 +44,14 @@ import {
   scrubInternalActionValue,
 } from "../../actions/internal-context.mjs";
 
-const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
-  ...DEFAULT_FIRECRAWL_CAPABILITIES,
-  command: "raw_passthrough",
-  page_map: true,
+const PROVIDER = "firecrawl";
+const FIRECRAWL_LIFECYCLE_CAPABILITIES = DEFAULT_FIRECRAWL_CAPABILITIES;
+
+const LIFECYCLE = Object.freeze({
+  ACTIVE: "active",
+  CLOSING: "closing",
+  CLEANUP_FAILED: "cleanup_failed",
+  STOPPED: "stopped",
 });
 
 const RAW_PROVIDER_OUTPUT_KEYS = new Set([
@@ -67,8 +77,6 @@ export function createFirecrawlAdapter(options = {}) {
 }
 
 export class FirecrawlAdapter {
-  name = "firecrawl";
-
   #client;
   #sessions = new Map();
 
@@ -76,11 +84,16 @@ export class FirecrawlAdapter {
     this.#client = options.client ?? createFirecrawlClient(options);
   }
 
+  get name() {
+    return PROVIDER;
+  }
+
   capabilities() {
     return FIRECRAWL_LIFECYCLE_CAPABILITIES;
   }
 
   async start_session(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     const unsupportedRequest = unsupportedStartSessionOption(input, context);
     if (unsupportedRequest) return unsupportedRequest;
 
@@ -90,54 +103,72 @@ export class FirecrawlAdapter {
       request: createSessionRequestSummary(input),
     });
 
+    let providerSession;
     try {
       const raw = await this.#client.createBrowserSession(input);
-      const providerSession = normalizeStartedSession(raw);
-      await recordProviderCall(context, "start_session", {
-        ...providerSummary,
-        response: createSessionResponseSummary(providerSession),
-      });
-      const sessionId = createSessionId(context.idFactory);
-      const publicSession = createSession({
-        session_id: sessionId,
-        provider: this.name,
-        current_url: null,
-        live_view_url:
-          providerSession.interactiveLiveViewUrl ?? providerSession.liveViewUrl ?? null,
-        capabilities: this.capabilities(),
-      });
-
-      this.#sessions.set(sessionId, {
-        ...providerSession,
-        session_id: sessionId,
-        current_url: null,
-        stopped: false,
-      });
-
-      return createReceipt(
-        {
-          operation: "start_session",
-          ok: true,
-          session_id: sessionId,
-          provider: this.name,
-          current_url: publicSession.current_url,
-          session: publicSession,
-        },
-        context,
-      );
+      providerSession = normalizeStartedSession(raw);
     } catch (error) {
       await recordProviderError(context, "start_session", providerSummary, error);
       return providerErrorReceipt("start_session", error, {}, context);
     }
+
+    const sessionId = getStartRuntimeContext(context)?.session_id ??
+      createSessionId(context.idFactory);
+    const publicSession = createSession({
+      session_id: sessionId,
+      provider: this.name,
+      current_url: null,
+      live_view_url: redactPublicUrl(
+        providerSession.interactiveLiveViewUrl ?? providerSession.liveViewUrl ?? null,
+      ),
+      capabilities: this.capabilities(),
+    });
+
+    this.#sessions.set(sessionId, {
+      ...providerSession,
+      session_id: sessionId,
+      current_url: null,
+      lifecycle: LIFECYCLE.ACTIVE,
+    });
+
+    try {
+      await recordProviderCall(context, "start_session", {
+        ...providerSummary,
+        response: createSessionResponseSummary(providerSession),
+      });
+    } catch {
+      // Remote creation and local cleanup ownership are already committed.
+      // Trace persistence is ancillary and cannot hide the authoritative ID.
+    }
+    return createReceipt(
+      {
+        operation: "start_session",
+        ok: true,
+        session_id: sessionId,
+        provider: this.name,
+        current_url: publicSession.current_url,
+        session: publicSession,
+      },
+      context,
+    );
   }
 
   async stop_session(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!session || session.lifecycle === LIFECYCLE.STOPPED) {
       return stoppedReceipt(sessionId, context);
     }
+
+    const stopRuntime = getStopRuntimeContext(context);
+    if (stopRuntime?.signal.aborted) {
+      session.lifecycle = LIFECYCLE.CLEANUP_FAILED;
+      return timeoutReceipt("stop_session", sessionId, context);
+    }
+
+    session.lifecycle = LIFECYCLE.CLOSING;
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.delete",
@@ -147,22 +178,35 @@ export class FirecrawlAdapter {
     });
 
     try {
-      await this.#client.deleteBrowserSession(session.id, input);
-      await recordProviderCall(context, "stop_session", providerSummary);
-      session.stopped = true;
-      return stoppedReceipt(sessionId, context);
+      await this.#client.deleteBrowserSession(session.id, {
+        ...input,
+        ...(stopRuntime ? { signal: stopRuntime.signal } : {}),
+      });
     } catch (error) {
+      const normalized = normalizeSessionProviderError(session, error);
+      if (normalized.label !== LABEL.SESSION_EXPIRED) {
+        session.lifecycle = LIFECYCLE.CLEANUP_FAILED;
+      }
       await recordProviderError(context, "stop_session", providerSummary, error);
-      const normalized = normalizeFirecrawlError(error);
       if (normalized.label === LABEL.SESSION_EXPIRED) {
-        session.stopped = true;
         return stoppedReceipt(sessionId, context);
       }
-      return providerErrorReceipt("stop_session", error, { session_id: sessionId }, context);
+      return providerErrorReceipt(
+        "stop_session",
+        error,
+        { session_id: sessionId },
+        context,
+        session,
+      );
     }
+
+    session.lifecycle = LIFECYCLE.STOPPED;
+    await recordProviderCall(context, "stop_session", providerSummary);
+    return stoppedReceipt(sessionId, context);
   }
 
   async run_prompt(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     return createUnsupportedSessionPromptReceipt(
       { session_id: input.session_id, provider: this.name },
       context,
@@ -170,6 +214,7 @@ export class FirecrawlAdapter {
   }
 
   async run_command(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     if (commandVerb(input.command) === "page_map") {
       return this.page_map(input, context);
     }
@@ -177,7 +222,7 @@ export class FirecrawlAdapter {
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!isActiveSession(session)) {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
@@ -234,12 +279,15 @@ export class FirecrawlAdapter {
         receiptOutput = scrubInternalActionValue(receiptOutput, context);
       }
       let evidence = {};
+      const failed =
+        raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       await recordProviderCall(context, "run_command", {
         ...providerSummary,
         response: executeResponseSummary(output),
+      }, {
+        ok: !failed,
+        label: failed ? (output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED) : null,
       });
-      const failed =
-        raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       if (failed) {
         return createReceipt(
           {
@@ -312,15 +360,23 @@ export class FirecrawlAdapter {
         context,
       );
     } catch (error) {
+      normalizeSessionProviderError(session, error);
       await recordProviderError(context, "run_command", providerSummary, error);
-      return providerErrorReceipt("run_command", error, { session_id: sessionId }, context);
+      return providerErrorReceipt(
+        "run_command",
+        error,
+        { session_id: sessionId },
+        context,
+        session,
+      );
     }
   }
 
   async observe_action_state(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
-    if (!session || session.stopped) {
+    if (!isActiveSession(session)) {
       return {
         ok: false,
         label: LABEL.SESSION_EXPIRED,
@@ -345,6 +401,7 @@ export class FirecrawlAdapter {
   }
 
   async page_map(input = {}, context = {}) {
+    context = createProviderContext(context, this.name);
     const validation = validatePageMapInput(input, context);
     if (!validation.ok) return validation.receipt;
 
@@ -352,7 +409,7 @@ export class FirecrawlAdapter {
     const sessionId = options.session_id;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!isActiveSession(session)) {
       return sessionExpiredReceipt("page_map", sessionId, context);
     }
 
@@ -369,12 +426,15 @@ export class FirecrawlAdapter {
         timeout_ms: options.timeout_ms,
       });
       const output = normalizeExecuteOutput(raw, session);
+      const failed =
+        raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       await recordProviderCall(context, "page_map", {
         ...providerSummary,
         response: executeResponseSummary(output),
+      }, {
+        ok: !failed,
+        label: failed ? (output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED) : null,
       });
-      const failed =
-        raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
       if (failed) {
         return createReceipt(
           {
@@ -436,8 +496,15 @@ export class FirecrawlAdapter {
         context,
       );
     } catch (error) {
+      normalizeSessionProviderError(session, error);
       await recordProviderError(context, "page_map", providerSummary, error);
-      return providerErrorReceipt("page_map", error, { session_id: sessionId }, context);
+      return providerErrorReceipt(
+        "page_map",
+        error,
+        { session_id: sessionId },
+        context,
+        session,
+      );
     }
   }
 }
@@ -492,13 +559,15 @@ async function observePostconditionState(client, session, input, context) {
       timeout_ms: input.timeout_ms,
     });
     const output = normalizeExecuteOutput(raw, session);
+    const failed =
+      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
     await recordProviderCall(context, "run_command", {
       ...providerSummary,
       response: executeResponseSummary(output),
+    }, {
+      ok: !failed,
+      label: failed ? (output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED) : null,
     });
-
-    const failed =
-      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
     if (failed) {
       return {
         ok: false,
@@ -546,8 +615,13 @@ async function observePostconditionState(client, session, input, context) {
       output,
     };
   } catch (error) {
+    const normalized = normalizeSessionProviderError(session, error);
     await recordProviderError(context, "run_command", providerSummary, error);
-    return { ok: false, error };
+    return {
+      ok: false,
+      label: normalized.label,
+      message: normalized.message,
+    };
   }
 }
 
@@ -568,13 +642,15 @@ async function observeActionState(client, session, input, context) {
       timeout_ms: input.timeout_ms,
     });
     const output = normalizeExecuteOutput(raw, session);
+    const failed =
+      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
     await recordProviderCall(context, "run_command", {
       ...providerSummary,
       response: executeResponseSummary(output),
+    }, {
+      ok: !failed,
+      label: failed ? (output.killed ? LABEL.TIMEOUT : LABEL.OBSERVATION_FAILED) : null,
     });
-
-    const failed =
-      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
     if (failed) {
       return {
         ok: false,
@@ -612,11 +688,16 @@ async function observeActionState(client, session, input, context) {
     }
     return { ok: true, state: normalized.page_map };
   } catch (error) {
+    const normalized = normalizeSessionProviderError(session, error);
     await recordProviderError(context, "run_command", providerSummary, error);
     return {
       ok: false,
-      label: LABEL.OBSERVATION_FAILED,
-      message: "Action state observation failed.",
+      label: normalized.label === LABEL.SESSION_EXPIRED
+        ? LABEL.SESSION_EXPIRED
+        : LABEL.OBSERVATION_FAILED,
+      message: normalized.label === LABEL.SESSION_EXPIRED
+        ? normalized.message
+        : "Action state observation failed.",
     };
   }
 }
@@ -625,7 +706,7 @@ async function recordPostconditionTrace(context, operation, postcondition, resul
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.POSTCONDITION,
     operation,
-    provider: "firecrawl",
+    provider: PROVIDER,
     input: {
       postcondition,
       details: result.details,
@@ -645,7 +726,7 @@ function postconditionFailedReceipt(operation, session, output, postcondition, c
       operation,
       ok: false,
       session_id: session.session_id,
-      provider: "firecrawl",
+      provider: PROVIDER,
       label: LABEL.POSTCONDITION_FAILED,
       current_url: session.current_url,
       output,
@@ -670,7 +751,7 @@ function postconditionObservationFailedReceipt(
       operation,
       ok: false,
       session_id: session.session_id,
-      provider: "firecrawl",
+      provider: PROVIDER,
       label: observation.label ?? LABEL.PROVIDER_FAILED,
       current_url: session.current_url,
       output: {
@@ -694,13 +775,15 @@ function createProviderSummary(fields) {
   );
 }
 
-async function recordProviderCall(context, operation, summary) {
+async function recordProviderCall(context, operation, summary, options = {}) {
+  const ok = options.ok ?? true;
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_CALL,
     operation,
-    provider: "firecrawl",
+    provider: PROVIDER,
     input: summary,
-    ok: true,
+    ok,
+    label: ok ? null : options.label ?? LABEL.PROVIDER_FAILED,
   });
 }
 
@@ -709,7 +792,7 @@ async function recordProviderError(context, operation, summary, error) {
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_ERROR,
     operation,
-    provider: "firecrawl",
+    provider: PROVIDER,
     input: {
       ...summary,
       error: {
@@ -793,6 +876,7 @@ function stoppedReceipt(sessionId, context) {
       operation: "stop_session",
       ok: true,
       session_id: sessionId,
+      provider: PROVIDER,
       status: STATUS.STOPPED,
       label: LABEL.TASK_SUCCEEDED,
     },
@@ -800,15 +884,29 @@ function stoppedReceipt(sessionId, context) {
   );
 }
 
-function providerErrorReceipt(operation, error, options, context) {
-  const normalized = normalizeFirecrawlError(error);
+function timeoutReceipt(operation, sessionId, context) {
+  return createErrorReceipt(
+    operation,
+    LABEL.TIMEOUT,
+    "Firecrawl cleanup timed out.",
+    {
+      session_id: sessionId,
+      provider: PROVIDER,
+      retry_hint: "Retry cleanup for this browser session.",
+    },
+    context,
+  );
+}
+
+function providerErrorReceipt(operation, error, options, context, session = null) {
+  const normalized = normalizeSessionProviderError(session, error);
   return createErrorReceipt(
     operation,
     normalized.label,
     normalized.message,
     {
       ...options,
-      provider: "firecrawl",
+      provider: PROVIDER,
       retry_hint: normalized.retry_hint,
     },
     context,
@@ -822,11 +920,23 @@ function sessionExpiredReceipt(operation, sessionId, context) {
     "Browser session is unknown, stopped, or expired.",
     {
       session_id: sessionId,
-      provider: "firecrawl",
+      provider: PROVIDER,
       retry_hint: "Start a new browser session.",
     },
     context,
   );
+}
+
+function normalizeSessionProviderError(session, error) {
+  const normalized = normalizeFirecrawlError(error);
+  if (session && normalized.label === LABEL.SESSION_EXPIRED) {
+    session.lifecycle = LIFECYCLE.STOPPED;
+  }
+  return normalized;
+}
+
+function isActiveSession(session) {
+  return Boolean(session) && session.lifecycle === LIFECYCLE.ACTIVE;
 }
 
 function normalizeExecuteOutput(raw, session) {
@@ -849,7 +959,7 @@ async function writeScreenshotEvidence(raw, session, context) {
     content_type: "image/png",
     data: bytes,
     metadata: {
-      provider: "firecrawl",
+      provider: PROVIDER,
       source: "agent-browser-screenshot",
     },
   });
@@ -906,7 +1016,7 @@ function unsupportedStartSessionOption(input, context) {
     return createUnsupportedCapabilityReceipt(
       "start_session",
       "Firecrawl Browser Sandbox session creation cannot navigate to an initial URL in this slice.",
-      { provider: "firecrawl" },
+      { provider: PROVIDER },
       context,
     );
   }
@@ -915,7 +1025,7 @@ function unsupportedStartSessionOption(input, context) {
     return createUnsupportedCapabilityReceipt(
       "start_session",
       "Firecrawl Browser Sandbox session creation cannot set viewport in this slice.",
-      { provider: "firecrawl" },
+      { provider: PROVIDER },
       context,
     );
   }
@@ -924,7 +1034,7 @@ function unsupportedStartSessionOption(input, context) {
     return createUnsupportedCapabilityReceipt(
       "start_session",
       "Firecrawl Browser Sandbox session creation cannot inject storage_state; use the local provider for storage_state-backed auth.",
-      { provider: "firecrawl" },
+      { provider: PROVIDER },
       context,
     );
   }

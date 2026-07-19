@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL } from "../../../src/core/labels.mjs";
+import {
+  createStartRuntimeContext,
+  createStopRuntimeContext,
+} from "../../../src/core/provider-context.mjs";
 import { STATUS } from "../../../src/core/statuses.mjs";
 import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
 import { createInternalActionContext } from "../../../src/actions/internal-context.mjs";
@@ -108,13 +112,45 @@ function codesOf(shell) {
   return shell.calls.map((call) => call.code);
 }
 
-test("capabilities is a sync plain object with raw_passthrough command", () => {
+test("capabilities is the exact immutable Local v1 native descriptor", () => {
   const adapter = createLocalAdapter({ runShell: createShell() });
   const caps = adapter.capabilities();
   assert.equal(adapter.name, "local");
-  assert.equal(caps.command, "raw_passthrough");
-  assert.equal(caps.page_map, true);
+  assert.deepEqual(caps, {
+    schema_version: 1,
+    provider: "local",
+    session_prompt: false,
+    sessionless_prompt: false,
+    command: "raw_passthrough",
+    page_map: true,
+    start_options: {
+      initial_url: true,
+      profile_key: true,
+      storage_state: true,
+      viewport: true,
+      live_view: false,
+    },
+    residential_proxy: false,
+    captcha_solving: false,
+  });
   assert.equal(Object.getPrototypeOf(caps), Object.prototype);
+  assert.equal(Object.isFrozen(caps), true);
+  assert.equal(Object.isFrozen(caps.start_options), true);
+  assert.throws(() => {
+    adapter.name = "steel";
+  }, TypeError);
+});
+
+test("start_session honors the client-owned runtime session id", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const context = createStartRuntimeContext({ idFactory: ids() }, {
+    session_id: "bsn_client_owned",
+  });
+
+  const receipt = await adapter.start_session({}, context);
+
+  assert.equal(receipt.session_id, "bsn_client_owned");
+  assert.equal(receipt.session.session_id, "bsn_client_owned");
 });
 
 test("start_session mints a session, sets a unique AGENT_BROWSER_SESSION_NAME, and labels receipts local", async () => {
@@ -559,17 +595,32 @@ test("run_command via page_map verb delegates to page_map", async () => {
   assert.equal(receipt.provider, "local");
 });
 
-test("run_prompt returns unsupported_capability labeled local", async () => {
-  const adapter = createLocalAdapter({ runShell: createShell() });
+test("run_prompt is always native-unsupported for active, stopped, and unknown sessions", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({}, { idFactory: ids() });
 
-  const receipt = await adapter.run_prompt(
+  const active = await adapter.run_prompt(
     { session_id: start.session_id, prompt: "do a thing" },
     { idFactory: ids() },
   );
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
-  assert.equal(receipt.provider, "local");
+  await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
+  const callsAfterStop = shell.calls.length;
+  const stopped = await adapter.run_prompt(
+    { session_id: start.session_id, prompt: "do a thing" },
+    { idFactory: ids() },
+  );
+  const unknown = await adapter.run_prompt(
+    { session_id: "bsn_unknown", prompt: "do a thing" },
+    { idFactory: ids() },
+  );
+
+  for (const receipt of [active, stopped, unknown]) {
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+    assert.equal(receipt.provider, "local");
+  }
+  assert.equal(shell.calls.length, callsAfterStop, "native prompt never touches transport");
 });
 
 test("run_command on an unknown session returns session_expired labeled local", async () => {
@@ -603,6 +654,320 @@ test("stop_session for an unknown session is a no-op success", async () => {
   const receipt = await adapter.stop_session({ session_id: "bsn_unknown" }, { idFactory: ids() });
   assert.equal(receipt.ok, true);
   assert.equal(receipt.status, STATUS.STOPPED);
+  assert.equal(receipt.provider, "local");
+});
+
+test("stop_session reports failed cleanup, expires actions, and retries only unfinished stages", async () => {
+  let closeCalls = 0;
+  const shell = createShell();
+  const runShell = async (code, options) => {
+    if (code.includes("'close'")) {
+      closeCalls += 1;
+      if (closeCalls === 1) {
+        return { stdout: "", stderr: "close failed", exit_code: 1, killed: false };
+      }
+    }
+    return shell(code, options);
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+
+  const failed = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(failed.label, LABEL.PROVIDER_FAILED);
+  assert.equal(failed.provider, "local");
+
+  const callsBeforeExpiredAction = shell.calls.length;
+  const expired = await adapter.run_command(
+    { session_id: started.session_id, command: ["click", "@e1"] },
+    { idFactory: ids() },
+  );
+  assert.equal(expired.label, LABEL.SESSION_EXPIRED);
+  const unsupportedPrompt = await adapter.run_prompt(
+    { session_id: started.session_id, prompt: "continue" },
+    { idFactory: ids() },
+  );
+  assert.equal(unsupportedPrompt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(shell.calls.length, callsBeforeExpiredAction, "expired action makes no shell call");
+
+  const retried = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+  assert.equal(retried.ok, true);
+  assert.equal(retried.status, STATUS.STOPPED);
+  assert.equal(closeCalls, 2);
+});
+
+test("a pre-aborted stop performs no shell call and remains retryable", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const controller = new AbortController();
+  controller.abort();
+  const stopContext = createStopRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+    deadline_at: Date.now() + 1000,
+  });
+
+  const before = shell.calls.length;
+  const failed = await adapter.stop_session({ session_id: started.session_id }, stopContext);
+
+  assert.equal(failed.ok, false);
+  assert.equal(failed.label, LABEL.PROVIDER_FAILED);
+  assert.equal(shell.calls.length, before);
+
+  const retried = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+  assert.equal(retried.ok, true);
+});
+
+test("successful close is retained when abort wins immediately after transport settles", async () => {
+  const controller = new AbortController();
+  let closeCalls = 0;
+  const runShell = async (code) => {
+    if (code.includes("'close'")) {
+      closeCalls += 1;
+      controller.abort();
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const context = createStopRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+    deadline_at: 1000,
+  });
+
+  const interrupted = await adapter.stop_session(
+    { session_id: started.session_id, timeout_ms: 5000 },
+    context,
+  );
+  const retried = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+
+  assert.equal(interrupted.ok, false);
+  assert.equal(retried.ok, true);
+  assert.equal(closeCalls, 1, "confirmed close is not repeated");
+});
+
+test("strict managed-trace failure after close is ancillary and never repeats close", async () => {
+  let closeCalls = 0;
+  const runShell = async (code) => {
+    if (code.includes("'close'")) closeCalls += 1;
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({}, { idFactory: ids(), trace: false });
+  const strictContext = {
+    idFactory: ids(),
+    trace_id: "trc_strict_close",
+    trace: { strict: true },
+    artifact_store: {
+      async writeTraceEvent(_traceId, event) {
+        if (event.type === "provider.call" && event.input?.command?.[0] === "close") {
+          throw new Error("managed trace unavailable");
+        }
+      },
+    },
+  };
+
+  const first = await adapter.stop_session({ session_id: started.session_id }, strictContext);
+  const second = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(closeCalls, 1);
+});
+
+test("strict capture diagnostics are ancillary and cannot prevent teardown", async () => {
+  let closeCalls = 0;
+  const secret = "capture exception secret bytes";
+  const runShell = async (code) => {
+    if (code.includes("cookies get")) throw new Error(secret);
+    if (code.includes("'close'")) closeCalls += 1;
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const profileStore = {
+    async readProfile() { return null; },
+    async writeTraceEvent() { throw new Error("strict trace unavailable"); },
+  };
+  const started = await adapter.start_session(
+    { profile_key: "acct" },
+    { idFactory: ids(), artifact_store: profileStore, trace: false },
+  );
+
+  const stopped = await adapter.stop_session(
+    { session_id: started.session_id },
+    {
+      idFactory: ids(),
+      artifact_store: profileStore,
+      trace_id: "trc_strict_capture",
+      trace: { strict: true },
+    },
+  );
+
+  assert.equal(stopped.ok, true);
+  assert.equal(closeCalls, 1);
+});
+
+test("profile state is captured to memory, cleanup is confirmed, then persistence runs", async () => {
+  const order = [];
+  const runShell = async (code) => {
+    if (code.includes("cookies get")) {
+      order.push("capture-cookies");
+      return {
+        stdout: JSON.stringify({ success: true, data: { cookies: [{ name: "sid", value: "abc" }] } }),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    if (code.includes("storage local get")) {
+      order.push("capture-storage");
+      return {
+        stdout: JSON.stringify({ success: true, data: { data: { theme: "dark" } } }),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    if (code.includes("'close'")) order.push("close");
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const writes = [];
+  const artifact_store = {
+    async readProfile() { return null; },
+    async writeProfile(key, state) {
+      order.push("write-profile");
+      writes.push({ key, state });
+    },
+    async writeTraceEvent() {},
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const context = { idFactory: ids(), artifact_store };
+  const started = await adapter.start_session({ profile_key: "acct" }, context);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id }, context);
+
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(order, ["capture-cookies", "capture-storage", "close", "write-profile"]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].key, "acct");
+  assert.equal(writes[0].state.cookies[0].value, "abc");
+});
+
+test("ordinary profile capture failure still tears down and never clobbers a profile", async () => {
+  const order = [];
+  const runShell = async (code) => {
+    if (code.includes("cookies get")) {
+      order.push("capture-failed");
+      return { stdout: "bad-json", stderr: "", exit_code: 0, killed: false };
+    }
+    if (code.includes("storage local get")) {
+      return { stdout: JSON.stringify({ success: true, data: { data: {} } }), stderr: "", exit_code: 0, killed: false };
+    }
+    if (code.includes("'close'")) order.push("close");
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  let writes = 0;
+  const artifact_store = {
+    async readProfile() { return null; },
+    async writeProfile() { writes += 1; },
+    async writeTraceEvent() {},
+  };
+  const context = { idFactory: ids(), artifact_store };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({ profile_key: "acct" }, context);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id }, context);
+
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(order, ["capture-failed", "close"]);
+  assert.equal(writes, 0);
+});
+
+test("profile persistence rejection cannot undo confirmed cleanup and is not retried", async () => {
+  let closeCalls = 0;
+  let writes = 0;
+  const runShell = async (code) => {
+    if (code.includes("cookies get")) {
+      return {
+        stdout: JSON.stringify({ success: true, data: { cookies: [{ name: "sid", value: "abc" }] } }),
+        stderr: "",
+        exit_code: 0,
+        killed: false,
+      };
+    }
+    if (code.includes("storage local get")) {
+      return { stdout: JSON.stringify({ success: true, data: { data: {} } }), stderr: "", exit_code: 0, killed: false };
+    }
+    if (code.includes("'close'")) closeCalls += 1;
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const artifact_store = {
+    async readProfile() { return null; },
+    async writeProfile() {
+      writes += 1;
+      throw new Error("disk unavailable");
+    },
+    async writeTraceEvent() {},
+  };
+  const context = { idFactory: ids(), artifact_store };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({ profile_key: "acct" }, context);
+
+  const first = await adapter.stop_session({ session_id: started.session_id }, context);
+  const second = await adapter.stop_session({ session_id: started.session_id }, context);
+
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(closeCalls, 1);
+  assert.equal(writes, 1);
+});
+
+test("an interrupted profile capture runs no later stage and retry skips capture", async () => {
+  const controller = new AbortController();
+  const commands = [];
+  const runShell = async (code) => {
+    commands.push(code);
+    if (code.includes("cookies get")) controller.abort();
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const artifact_store = {
+    async readProfile() { return null; },
+    async writeTraceEvent() {},
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const base = { idFactory: ids(), artifact_store };
+  const started = await adapter.start_session({ profile_key: "acct" }, base);
+  const stopContext = createStopRuntimeContext(base, {
+    signal: controller.signal,
+    deadline_at: Date.now() + 5000,
+  });
+
+  const first = await adapter.stop_session({ session_id: started.session_id }, stopContext);
+
+  assert.equal(first.ok, false);
+  assert.equal(commands.filter((code) => code.includes("cookies get")).length, 1);
+  assert.equal(commands.some((code) => code.includes("storage local get")), false);
+  assert.equal(commands.some((code) => code.includes("'close'")), false);
+
+  const second = await adapter.stop_session({ session_id: started.session_id }, base);
+  assert.equal(second.ok, true);
+  assert.equal(commands.filter((code) => code.includes("cookies get")).length, 1);
+  assert.equal(commands.filter((code) => code.includes("'close'")).length, 1);
 });
 
 // --- snapshot-observation postconditions (text_visible / page_changed) ----
@@ -1332,12 +1697,43 @@ test("thrown internal observation errors persist only fixed safe trace facts", a
   assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(secret));
 });
 
-test("failed provider-call traces include capped redacted stderr and are marked failed", async () => {
+test("ordinary provider exceptions persist only fixed safe trace facts", async () => {
   const trace = traceCapturingStore();
+  const secret = "ordinary thrown provider secret bytes";
+  const shell = async (code) => {
+    if (code.includes("'click'")) throw new Error(secret);
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = {
+    idFactory: ids(),
+    artifact_store: trace.store,
+    trace_id: "trc_ordinary_thrown",
+  };
+  const started = await adapter.start_session({}, { ...context, trace: false });
+
+  const receipt = await adapter.run_command(
+    { session_id: started.session_id, command: ["click", "@e1"] },
+    context,
+  );
+
+  assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  const errorEvent = trace.events.find((event) => event.type === "provider.error");
+  assert.deepEqual(errorEvent.input.error, {
+    label: LABEL.PROVIDER_FAILED,
+    message_present: true,
+    message_length: secret.length,
+  });
+  assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(secret));
+});
+
+test("failed provider-call traces keep only safe lengths and never diagnostic bodies", async () => {
+  const trace = traceCapturingStore();
+  const opaqueSentinel = "opaque-provider-diagnostic::snowman-☃::not-a-known-secret-shape";
   const shell = createShell({
     "'open'": {
       exit_code: 1,
-      stderr: "Auto-launch failed: Chrome not found. Authorization: Bearer secret-token",
+      stderr: opaqueSentinel,
     },
   });
   const adapter = createLocalAdapter({ runShell: shell });
@@ -1350,6 +1746,9 @@ test("failed provider-call traces include capped redacted stderr and are marked 
   );
   assert.equal(failedCall.ok, false);
   assert.equal(failedCall.label, LABEL.ACTION_FAILED);
-  assert.match(failedCall.input.stderr, /Chrome not found/);
-  assert.doesNotMatch(failedCall.input.stderr, /secret-token/);
+  assert.equal(failedCall.input.stdout_length, 0);
+  assert.equal(failedCall.input.stderr_length, opaqueSentinel.length);
+  assert.equal(Object.hasOwn(failedCall.input, "stderr"), false);
+  assert.equal(Object.hasOwn(failedCall.input, "stdout"), false);
+  assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(opaqueSentinel));
 });

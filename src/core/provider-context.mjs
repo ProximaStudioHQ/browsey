@@ -1,0 +1,106 @@
+const PROVIDER_CONTEXT = Symbol("browsey.provider-context");
+const START_RUNTIME_CONTEXT = Symbol("browsey.start-runtime-context");
+const STOP_RUNTIME_CONTEXT = Symbol("browsey.stop-runtime-context");
+
+export function createProviderContext(context = {}, provider) {
+  const normalizedProvider = normalizeNonEmptyString(provider);
+  if (!normalizedProvider) {
+    throw new TypeError("Browsey provider context requires a provider.");
+  }
+
+  return writeInternalRecord(context, PROVIDER_CONTEXT, normalizedProvider);
+}
+
+export function getProviderContext(context = {}) {
+  const provider = readInternalRecord(context, PROVIDER_CONTEXT);
+  return normalizeNonEmptyString(provider);
+}
+
+export function createStartRuntimeContext(context = {}, { session_id } = {}) {
+  const normalizedSessionId = normalizeNonEmptyString(session_id);
+  if (!normalizedSessionId) {
+    throw new TypeError("Browsey start runtime requires a session ID.");
+  }
+
+  return writeInternalRecord(
+    context,
+    START_RUNTIME_CONTEXT,
+    Object.freeze({ session_id: normalizedSessionId }),
+  );
+}
+
+export function getStartRuntimeContext(context = {}) {
+  const runtime = readInternalRecord(context, START_RUNTIME_CONTEXT);
+  if (!isExactObject(runtime, ["session_id"])) return null;
+  if (!normalizeNonEmptyString(runtime.session_id)) return null;
+  return runtime;
+}
+
+export function createStopRuntimeContext(
+  context = {},
+  { signal, deadline_at } = {},
+) {
+  if (!isAbortSignalLike(signal) || !Number.isFinite(deadline_at)) {
+    throw new TypeError("Browsey stop runtime is invalid.");
+  }
+
+  return writeInternalRecord(
+    context,
+    STOP_RUNTIME_CONTEXT,
+    Object.freeze({ signal, deadline_at }),
+  );
+}
+
+export function getStopRuntimeContext(context = {}) {
+  const runtime = readInternalRecord(context, STOP_RUNTIME_CONTEXT);
+  if (!isExactObject(runtime, ["signal", "deadline_at"])) return null;
+  if (!isAbortSignalLike(runtime.signal) || !Number.isFinite(runtime.deadline_at)) {
+    return null;
+  }
+  return runtime;
+}
+
+function writeInternalRecord(context, symbol, value) {
+  const copy = isObjectLike(context) ? { ...context } : {};
+  Object.defineProperty(copy, symbol, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: false,
+  });
+  return copy;
+}
+
+function readInternalRecord(context, symbol) {
+  if (!isObjectLike(context)) return null;
+  const descriptor = Object.getOwnPropertyDescriptor(context, symbol);
+  return descriptor && Object.hasOwn(descriptor, "value")
+    ? descriptor.value
+    : null;
+}
+
+function normalizeNonEmptyString(value) {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized === "" ? null : normalized;
+}
+
+function isAbortSignalLike(value) {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof value.aborted === "boolean" &&
+      typeof value.addEventListener === "function" &&
+      typeof value.removeEventListener === "function",
+  );
+}
+
+function isExactObject(value, keys) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const actual = Object.keys(value);
+  return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function isObjectLike(value) {
+  return value !== null && (typeof value === "object" || typeof value === "function");
+}

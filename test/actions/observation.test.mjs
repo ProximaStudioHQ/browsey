@@ -7,7 +7,9 @@ import {
   evaluateIntrinsicProof,
   findNormalizedRawTextMatch,
   parseBooleanProbe,
+  validatePrivateActionObservation,
 } from "../../src/actions/observation.mjs";
+import { LABEL } from "../../src/core/labels.mjs";
 
 function actionElement(overrides = {}) {
   return {
@@ -43,6 +45,100 @@ function actionState(overrides = {}) {
     ...overrides,
   };
 }
+
+test("private action observations accept the exact recursively closed shape", () => {
+  const state = actionState({
+    elements: [actionElement({
+      value: "",
+      selectors: ["@e1", "#save"],
+      bounds: { x: 1, y: 2, width: 100, height: 30 },
+    })],
+  });
+  const result = validatePrivateActionObservation({ ok: true, state });
+
+  assert.deepEqual(result, { ok: true, state });
+  assert.notEqual(result.state, state);
+  assert.equal(result.state.elements[0].value, "");
+});
+
+test("private action observations reject extra or malformed nested fields", () => {
+  const state = actionState();
+  const cases = [
+    { ok: true, state, raw_provider: { id: "secret" } },
+    { ok: true, state: { ...state, extra: true } },
+    {
+      ok: true,
+      state: {
+        ...state,
+        content: [{ ...state.content[0], provider_response: "secret" }],
+      },
+    },
+    {
+      ok: true,
+      state: {
+        ...state,
+        elements: [{ ...state.elements[0], observed: { ...state.elements[0].observed, extra: true } }],
+      },
+    },
+    {
+      ok: true,
+      state: {
+        ...state,
+        elements: [{ ...state.elements[0], bounds: { x: 0, y: 0, width: Infinity, height: 1 } }],
+      },
+    },
+  ];
+
+  for (const value of cases) {
+    assert.deepEqual(validatePrivateActionObservation(value), {
+      ok: false,
+      label: LABEL.PROVIDER_FAILED,
+      message: "Provider action observation was invalid.",
+    });
+  }
+});
+
+test("private action observation failures preserve safe terminal expiration", () => {
+  const terminal = validatePrivateActionObservation({
+    ok: false,
+    label: LABEL.SESSION_EXPIRED,
+    message: "Session expired token=provider-secret " + "x".repeat(1000),
+  });
+
+  assert.equal(terminal.ok, false);
+  assert.equal(terminal.label, LABEL.SESSION_EXPIRED);
+  assert.ok(terminal.message.length <= 500);
+  assert.doesNotMatch(terminal.message, /provider-secret/);
+
+  assert.deepEqual(
+    validatePrivateActionObservation({
+      ok: false,
+      label: LABEL.TASK_SUCCEEDED,
+      message: "contradictory",
+    }),
+    {
+      ok: false,
+      label: LABEL.PROVIDER_FAILED,
+      message: "Provider action observation was invalid.",
+    },
+  );
+});
+
+test("private action observation getters fail without being evaluated", () => {
+  let getterCalls = 0;
+  const value = { ok: true };
+  Object.defineProperty(value, "state", {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error("secret");
+    },
+  });
+
+  const result = validatePrivateActionObservation(value);
+  assert.equal(result.label, LABEL.PROVIDER_FAILED);
+  assert.equal(getterCalls, 0);
+});
 
 test("parses only unambiguous successful boolean probe output", () => {
   for (const [output, value] of [

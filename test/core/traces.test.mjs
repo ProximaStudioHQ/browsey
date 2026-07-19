@@ -3,9 +3,33 @@ import test from "node:test";
 
 import {
   TRACE_EVENT,
+  createTraceContext,
   recordTraceEvent,
   summarizeCommandForTrace,
 } from "../../src/core/traces.mjs";
+import {
+  createProviderContext,
+  getProviderContext,
+} from "../../src/core/provider-context.mjs";
+
+test("trace contexts preserve configured provider identity for outer events", async () => {
+  const events = [];
+  const context = createTraceContext(createProviderContext({
+    trace_id: "trc_provider",
+    artifact_store: {
+      async appendTraceEvent(_traceId, event) {
+        events.push(event);
+      },
+    },
+  }, "steel"));
+
+  assert.equal(getProviderContext(context), "steel");
+  await recordTraceEvent(context, {
+    type: TRACE_EVENT.SESSION_START,
+    operation: "start_session",
+  });
+  assert.equal(events[0].provider, "steel");
+});
 
 test("rendered-text wait arguments never enter command traces", () => {
   const secret = "private rendered body text $()`'\nnext";

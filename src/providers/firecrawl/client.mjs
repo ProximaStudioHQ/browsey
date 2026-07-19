@@ -25,6 +25,7 @@ export function createFirecrawlClient(options = {}) {
         method: "POST",
         body: buildCreateBrowserBody(input, config),
         timeout_ms: input.timeout_ms,
+        signal: input.signal,
       });
     },
 
@@ -33,6 +34,7 @@ export function createFirecrawlClient(options = {}) {
       return request(config, `/v2/browser/${encoded}`, {
         method: "DELETE",
         timeout_ms: input.timeout_ms,
+        signal: input.signal,
         allowEmptyResponse: true,
       });
     },
@@ -43,6 +45,7 @@ export function createFirecrawlClient(options = {}) {
         method: "POST",
         body: buildExecuteBrowserBody(input),
         timeout_ms: input.timeout_ms,
+        signal: input.signal,
       });
     },
   };
@@ -101,7 +104,7 @@ async function request(config, path, options) {
     init.body = JSON.stringify(options.body);
   }
 
-  const timeout = createRequestTimeout(options.timeout_ms);
+  const timeout = createRequestTimeout(options.timeout_ms, options.signal);
   if (timeout.signal) {
     init.signal = timeout.signal;
   }
@@ -156,22 +159,49 @@ function normalizeBaseUrl(baseUrl) {
   return String(baseUrl).replace(/\/+$/, "");
 }
 
-function createRequestTimeout(timeoutMs) {
-  if (
-    !Number.isFinite(timeoutMs) ||
-    timeoutMs <= 0 ||
-    typeof AbortController !== "function"
-  ) {
+function createRequestTimeout(timeoutMs, externalSignal) {
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const hasExternalSignal = isAbortSignalLike(externalSignal);
+  if (typeof AbortController !== "function") {
+    return {
+      signal: hasExternalSignal ? externalSignal : null,
+      clear() {},
+    };
+  }
+  if (!hasTimeout && !hasExternalSignal) {
     return { signal: null, clear() {} };
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  timer.unref?.();
+  const abortFromExternal = () => controller.abort(externalSignal.reason);
+  if (hasExternalSignal) {
+    if (externalSignal.aborted) {
+      abortFromExternal();
+    } else {
+      externalSignal.addEventListener("abort", abortFromExternal, { once: true });
+    }
+  }
+  const timer = hasTimeout
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  timer?.unref?.();
   return {
     signal: controller.signal,
     clear() {
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
+      if (hasExternalSignal) {
+        externalSignal.removeEventListener("abort", abortFromExternal);
+      }
     },
   };
+}
+
+function isAbortSignalLike(value) {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof value.aborted === "boolean" &&
+      typeof value.addEventListener === "function" &&
+      typeof value.removeEventListener === "function",
+  );
 }

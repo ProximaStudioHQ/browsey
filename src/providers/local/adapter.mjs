@@ -12,7 +12,13 @@ import {
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
 import { evaluatePostcondition } from "../../core/postconditions.mjs";
-import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
+import { createSession, snapshotNativeCapabilities } from "../../core/sessions.mjs";
+import {
+  createProviderContext,
+  getProviderContext,
+  getStartRuntimeContext,
+  getStopRuntimeContext,
+} from "../../core/provider-context.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId, createId } from "../../core/ids.mjs";
 import {
@@ -55,14 +61,25 @@ import {
 const PROVIDER = "local";
 
 const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
-  ...DEFAULT_FIRECRAWL_CAPABILITIES,
-  command: "raw_passthrough",
-  page_map: true,
+  schema_version: 1,
+  provider: PROVIDER,
   session_prompt: false,
   sessionless_prompt: false,
+  command: "raw_passthrough",
+  page_map: true,
+  start_options: Object.freeze({
+    initial_url: true,
+    profile_key: true,
+    storage_state: true,
+    viewport: true,
+    live_view: false,
+  }),
+  residential_proxy: false,
+  captcha_solving: false,
 });
 
 const OBSERVER_MAX_NETWORK = 120;
+const STOP_BUDGETS = new WeakMap();
 
 // Native console/errors commands. Both buffers accumulate for the whole
 // session and survive navigation, and NEITHER is cleared by the adapter:
@@ -82,9 +99,8 @@ export function createLocalAdapter(options = {}) {
 }
 
 export class LocalAdapter {
-  name = PROVIDER;
-
   #runShell;
+  #provider;
   #capabilities;
   #lifecycle;
   #execDecorator;
@@ -94,10 +110,11 @@ export class LocalAdapter {
 
   constructor(options = {}) {
     this.#runShell = options.runShell ?? defaultRunShell;
-    if (typeof options.name === "string" && options.name.trim() !== "") {
-      this.name = options.name;
-    }
-    this.#capabilities = options.capabilities ?? LOCAL_LIFECYCLE_CAPABILITIES;
+    this.#provider = normalizeProviderName(options.name);
+    this.#capabilities = snapshotNativeCapabilities(
+      options.capabilities ?? LOCAL_LIFECYCLE_CAPABILITIES,
+      this.#provider,
+    );
     // Optional browser-acquisition lifecycle. Default (local) self-launches
     // Chromium on the first `open` and needs neither hook. A remote runtime
     // (e.g. Steel) injects onAcquire — provision the remote session on start —
@@ -118,11 +135,15 @@ export class LocalAdapter {
     // so Steel's remote CDP adapter never depends on a host browser and tests
     // with injected shell transports remain cheap.
     this.#browserEnvironment = null;
-    this.#resolveBrowserEnvironment = this.name === PROVIDER
+    this.#resolveBrowserEnvironment = this.#provider === PROVIDER
       ? () => (options.resolveBrowserEnvironment ?? resolveLocalBrowserEnvironment)({
           env: options.env ?? process.env,
         })
       : null;
+  }
+
+  get name() {
+    return this.#provider;
   }
 
   capabilities() {
@@ -130,14 +151,21 @@ export class LocalAdapter {
   }
 
   async start_session(input = {}, context = {}) {
-    const sessionId = createSessionId(context.idFactory);
+    context = createProviderContext(context, this.#provider);
+    const sessionId = getStartRuntimeContext(context)?.session_id ?? createSessionId(context.idFactory);
     const sessionName = createId("abx", context.idFactory);
     const session = {
       session_id: sessionId,
       session_name: sessionName,
       current_url: null,
       profile_key: input.profile_key ?? null,
-      stopped: false,
+      lifecycle_state: "active",
+      cleanup: {
+        profile_attempted: false,
+        pending_profile: null,
+        close_confirmed: false,
+        release_confirmed: !this.#lifecycle?.onRelease,
+      },
       // Watcher attestation state: the nonce the network-observer readback must
       // echo (set at every injection), and the ring-delta tails (identity of
       // the last-seen entry) into the two accumulating native buffers.
@@ -196,7 +224,7 @@ export class LocalAdapter {
 
       const publicSession = createSession({
         session_id: sessionId,
-        provider: PROVIDER,
+        provider: this.#provider,
         current_url: session.current_url,
         live_view_url: null,
         capabilities: this.capabilities(),
@@ -207,7 +235,7 @@ export class LocalAdapter {
           operation: "start_session",
           ok: true,
           session_id: sessionId,
-          provider: PROVIDER,
+          provider: this.#provider,
           current_url: session.current_url,
           session: publicSession,
         },
@@ -221,45 +249,109 @@ export class LocalAdapter {
   }
 
   async stop_session(input = {}, context = {}) {
+    context = createProviderContext(context, this.#provider);
+    initializeStopBudget(context, input.timeout_ms);
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!session || session.lifecycle_state === "stopped") {
       return stoppedReceipt(sessionId, context);
     }
 
+    if (session.lifecycle_state === "closing") {
+      return cleanupFailedReceipt(sessionId, context);
+    }
+
+    session.lifecycle_state = "closing";
     try {
-      if (session.profile_key) {
-        const capture = await this.#captureStorageState(session, input.timeout_ms, context);
-        // Only persist a real capture. Never overwrite an existing profile with
-        // empty/failed state — a transient capture failure must not clobber a
-        // good login (see .ystack/notes/local-agent-browser-spike.md).
-        if (capture.ok && !capture.degenerate) {
-          await writeProfile(context, session.profile_key, capture.state);
+      assertStopBudget(context);
+
+      if (session.profile_key && !session.cleanup.profile_attempted) {
+        session.cleanup.profile_attempted = true;
+        try {
+          const capture = await this.#captureStorageState(session, input.timeout_ms, context);
+          // Capture stays in memory until authoritative cleanup is confirmed.
+          // A failed or empty capture never clobbers a durable profile.
+          if (capture.ok && !capture.degenerate) {
+            session.cleanup.pending_profile = capture.state;
+          }
+        } catch (error) {
+          if (error instanceof StopInterruptedError) throw error;
+          await recordProviderErrorAncillary(context, "stop_session", error);
         }
       }
-      await this.#exec(session, ["close"], input.timeout_ms, context);
-      // Remote runtimes release their provisioned session here; local is a no-op.
-      if (this.#lifecycle?.onRelease) {
-        await this.#lifecycle.onRelease({ session });
+
+      if (!session.cleanup.close_confirmed) {
+        const closed = await this.#exec(
+          session,
+          ["close"],
+          input.timeout_ms,
+          context,
+          undefined,
+          {
+            onTransportSettled(output) {
+              if (output.exit_code === 0 && !output.killed) {
+                session.cleanup.close_confirmed = true;
+              }
+            },
+            traceAncillary: true,
+          },
+        );
+        if (closed.exit_code !== 0 || closed.killed) {
+          throw new Error("Browser runtime close was not confirmed.");
+        }
       }
-      session.stopped = true;
+
+      if (!session.cleanup.release_confirmed) {
+        const stage = stopStageOptions(input.timeout_ms, context);
+        await this.#lifecycle.onRelease({
+          session,
+          timeout_ms: stage.timeout_ms,
+          signal: stage.signal,
+        });
+        session.cleanup.release_confirmed = true;
+        assertStopBudget(context);
+      }
+
+      session.lifecycle_state = "stopped";
+
+      const pendingProfile = session.cleanup.pending_profile;
+      session.cleanup.pending_profile = null;
+      if (pendingProfile && canRunOptionalStopStage(context)) {
+        try {
+          await writeProfile(context, session.profile_key, pendingProfile);
+        } catch (error) {
+          // Profile persistence is post-cleanup and cannot turn confirmed
+          // teardown into a false cleanup failure. It is deliberately not retried.
+          await recordProviderErrorAncillary(context, "stop_session", error);
+        }
+      }
       return stoppedReceipt(sessionId, context);
     } catch (error) {
-      await recordProviderError(context, "stop_session", error);
-      session.stopped = true;
-      return stoppedReceipt(sessionId, context);
+      const cleanupConfirmed = authoritativeCleanupConfirmed(session);
+      if (session.lifecycle_state === "stopped") {
+        return stoppedReceipt(sessionId, context);
+      }
+      session.lifecycle_state = cleanupConfirmed ? "stopped" : "cleanup_failed";
+      if (!(error instanceof StopInterruptedError && getStopRuntimeContext(context)?.signal.aborted)) {
+        await recordProviderErrorAncillary(context, "stop_session", error);
+      }
+      return cleanupConfirmed && !(error instanceof StopInterruptedError)
+        ? stoppedReceipt(sessionId, context)
+        : cleanupFailedReceipt(sessionId, context);
     }
   }
 
   async run_prompt(input = {}, context = {}) {
+    context = createProviderContext(context, this.#provider);
     return createUnsupportedSessionPromptReceipt(
-      { session_id: input.session_id, provider: PROVIDER },
+      { session_id: input.session_id ?? null, provider: this.#provider },
       context,
     );
   }
 
   async run_command(input = {}, context = {}) {
+    context = createProviderContext(context, this.#provider);
     if (commandVerb(input.command) === "page_map") {
       return this.page_map(input, context);
     }
@@ -267,7 +359,7 @@ export class LocalAdapter {
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!session || session.lifecycle_state !== "active") {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
@@ -276,7 +368,7 @@ export class LocalAdapter {
       return createCommandRejectedReceipt(
         "run_command",
         denied.message,
-        { session_id: sessionId, provider: PROVIDER },
+        { session_id: sessionId, provider: this.#provider },
         context,
       );
     }
@@ -321,15 +413,15 @@ export class LocalAdapter {
             operation: "run_command",
             ok: false,
             session_id: sessionId,
-            provider: PROVIDER,
+            provider: this.#provider,
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
             output: receiptOutput,
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
-                ? "Local command execution timed out."
-                : "Local command execution failed.",
+                ? "Browser provider command execution timed out."
+                : "Browser provider command execution failed.",
             },
           },
           context,
@@ -401,7 +493,7 @@ export class LocalAdapter {
           operation: "run_command",
           ok: true,
           session_id: sessionId,
-          provider: PROVIDER,
+          provider: this.#provider,
           current_url: session.current_url,
           evidence,
           output: receiptOutput,
@@ -415,9 +507,10 @@ export class LocalAdapter {
   }
 
   async observe_action_state(input = {}, context = {}) {
+    context = createProviderContext(context, this.#provider);
     const sessionId = input.session_id ?? null;
     const session = this.#sessions.get(sessionId);
-    if (!session || session.stopped) {
+    if (!session || session.lifecycle_state !== "active") {
       return {
         ok: false,
         label: LABEL.SESSION_EXPIRED,
@@ -437,6 +530,7 @@ export class LocalAdapter {
   }
 
   async page_map(input = {}, context = {}) {
+    context = createProviderContext(context, this.#provider);
     const validation = validatePageMapInput(input, context);
     if (!validation.ok) return validation.receipt;
 
@@ -444,7 +538,7 @@ export class LocalAdapter {
     const sessionId = options.session_id;
     const session = this.#sessions.get(sessionId);
 
-    if (!session || session.stopped) {
+    if (!session || session.lifecycle_state !== "active") {
       return sessionExpiredReceipt("page_map", sessionId, context);
     }
 
@@ -457,15 +551,15 @@ export class LocalAdapter {
             operation: "page_map",
             ok: false,
             session_id: sessionId,
-            provider: PROVIDER,
+            provider: this.#provider,
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
             output: summarizePageMapExecuteOutput(output, redactEvidenceString),
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
-                ? "Local page_map execution timed out."
-                : "Local page_map execution failed.",
+                ? "Browser provider page_map execution timed out."
+                : "Browser provider page_map execution failed.",
             },
           },
           context,
@@ -479,7 +573,7 @@ export class LocalAdapter {
             operation: "page_map",
             ok: false,
             session_id: sessionId,
-            provider: PROVIDER,
+            provider: this.#provider,
             label: LABEL.ACTION_FAILED,
             current_url: session.current_url,
             output: summarizePageMapExecuteOutput(output, redactEvidenceString),
@@ -498,7 +592,7 @@ export class LocalAdapter {
           operation: "page_map",
           ok: true,
           session_id: sessionId,
-          provider: PROVIDER,
+          provider: this.#provider,
           current_url: session.current_url,
           page_map: normalized.page_map,
         },
@@ -522,17 +616,17 @@ export class LocalAdapter {
     }
     if (this.#lifecycle?.onRelease) {
       try {
-        await this.#lifecycle.onRelease({ session });
+        await this.#lifecycle.onRelease({ session, timeout_ms: timeoutMs });
       } catch {
         // Remote sessions also expire server-side; preserve the startup failure.
       }
     }
-    session.stopped = true;
+    session.lifecycle_state = "stopped";
     this.#sessions.delete(session.session_id);
   }
 
   // Run a public agent-browser argv command (built via the shared helper).
-  async #exec(session, argv, timeoutMs, context, prebuilt) {
+  async #exec(session, argv, timeoutMs, context, prebuilt, execution = {}) {
     const command = prebuilt ?? buildExecuteCode(argv);
     return this.#execRaw(
       session,
@@ -540,6 +634,7 @@ export class LocalAdapter {
       timeoutMs,
       context,
       summarizeCommandForTrace(argv),
+      execution,
     );
   }
 
@@ -548,7 +643,7 @@ export class LocalAdapter {
   // (observer inject, cookies/storage set) pass a fixed placeholder so the
   // payload bytes NEVER reach the trace log — redaction is structural, not a
   // regex over an already shell-quoted blob.
-  async #execRaw(session, code, timeoutMs, context, traceCommand = code) {
+  async #execRaw(session, code, timeoutMs, context, traceCommand = code, execution = {}) {
     // A remote runtime decorates every command with its CDP target. `exec` is
     // what runs; `trace` is the API-key-free form. The decorator also receives
     // the already-safe command summary so it never needs to recover redacted
@@ -557,16 +652,24 @@ export class LocalAdapter {
       ? this.#execDecorator(session, code, traceCommand)
       : { exec: code, trace: traceCommand };
     const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${exec}`;
+    const stage = stopStageOptions(timeoutMs, context);
     if (this.#resolveBrowserEnvironment && !this.#browserEnvironment) {
       this.#browserEnvironment = Promise.resolve().then(this.#resolveBrowserEnvironment);
     }
     const runtime = this.#browserEnvironment ? await this.#browserEnvironment : null;
     const raw = await this.#runShell(prefixed, {
-      timeout_ms: timeoutMs,
+      timeout_ms: stage.timeout_ms,
+      ...(stage.signal ? { signal: stage.signal } : {}),
       ...(runtime?.env ? { env: runtime.env } : {}),
     });
     const output = normalizeExecuteOutput(raw);
-    await recordProviderCall(context, trace, output);
+    execution.onTransportSettled?.(output);
+    assertStopBudget(context);
+    if (execution.traceAncillary) {
+      await recordProviderCallAncillary(context, trace, output);
+    } else {
+      await recordProviderCall(context, trace, output);
+    }
     return output;
   }
 
@@ -663,7 +766,7 @@ export class LocalAdapter {
       session_id: session.session_id,
       content_type: "application/json",
       data: { console: entries, issues, watched },
-      metadata: { provider: PROVIDER, source: CONSOLE_SOURCE },
+      metadata: { provider: providerFromContext(context), source: CONSOLE_SOURCE },
     });
 
     // Inline, capped, redacted summary on the receipt — see the note on
@@ -709,7 +812,7 @@ export class LocalAdapter {
       session_id: session.session_id,
       content_type: "application/json",
       data: { network, failing: report.failingNetwork, watched, capture_window: captureWindow },
-      metadata: { provider: PROVIDER, source: OBSERVER_GLOBAL_KEY },
+      metadata: { provider: providerFromContext(context), source: OBSERVER_GLOBAL_KEY },
     });
 
     // Inline, capped, redacted console/network summary on the receipt. The
@@ -845,7 +948,7 @@ export class LocalAdapter {
       session_id: session.session_id,
       content_type: "image/png",
       data: bytes,
-      metadata: { provider: PROVIDER, source: "agent-browser-screenshot" },
+      metadata: { provider: providerFromContext(context), source: "agent-browser-screenshot" },
     });
     return { ...artifact, byte_length: bytes.byteLength };
   }
@@ -1176,7 +1279,7 @@ async function recordPostconditionTrace(context, postcondition, result) {
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.POSTCONDITION,
     operation: "run_command",
-    provider: PROVIDER,
+    provider: providerFromContext(context),
     input: { postcondition, details: result.details },
     ok: result.ok,
     label: result.label,
@@ -1187,54 +1290,54 @@ async function recordPostconditionTrace(context, postcondition, result) {
 // placeholder into #execRaw, so no payload bytes ever reach this function.
 async function recordProviderCall(context, command, output) {
   const ok = output.exit_code === 0 && !output.killed;
-  const internalAction = getInternalActionContext(context);
-  const stderr = ok || internalAction
-    ? null
-    : redactedProviderDiagnostic(output.stderr || output.stdout, context);
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_CALL,
     operation: "run_command",
-    provider: PROVIDER,
+    provider: providerFromContext(context),
     input: {
       command,
       exit_code: output.exit_code,
       killed: output.killed,
       stdout_length: output.stdout.length,
       stderr_length: output.stderr.length,
-      ...(stderr ? { stderr } : {}),
     },
     ok,
     label: ok ? null : output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
   });
 }
 
-function redactedProviderDiagnostic(value, context) {
-  const scrubbed = scrubInternalActionValue(String(value ?? "").trim(), context);
-  const redacted = redactEvidenceString(scrubbed);
-  return redacted.length <= 2000 ? redacted : `${redacted.slice(0, 2000)}…`;
-}
-
 async function recordProviderError(context, operation, error) {
   const message = String(error?.message ?? "");
-  const internalAction = getInternalActionContext(context);
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_ERROR,
     operation,
-    provider: PROVIDER,
+    provider: providerFromContext(context),
     input: {
       error: {
         label: LABEL.PROVIDER_FAILED,
-        ...(internalAction
-          ? {
-              message_present: message.length > 0,
-              message_length: message.length,
-            }
-          : { message: scrubInternalActionValue(message, context) }),
+        message_present: message.length > 0,
+        message_length: message.length,
       },
     },
     ok: false,
     label: LABEL.PROVIDER_FAILED,
   });
+}
+
+async function recordProviderCallAncillary(context, command, output) {
+  try {
+    await recordProviderCall(context, command, output);
+  } catch {
+    // Cleanup confirmation outranks managed trace availability.
+  }
+}
+
+async function recordProviderErrorAncillary(context, operation, error) {
+  try {
+    await recordProviderError(context, operation, error);
+  } catch {
+    // Stop diagnostics cannot prevent or undo authoritative teardown.
+  }
 }
 
 async function safeRecordProviderTrace(context, fields) {
@@ -1251,6 +1354,7 @@ function stoppedReceipt(sessionId, context) {
       operation: "stop_session",
       ok: true,
       session_id: sessionId,
+      provider: providerFromContext(context),
       status: STATUS.STOPPED,
       label: LABEL.TASK_SUCCEEDED,
     },
@@ -1264,15 +1368,15 @@ function navigationFailedReceipt(operation, session, opened, context) {
       operation,
       ok: false,
       session_id: session.session_id,
-      provider: PROVIDER,
+      provider: providerFromContext(context),
       label: opened.output?.killed ? LABEL.TIMEOUT : LABEL.NAVIGATION_FAILED,
       current_url: session.current_url,
       output: opened.output,
       error: {
         label: opened.output?.killed ? LABEL.TIMEOUT : LABEL.NAVIGATION_FAILED,
         message: opened.output?.killed
-          ? "Local navigation timed out."
-          : "Local navigation failed.",
+          ? "Browser provider navigation timed out."
+          : "Browser provider navigation failed.",
       },
     },
     context,
@@ -1283,8 +1387,12 @@ function providerErrorReceipt(operation, options, context) {
   return createErrorReceipt(
     operation,
     LABEL.PROVIDER_FAILED,
-    "Local provider request failed.",
-    { ...options, provider: PROVIDER, retry_hint: "Retry, or check the local agent-browser daemon." },
+    "Browser provider request failed.",
+    {
+      ...options,
+      provider: providerFromContext(context),
+      retry_hint: "Retry the operation or check the configured browser provider.",
+    },
     context,
   );
 }
@@ -1294,7 +1402,11 @@ function sessionExpiredReceipt(operation, sessionId, context) {
     operation,
     LABEL.SESSION_EXPIRED,
     "Browser session is unknown, stopped, or expired.",
-    { session_id: sessionId, provider: PROVIDER, retry_hint: "Start a new browser session." },
+    {
+      session_id: sessionId,
+      provider: providerFromContext(context),
+      retry_hint: "Start a new browser session.",
+    },
     context,
   );
 }
@@ -1305,7 +1417,7 @@ function postconditionFailedReceipt(operation, session, output, postcondition, c
       operation,
       ok: false,
       session_id: session.session_id,
-      provider: PROVIDER,
+      provider: providerFromContext(context),
       label: LABEL.POSTCONDITION_FAILED,
       current_url: session.current_url,
       output,
@@ -1321,7 +1433,7 @@ function postconditionObservationFailedReceipt(operation, session, output, obser
       operation,
       ok: false,
       session_id: session.session_id,
-      provider: PROVIDER,
+      provider: providerFromContext(context),
       label: observation.label ?? LABEL.PROVIDER_FAILED,
       current_url: session.current_url,
       output: { command: output, observation: observation.output ?? null },
@@ -1332,4 +1444,80 @@ function postconditionObservationFailedReceipt(operation, session, output, obser
     },
     context,
   );
+}
+
+function cleanupFailedReceipt(sessionId, context) {
+  return createErrorReceipt(
+    "stop_session",
+    LABEL.PROVIDER_FAILED,
+    "Browser provider cleanup was not confirmed.",
+    {
+      session_id: sessionId,
+      provider: providerFromContext(context),
+      retry_hint: "Retry stop_session to finish cleanup.",
+    },
+    context,
+  );
+}
+
+function authoritativeCleanupConfirmed(session) {
+  return session.cleanup.close_confirmed && session.cleanup.release_confirmed;
+}
+
+function providerFromContext(context) {
+  return getProviderContext(context) ?? PROVIDER;
+}
+
+function normalizeProviderName(value) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : PROVIDER;
+}
+
+function stopStageOptions(timeoutMs, context) {
+  const runtime = getStopRuntimeContext(context);
+  if (!runtime) return { timeout_ms: timeoutMs, signal: null };
+  if (runtime.signal.aborted) throw new StopInterruptedError();
+
+  const budget = STOP_BUDGETS.get(context);
+  const remaining = budget ? Math.floor(budget.expires_at - monotonicNow()) : null;
+  if (remaining !== null && remaining <= 0) throw new StopInterruptedError();
+
+  const requested = Number(timeoutMs);
+  const bounded = remaining === null
+    ? (Number.isFinite(requested) && requested > 0 ? requested : undefined)
+    : (Number.isFinite(requested) && requested > 0 ? Math.min(requested, remaining) : remaining);
+  return { timeout_ms: bounded, signal: runtime.signal };
+}
+
+function assertStopBudget(context) {
+  const runtime = getStopRuntimeContext(context);
+  if (!runtime) return;
+  const budget = STOP_BUDGETS.get(context);
+  if (runtime.signal.aborted || (budget && budget.expires_at <= monotonicNow())) {
+    throw new StopInterruptedError();
+  }
+}
+
+function canRunOptionalStopStage(context) {
+  const runtime = getStopRuntimeContext(context);
+  const budget = STOP_BUDGETS.get(context);
+  return !runtime || (!runtime.signal.aborted && (!budget || budget.expires_at > monotonicNow()));
+}
+
+function initializeStopBudget(context, timeoutMs) {
+  if (!getStopRuntimeContext(context)) return;
+  const duration = Number(timeoutMs);
+  if (Number.isFinite(duration) && duration > 0) {
+    STOP_BUDGETS.set(context, { expires_at: monotonicNow() + duration });
+  }
+}
+
+function monotonicNow() {
+  return performance.now();
+}
+
+class StopInterruptedError extends Error {
+  constructor() {
+    super("Browser provider cleanup was interrupted.");
+    this.name = "StopInterruptedError";
+  }
 }

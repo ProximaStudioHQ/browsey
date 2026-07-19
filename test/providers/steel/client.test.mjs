@@ -81,6 +81,55 @@ test("releaseSession POSTs to the release endpoint and returns ok", async () => 
   assert.equal(calls[0].init.method, "POST");
 });
 
+test("releaseSession rejects non-success responses with a typed status", async () => {
+  const { fetchImpl } = fakeFetch(() => jsonResponse({}, { ok: false, status: 503 }));
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
+
+  await assert.rejects(() => client.releaseSession("sess_1"), (error) => {
+    assert.ok(error instanceof SteelClientError);
+    assert.equal(error.status, 503);
+    assert.match(error.message, /release-session failed/);
+    return true;
+  });
+});
+
+test("releaseSession forwards an external abort signal and makes no request when pre-aborted", async () => {
+  const { fetchImpl, calls } = fakeFetch(() => jsonResponse({}));
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
+  const controller = new AbortController();
+  controller.abort();
+
+  await assert.rejects(
+    () => client.releaseSession("sess_1", { signal: controller.signal }),
+    (error) => error instanceof SteelClientError && /aborted/.test(error.message),
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("releaseSession external abort settles an in-flight request", async () => {
+  let observedSignal = null;
+  const fetchImpl = async (_url, init) => {
+    observedSignal = init.signal;
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+  };
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
+  const controller = new AbortController();
+  const pending = client.releaseSession("sess_1", {
+    signal: controller.signal,
+    timeout_ms: 5000,
+  });
+
+  controller.abort();
+
+  await assert.rejects(
+    () => pending,
+    (error) => error instanceof SteelClientError && /aborted/.test(error.message),
+  );
+  assert.equal(observedSignal.aborted, true);
+});
+
 test("Steel requests have a bounded network timeout", async () => {
   const fetchImpl = async (_url, init) => new Promise((resolve, reject) => {
     init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });

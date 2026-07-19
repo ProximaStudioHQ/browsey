@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createBrowsey } from "browsey";
-import { LABEL, STATUS, createChallengeReceipt } from "browsey/core";
+import { LABEL, STATUS, createChallengeReceipt, createReceipt } from "browsey/core";
 
 import { runPromptLoop } from "../../src/brain/loop.mjs";
 
@@ -274,7 +274,23 @@ function fakeAdapter(overrides = {}) {
     name: "local",
     calls,
     capabilities() {
-      return { command: true, page_map: true };
+      return {
+        schema_version: 1,
+        provider: "local",
+        session_prompt: false,
+        sessionless_prompt: false,
+        command: "raw_passthrough",
+        page_map: true,
+        start_options: {
+          initial_url: true,
+          profile_key: true,
+          storage_state: true,
+          viewport: true,
+          live_view: false,
+        },
+        residential_proxy: false,
+        captcha_solving: false,
+      };
     },
     async start_session() {
       return { ok: true, operation: "start_session", provider: "local", session_id: "bsn_1" };
@@ -287,18 +303,18 @@ function fakeAdapter(overrides = {}) {
       calls.run_prompt.push(input);
       return { ok: false, operation: "run_prompt", provider: "local" };
     },
-    async page_map(input) {
+    async page_map(input, context) {
       calls.page_map.push(input);
-      return pageReceipt({ session_id: input.session_id });
+      return createReceipt(pageReceipt({ session_id: input.session_id }), context);
     },
-    async run_command(input) {
+    async run_command(input, context) {
       calls.run_command.push(input);
-      return commandReceipt({
+      return createReceipt(commandReceipt({
         session_id: input.session_id,
         // Raw provider fields the receipt boundary must strip.
         providerResponse: { id: "raw_1", cdpUrl: "wss://cdp.secret.example/x" },
         raw_provider: { id: "raw_1" },
-      });
+      }), context);
     },
     ...overrides,
   };

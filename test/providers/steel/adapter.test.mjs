@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSteelAdapter } from "../../../src/providers/steel/index.mjs";
+import { LABEL } from "../../../src/core/labels.mjs";
+import { createStopRuntimeContext } from "../../../src/core/provider-context.mjs";
+import { createSteelAdapter, SteelClientError } from "../../../src/providers/steel/index.mjs";
 
 function ids() {
   let next = 0;
@@ -11,7 +13,7 @@ function ids() {
 // Fake Steel client: records create/release/connectUrl calls, never touches the
 // network. connectUrl returns a URL carrying a stand-in secret so tests can prove
 // the API key reaches the shell (for execution) but NOT the trace.
-function fakeClient({ id = "sess_test" } = {}) {
+function fakeClient({ id = "sess_test", release = [] } = {}) {
   const calls = { create: [], release: [], connect: [] };
   return {
     calls,
@@ -23,8 +25,11 @@ function fakeClient({ id = "sess_test" } = {}) {
       calls.create.push(body);
       return { id };
     },
-    async releaseSession(sessionId) {
-      calls.release.push(sessionId);
+    async releaseSession(sessionId, options) {
+      calls.release.push({ sessionId, options });
+      const outcome = release.shift();
+      if (outcome instanceof Error) throw outcome;
+      if (typeof outcome === "function") return outcome({ sessionId, options });
       return true;
     },
   };
@@ -63,6 +68,8 @@ test("start_session provisions a Steel session and injects --cdp into every comm
 
   const receipt = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
   assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "steel");
+  assert.equal(receipt.session.provider, "steel");
   assert.equal(adapter.name, "steel");
 
   // A session is always created on start; connectUrl scoped to it.
@@ -104,7 +111,7 @@ test("the CDP URL's API key reaches the shell (for execution) but NOT the trace"
     artifact_store: (record) => traced.push(record),
   };
   const started = await adapter.start_session({ url: "https://example.com" }, context);
-  await adapter.run_command(
+  const commandReceipt = await adapter.run_command(
     {
       session_id: started.session_id,
       command: ["fill", "@e1", "PRIVATE_FIELD_VALUE"],
@@ -123,6 +130,15 @@ test("the CDP URL's API key reaches the shell (for execution) but NOT the trace"
     "typed values must not reach the remote-provider trace",
   );
   assert.ok(serialized.includes("[steel-cdp-url]"), "trace shows the redaction placeholder");
+  assert.equal(commandReceipt.provider, "steel");
+  for (const record of traced.filter((item) => item.type === "trace")) {
+    assert.equal(record.event.provider, "steel");
+  }
+  const evidenceRecords = traced.filter((item) => item.type === "evidence");
+  assert.ok(evidenceRecords.length > 0, "command captured evidence");
+  for (const record of evidenceRecords) {
+    assert.equal(record.artifact.metadata.provider, "steel");
+  }
 });
 
 test("stop_session releases the provisioned session", async () => {
@@ -133,7 +149,7 @@ test("stop_session releases the provisioned session", async () => {
   const start = await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
   await adapter.stop_session({ session_id: start.session_id }, { idFactory: ids() });
 
-  assert.deepEqual(client.calls.release, ["sess_rel"]);
+  assert.deepEqual(client.calls.release.map((call) => call.sessionId), ["sess_rel"]);
 });
 
 test("failed Steel startup releases the provisioned remote session", async () => {
@@ -147,16 +163,175 @@ test("failed Steel startup releases the provisioned remote session", async () =>
   );
 
   assert.equal(receipt.ok, false);
-  assert.deepEqual(client.calls.release, ["sess_failed"]);
+  assert.deepEqual(client.calls.release.map((call) => call.sessionId), ["sess_failed"]);
+  assert.equal(receipt.provider, "steel");
+  assert.doesNotMatch(receipt.error.message, /Local/);
 });
 
-test("steel adapter mirrors the local capability shape plus proxy/captcha flags", () => {
-  const adapter = createSteelAdapter({ client: fakeClient() });
-  const caps = adapter.capabilities();
-  assert.equal(caps.command, "raw_passthrough");
-  assert.equal(caps.page_map, true);
-  assert.equal(caps.session_prompt, false);
-  assert.equal(caps.sessionless_prompt, false);
-  assert.equal(caps.residential_proxy, true);
-  assert.equal(caps.captcha_solving, true);
+test("steel capabilities are exact and configured flags reflect active booleans", () => {
+  const inactive = createSteelAdapter({ client: fakeClient() }).capabilities();
+  assert.deepEqual(inactive, {
+    schema_version: 1,
+    provider: "steel",
+    session_prompt: false,
+    sessionless_prompt: false,
+    command: "raw_passthrough",
+    page_map: true,
+    start_options: {
+      initial_url: true,
+      profile_key: true,
+      storage_state: true,
+      viewport: true,
+      live_view: false,
+    },
+    residential_proxy: false,
+    captcha_solving: false,
+  });
+
+  const active = createSteelAdapter({
+    client: fakeClient(),
+    useProxy: true,
+    solveCaptcha: true,
+  }).capabilities();
+  assert.equal(active.residential_proxy, true);
+  assert.equal(active.captcha_solving, true);
+  assert.equal(Object.isFrozen(active), true);
+  assert.equal(Object.isFrozen(active.start_options), true);
+});
+
+test("direct prompt, command, page-map, stop, and failure receipts stay Steel-bound", async () => {
+  const client = fakeClient();
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const context = { idFactory: ids() };
+  const started = await adapter.start_session({ url: "https://example.com" }, context);
+
+  const prompt = await adapter.run_prompt({ session_id: started.session_id, prompt: "x" }, context);
+  const missing = await adapter.run_command({ session_id: "missing", command: ["click", "@e1"] }, context);
+  const mapped = await adapter.page_map({ session_id: started.session_id }, context);
+  const stopped = await adapter.stop_session(
+    { session_id: started.session_id, timeout_ms: 5000 },
+    context,
+  );
+
+  assert.equal(prompt.provider, "steel");
+  assert.equal(missing.provider, "steel");
+  assert.equal(mapped.provider, "steel");
+  assert.equal(stopped.provider, "steel");
+});
+
+test("Steel native run_prompt stays unsupported after stop and for unknown sessions", async () => {
+  const client = fakeClient();
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  await adapter.stop_session({ session_id: started.session_id }, { idFactory: ids() });
+  const callsAfterStop = shell.commands.length;
+
+  const stopped = await adapter.run_prompt(
+    { session_id: started.session_id, prompt: "x" },
+    { idFactory: ids() },
+  );
+  const unknown = await adapter.run_prompt(
+    { session_id: "bsn_unknown", prompt: "x" },
+    { idFactory: ids() },
+  );
+
+  assert.equal(stopped.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(stopped.provider, "steel");
+  assert.equal(unknown.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(unknown.provider, "steel");
+  assert.equal(shell.commands.length, callsAfterStop);
+});
+
+test("Steel release failure is honest and retry resumes at release without re-closing", async () => {
+  const unavailable = new SteelClientError("temporary", { status: 503 });
+  const client = fakeClient({ id: "sess_retry", release: [unavailable, null] });
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+
+  const first = await adapter.stop_session({ session_id: started.session_id }, { idFactory: ids() });
+  assert.equal(first.ok, false);
+  assert.equal(first.label, LABEL.PROVIDER_FAILED);
+  assert.equal(first.provider, "steel");
+
+  const beforeExpired = shell.commands.length;
+  const expired = await adapter.run_command(
+    { session_id: started.session_id, command: ["click", "@e1"] },
+    { idFactory: ids() },
+  );
+  assert.equal(expired.label, LABEL.SESSION_EXPIRED);
+  assert.equal(shell.commands.length, beforeExpired);
+
+  const second = await adapter.stop_session({ session_id: started.session_id }, { idFactory: ids() });
+  assert.equal(second.ok, true);
+  assert.equal(client.calls.release.length, 2);
+  assert.equal(shell.commands.filter((code) => code.includes("'close'")).length, 1);
+});
+
+test("Steel treats a release 404 as confirmed absence", async () => {
+  const missing = new SteelClientError("gone", { status: 404 });
+  const client = fakeClient({ release: [missing] });
+  const adapter = createSteelAdapter({ client, runShell: fakeShell().runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id }, { idFactory: ids() });
+
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.provider, "steel");
+});
+
+test("Steel release receives the owned stop signal and remaining timeout", async () => {
+  const client = fakeClient();
+  const adapter = createSteelAdapter({ client, runShell: fakeShell().runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const controller = new AbortController();
+  const context = createStopRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+    deadline_at: Date.now() + 5000,
+  });
+
+  const stopped = await adapter.stop_session(
+    { session_id: started.session_id, timeout_ms: 5000 },
+    context,
+  );
+
+  assert.equal(stopped.ok, true);
+  assert.equal(client.calls.release.length, 1);
+  assert.equal(client.calls.release[0].options.signal, controller.signal);
+  assert.ok(client.calls.release[0].options.timeout_ms > 0);
+  assert.ok(client.calls.release[0].options.timeout_ms <= 5000);
+});
+
+test("Steel retains successful release when abort wins before post-release bookkeeping", async () => {
+  const controller = new AbortController();
+  const client = fakeClient({
+    id: "sess_abort_success",
+    release: [() => {
+      controller.abort();
+      return true;
+    }],
+  });
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const context = createStopRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+    deadline_at: 1000,
+  });
+
+  const interrupted = await adapter.stop_session(
+    { session_id: started.session_id, timeout_ms: 5000 },
+    context,
+  );
+  const retried = await adapter.stop_session(
+    { session_id: started.session_id },
+    { idFactory: ids() },
+  );
+
+  assert.equal(interrupted.ok, false);
+  assert.equal(retried.ok, true);
+  assert.equal(client.calls.release.length, 1, "confirmed release is not repeated");
+  assert.equal(shell.commands.filter((code) => code.includes("'close'")).length, 1);
 });

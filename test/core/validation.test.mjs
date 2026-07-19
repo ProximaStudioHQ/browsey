@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL } from "../../src/core/labels.mjs";
+import { createProviderContext } from "../../src/core/provider-context.mjs";
+import { DEFAULT_FIRECRAWL_CAPABILITIES } from "../../src/core/sessions.mjs";
 import {
   validatePageMapInput,
   validateRunCommandInput,
@@ -11,22 +13,24 @@ import {
 } from "../../src/core/validation.mjs";
 
 const ids = () => "fixed-id";
+const firecrawlOptions = {
+  provider: "firecrawl",
+  capabilities: DEFAULT_FIRECRAWL_CAPABILITIES,
+};
 
 test("validates and normalizes start_session input", () => {
   const result = validateStartSessionInput({
-    url: "https://example.com/path",
-    viewport: { width: 1440, height: 1024 },
     timeout_ms: 999999,
     metadata: { request_id: "abc" },
-  });
+  }, {}, firecrawlOptions);
 
   assert.equal(result.ok, true);
   assert.deepEqual(result.input, {
     provider: "firecrawl",
-    url: "https://example.com/path",
+    url: null,
     profile_key: null,
     storage_state: null,
-    viewport: { width: 1440, height: 1024 },
+    viewport: null,
     live_view: true,
     timeout_ms: 120000,
     metadata: { request_id: "abc" },
@@ -34,14 +38,32 @@ test("validates and normalizes start_session input", () => {
 });
 
 test("whitelists a storage_state path and rejects an empty one", () => {
-  const accepted = validateStartSessionInput({ storage_state: "./fixtures/auth.storage.json" });
+  const localOptions = {
+    provider: "local",
+    capabilities: {
+      ...DEFAULT_FIRECRAWL_CAPABILITIES,
+      provider: "local",
+      start_options: {
+        initial_url: true,
+        profile_key: true,
+        storage_state: true,
+        viewport: true,
+        live_view: false,
+      },
+    },
+  };
+  const accepted = validateStartSessionInput(
+    { storage_state: "./fixtures/auth.storage.json" },
+    {},
+    localOptions,
+  );
   assert.equal(accepted.ok, true);
   assert.equal(accepted.input.storage_state, "./fixtures/auth.storage.json");
 
-  const absent = validateStartSessionInput({});
+  const absent = validateStartSessionInput({}, {}, localOptions);
   assert.equal(absent.input.storage_state, null);
 
-  const empty = validateStartSessionInput({ storage_state: "" });
+  const empty = validateStartSessionInput({ storage_state: "" }, {}, localOptions);
   assert.equal(empty.ok, false);
   assert.equal(empty.receipt.label, LABEL.VALIDATION_FAILED);
 });
@@ -49,7 +71,8 @@ test("whitelists a storage_state path and rejects an empty one", () => {
 test("returns validation_failed receipts for invalid public input", () => {
   const result = validateStartSessionInput(
     { url: "javascript:alert(1)" },
-    { idFactory: ids },
+    createProviderContext({ idFactory: ids }, "firecrawl"),
+    firecrawlOptions,
   );
 
   assert.equal(result.ok, false);
@@ -63,7 +86,8 @@ test("returns validation_failed receipts for invalid public input", () => {
 test("returns unsupported_capability for unsupported providers", () => {
   const result = validateStartSessionInput(
     { provider: "browserbase", url: "https://example.com" },
-    { idFactory: ids },
+    createProviderContext({ idFactory: ids }, "firecrawl"),
+    firecrawlOptions,
   );
 
   assert.equal(result.ok, false);
@@ -72,27 +96,80 @@ test("returns unsupported_capability for unsupported providers", () => {
 });
 
 test("leaves start_session viewport unset unless the caller asks for it", () => {
-  const result = validateStartSessionInput({});
+  const result = validateStartSessionInput({}, {}, firecrawlOptions);
 
   assert.equal(result.ok, true);
   assert.equal(result.input.viewport, null);
 });
 
 test("validates start_session against an explicit active provider", () => {
-  const accepted = validateStartSessionInput({}, {}, { provider: "fake" });
+  const capabilities = {
+    ...DEFAULT_FIRECRAWL_CAPABILITIES,
+    provider: "fake",
+  };
+  const accepted = validateStartSessionInput({}, {}, {
+    provider: "fake",
+    capabilities,
+  });
 
   assert.equal(accepted.ok, true);
   assert.equal(accepted.input.provider, "fake");
 
   const rejected = validateStartSessionInput(
     { provider: "firecrawl" },
-    { idFactory: ids },
-    { provider: "fake" },
+    createProviderContext({ idFactory: ids }, "fake"),
+    { provider: "fake", capabilities },
   );
 
   assert.equal(rejected.ok, false);
   assert.equal(rejected.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.match(rejected.receipt.error.message, /Only fake is supported/);
+});
+
+test("enforces exact start-option capabilities and provider-aware live-view defaults", () => {
+  const localCapabilities = {
+    ...DEFAULT_FIRECRAWL_CAPABILITIES,
+    provider: "local",
+    start_options: {
+      initial_url: true,
+      profile_key: true,
+      storage_state: true,
+      viewport: true,
+      live_view: false,
+    },
+  };
+  const localContext = createProviderContext({ idFactory: ids }, "local");
+
+  const defaults = validateStartSessionInput({}, localContext, {
+    provider: "local",
+    capabilities: localCapabilities,
+  });
+  assert.equal(defaults.ok, true);
+  assert.equal(defaults.input.live_view, false);
+
+  const unsupported = validateStartSessionInput(
+    { live_view: true },
+    localContext,
+    { provider: "local", capabilities: localCapabilities },
+  );
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+  assert.equal(unsupported.receipt.provider, "local");
+
+  const explicitFalse = validateStartSessionInput(
+    { live_view: false },
+    localContext,
+    { provider: "local", capabilities: localCapabilities },
+  );
+  assert.equal(explicitFalse.ok, true);
+
+  const firecrawlUrl = validateStartSessionInput(
+    { url: "https://example.test" },
+    createProviderContext({}, "firecrawl"),
+    firecrawlOptions,
+  );
+  assert.equal(firecrawlUrl.ok, false);
+  assert.equal(firecrawlUrl.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
 });
 
 test("validates session-bound run_prompt inputs", () => {

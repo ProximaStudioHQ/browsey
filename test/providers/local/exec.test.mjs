@@ -30,3 +30,30 @@ test("runShell kills a command that exceeds the timeout", async () => {
   assert.equal(result.killed, true);
   assert.notEqual(result.exit_code, 0);
 });
+
+test("runShell does not spawn a command for an already-aborted signal", async () => {
+  const controller = new AbortController();
+  controller.abort();
+
+  const result = await runShell("printf 'must-not-run'", { signal: controller.signal });
+
+  assert.deepEqual(result, {
+    stdout: "",
+    stderr: "",
+    exit_code: -1,
+    killed: true,
+  });
+});
+
+test("runShell abort kills the process group and settles promptly", async () => {
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  const pending = runShell("sleep 5", { signal: controller.signal });
+  setTimeout(() => controller.abort(), 30);
+
+  const result = await pending;
+
+  assert.equal(result.killed, true);
+  assert.notEqual(result.exit_code, 0);
+  assert.ok(Date.now() - startedAt < 1000, "aborted shell command settled promptly");
+});

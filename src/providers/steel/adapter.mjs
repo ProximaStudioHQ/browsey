@@ -17,7 +17,7 @@
 import { LocalAdapter } from "../local/adapter.mjs";
 import { runShell as defaultRunShell } from "../local/exec.mjs";
 import { shellQuote } from "../agent-browser-commands.mjs";
-import { createSteelClient } from "./client.mjs";
+import { createSteelClient, SteelClientError } from "./client.mjs";
 
 const PROVIDER = "steel";
 const TRACE_PLACEHOLDER = "[steel-cdp-url]";
@@ -25,15 +25,6 @@ const TRACE_PLACEHOLDER = "[steel-cdp-url]";
 // Steel reuses the agent-browser command layer verbatim, so its capabilities
 // mirror the local adapter's proven shape (raw command passthrough, page_map,
 // no prompt support) and add provider flags callers may branch on.
-const STEEL_CAPABILITIES = Object.freeze({
-  session_prompt: false,
-  sessionless_prompt: false,
-  command: "raw_passthrough",
-  page_map: true,
-  residential_proxy: true,
-  captcha_solving: true,
-});
-
 export function createSteelAdapter(options = {}) {
   const client =
     options.client ??
@@ -45,9 +36,26 @@ export function createSteelAdapter(options = {}) {
       requestTimeoutMs: options.requestTimeoutMs,
     });
 
-  const useProxy = options.useProxy ?? false;
-  const solveCaptcha = options.solveCaptcha ?? false;
+  const useProxy = options.useProxy === true;
+  const solveCaptcha = options.solveCaptcha === true;
   const apiTimeout = options.apiTimeout;
+  const capabilities = {
+    schema_version: 1,
+    provider: PROVIDER,
+    session_prompt: false,
+    sessionless_prompt: false,
+    command: "raw_passthrough",
+    page_map: true,
+    start_options: {
+      initial_url: true,
+      profile_key: true,
+      storage_state: true,
+      viewport: true,
+      live_view: false,
+    },
+    residential_proxy: useProxy,
+    captcha_solving: solveCaptcha,
+  };
 
   const lifecycle = {
     // Always provision an explicit session (the free tier allows plain sessions;
@@ -59,13 +67,16 @@ export function createSteelAdapter(options = {}) {
       session.steel_cdp_url = client.connectUrl(created.id);
     },
 
-    async onRelease({ session }) {
+    async onRelease({ session, timeout_ms, signal }) {
       const sessionId = session.steel_session_id;
       if (!sessionId) return;
       try {
-        await client.releaseSession(sessionId);
-      } catch {
-        // Best-effort: the session self-expires via apiTimeout.
+        await client.releaseSession(sessionId, { timeout_ms, signal });
+      } catch (error) {
+        // A typed 404 is trustworthy confirmation that no remote session
+        // remains. Every other release failure must remain retryable.
+        if (error instanceof SteelClientError && error.status === 404) return;
+        throw error;
       }
     },
   };
@@ -88,7 +99,7 @@ export function createSteelAdapter(options = {}) {
 
   return new LocalAdapter({
     name: PROVIDER,
-    capabilities: STEEL_CAPABILITIES,
+    capabilities,
     lifecycle,
     execDecorator,
     runShell: options.runShell ?? defaultRunShell,

@@ -1,12 +1,13 @@
 import { createActionId, createTraceId } from "./ids.mjs";
 import { isChallengeLabel, LABEL } from "./labels.mjs";
+import { getProviderContext } from "./provider-context.mjs";
 import { STATUS } from "./statuses.mjs";
 
 const UNSUPPORTED_SESSION_PROMPT_MESSAGE =
-  "Firecrawl Browser Sandbox does not support native prompt mode for existing sessions.";
+  "The configured provider does not support native prompt mode for existing sessions.";
 
 const UNSUPPORTED_SESSION_PROMPT_RETRY_HINT =
-  "Use page_map plus run_command, or use a sessionless scrape/interact prompt task if available.";
+  "Use Browsey's page_map plus run_command flow instead.";
 
 const BRAIN_REQUIRED_MESSAGE =
   "run_prompt requires an injected brain. Provide context.brain (for example createOpenAICompatibleBrain from browsey/brain).";
@@ -22,7 +23,7 @@ export function createReceipt(fields, context = {}) {
     session_id: fields.session_id ?? null,
     action_id: fields.action_id ?? context.action_id ?? createActionId(context.idFactory),
     trace_id: fields.trace_id ?? context.trace_id ?? createTraceId(context.idFactory),
-    provider: fields.provider ?? "firecrawl",
+    provider: fields.provider ?? getProviderContext(context),
     status: fields.status ?? (ok ? STATUS.SUCCEEDED : STATUS.FAILED),
     label: fields.label ?? (ok ? LABEL.TASK_SUCCEEDED : LABEL.UNKNOWN),
     current_url: fields.current_url ?? null,

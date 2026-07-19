@@ -6,12 +6,34 @@ import test from "node:test";
 
 import { createBrowsey } from "browsey";
 import { getInternalActionContext } from "../src/actions/internal-context.mjs";
+import { getStartRuntimeContext } from "../src/core/provider-context.mjs";
 import {
   LABEL,
   createChallengeReceipt,
   createReceipt,
   traceFilePath,
 } from "browsey/core";
+
+function fakeNativeCapabilities(overrides = {}) {
+  return {
+    schema_version: 1,
+    provider: "fake",
+    session_prompt: false,
+    sessionless_prompt: false,
+    command: false,
+    page_map: false,
+    start_options: {
+      initial_url: true,
+      profile_key: true,
+      storage_state: true,
+      viewport: true,
+      live_view: false,
+    },
+    residential_proxy: false,
+    captcha_solving: false,
+    ...overrides,
+  };
+}
 
 function ids() {
   let next = 0;
@@ -53,8 +75,7 @@ function actionObservation(url) {
 function createActionAdapter({ onOpen } = {}) {
   const adapter = createReceiptAdapter();
   let currentUrl = "https://example.test/start";
-  adapter.capabilities = () => ({
-    provider: "fake",
+  adapter.capabilities = () => fakeNativeCapabilities({
     command: "raw_passthrough",
     page_map: true,
   });
@@ -92,35 +113,7 @@ function navigateAction(sessionId = "bsn_1", url = "https://example.test/done") 
 }
 
 function createFakeAdapter() {
-  const calls = [];
-  const adapter = {
-    name: "fake",
-    calls,
-    capabilities() {
-      return { provider: "fake" };
-    },
-    async start_session(input) {
-      calls.push(["start_session", input]);
-      return { ok: true, operation: "start_session", input };
-    },
-    async run_prompt(input) {
-      calls.push(["run_prompt", input]);
-      return { ok: true, operation: "run_prompt", input };
-    },
-    async run_command(input) {
-      calls.push(["run_command", input]);
-      return { ok: true, operation: "run_command", input };
-    },
-    async page_map(input) {
-      calls.push(["page_map", input]);
-      return { ok: true, operation: "page_map", input };
-    },
-    async stop_session(input) {
-      calls.push(["stop_session", input]);
-      return { ok: true, operation: "stop_session", input };
-    },
-  };
-  return adapter;
+  return createReceiptAdapter();
 }
 
 function createJsonResponse(status, body) {
@@ -150,16 +143,25 @@ function createReceiptAdapter() {
     name: "fake",
     calls,
     capabilities() {
-      return { provider: "fake" };
+      return fakeNativeCapabilities();
     },
     async start_session(input, context) {
       calls.push(["start_session", input]);
+      const sessionId = getStartRuntimeContext(context)?.session_id;
       return createReceipt(
         {
           operation: "start_session",
           ok: true,
-          session_id: "bsn_1",
+          session_id: sessionId,
           provider: "fake",
+          session: {
+            session_id: sessionId,
+            provider: "fake",
+            status: "running",
+            current_url: null,
+            live_view_url: null,
+            capabilities: adapter.capabilities(),
+          },
         },
         context,
       );
@@ -209,6 +211,7 @@ function createReceiptAdapter() {
           ok: true,
           session_id: input.session_id,
           provider: "fake",
+          status: "stopped",
         },
         context,
       );
@@ -233,7 +236,21 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
 
   // capabilities() surfaces the derived prompt_loop flag; the fake adapter has
   // neither command nor page_map, so it is false.
-  assert.deepEqual(browsey.capabilities(), { provider: "fake", prompt_loop: false });
+  assert.deepEqual(browsey.capabilities(), {
+    ...fakeNativeCapabilities(),
+    prompt_loop: false,
+    action_transaction: {
+      schema_version: 1,
+      source: "derived",
+      actions: [],
+      effects: {
+        navigation: "not_watchable",
+        popup: "not_watchable",
+        download: "not_watchable",
+        dialog: "not_watchable",
+      },
+    },
+  });
 
   await browsey.start_session(
     { live_view: false, metadata: { task: "smoke" } },
@@ -247,6 +264,8 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
 
   // run_prompt no longer passes through to adapter.run_prompt (it is the
   // Browsey-owned brain loop / brain_required gate), so it does not appear here.
+  const stopTimeout = adapter.calls[2][1].timeout_ms;
+  assert.ok(stopTimeout > 0 && stopTimeout <= 30000);
   assert.deepEqual(adapter.calls, [
     [
       "start_session",
@@ -276,7 +295,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
       {
         session_id: "bsn_1",
         reason: "done",
-        timeout_ms: 30000,
+        timeout_ms: stopTimeout,
       },
     ],
   ]);
@@ -284,8 +303,7 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
 
 test("derived action capabilities are honest and match successful session receipts", async () => {
   const adapter = createReceiptAdapter();
-  adapter.capabilities = () => ({
-    provider: "fake",
+  adapter.capabilities = () => fakeNativeCapabilities({
     command: "raw_passthrough",
     page_map: true,
   });
@@ -294,10 +312,10 @@ test("derived action capabilities are honest and match successful session receip
     {
       operation: "start_session",
       ok: true,
-      session_id: "bsn_1",
+      session_id: getStartRuntimeContext(context)?.session_id,
       provider: "fake",
       session: {
-        session_id: "bsn_1",
+        session_id: getStartRuntimeContext(context)?.session_id,
         provider: "fake",
         capabilities: adapter.capabilities(),
       },
@@ -639,15 +657,93 @@ test("createBrowsey default Firecrawl start_session does not request viewport", 
 test("createBrowsey requires the full provider adapter contract", () => {
   assert.throws(
     () => createBrowsey({ adapter: { name: "incomplete", capabilities() {} } }),
-    /Provider adapter is missing method: start_session/,
+    /Browsey provider adapter configuration is invalid/,
   );
 });
 
 test("createBrowsey requires provider adapters to name themselves", () => {
   assert.throws(
     () => createBrowsey({ adapter: { capabilities() {} } }),
-    /Provider adapter is missing name/,
+    /Browsey provider adapter configuration is invalid/,
   );
+});
+
+test("runtime adapter throws and rejections become fixed provider failures", async () => {
+  const secret = "provider-runtime-secret";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = () => {
+    throw new Error(secret);
+  };
+  adapter.page_map = async () => Promise.reject(new Error(secret));
+  const browsey = createBrowsey({ adapter });
+
+  for (const receipt of [
+    await browsey.run_command(
+      { session_id: "bsn_1", command: ["snapshot"] },
+      { trace: false },
+    ),
+    await browsey.page_map({ session_id: "bsn_1" }, { trace: false }),
+  ]) {
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+    assert.equal(receipt.provider, "fake");
+    assert.doesNotMatch(JSON.stringify(receipt), /provider-runtime-secret/);
+  }
+});
+
+test("post-construction adapter mutation cannot alter cached callables or capabilities", async () => {
+  const adapter = createReceiptAdapter();
+  const browsey = createBrowsey({ adapter });
+  const capabilities = browsey.capabilities();
+
+  adapter.name = "mutated";
+  adapter.capabilities = () => ({ provider: "mutated" });
+  adapter.run_command = async () => {
+    throw new Error("mutated method should not run");
+  };
+
+  const receipt = await browsey.run_command(
+    { session_id: "bsn_1", command: ["snapshot"] },
+    { trace: false },
+  );
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "fake");
+  assert.equal(browsey.capabilities(), capabilities);
+  assert.equal(Object.isFrozen(capabilities), true);
+});
+
+test("private observer throws and rejections fail closed through BrowseyClient", async () => {
+  for (const observe of [
+    () => {
+      throw new Error("private-observer-secret");
+    },
+    async () => Promise.reject(new Error("private-observer-secret")),
+  ]) {
+    const adapter = createActionAdapter();
+    adapter.observe_action_state = observe;
+    const browsey = createBrowsey({ adapter });
+    const receipt = await browsey.run_action(navigateAction(), { trace: false });
+
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+    assert.doesNotMatch(JSON.stringify(receipt), /private-observer-secret/);
+    assert.equal(
+      adapter.calls.filter(([operation]) => operation === "run_command").length,
+      0,
+    );
+  }
+});
+
+test("private observer callable remains cached after construction mutation", async () => {
+  const adapter = createActionAdapter();
+  const browsey = createBrowsey({ adapter });
+  adapter.observe_action_state = async () => {
+    throw new Error("mutated observer should not run");
+  };
+
+  const receipt = await browsey.run_action(navigateAction(), { trace: false });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.provider, "fake");
 });
 
 test("createBrowsey validates public input before provider calls", async () => {
@@ -701,6 +797,101 @@ test("createBrowsey rejects unsupported public providers before provider calls",
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
   assert.match(receipt.error.message, /Only fake is supported/);
+  assert.deepEqual(adapter.calls, []);
+});
+
+test("strict final-trace rejection cannot hide ownership of a started session", async () => {
+  for (const provider of ["local", "steel", "firecrawl"]) {
+    const liveSessions = new Set();
+    const calls = [];
+    const adapter = {
+      name: provider,
+      capabilities() {
+        return fakeNativeCapabilities({ provider });
+      },
+      async start_session(input, context) {
+        const sessionId = getStartRuntimeContext(context)?.session_id;
+        liveSessions.add(sessionId);
+        calls.push(["start_session", sessionId]);
+        return createReceipt({
+          operation: "start_session",
+          ok: true,
+          session_id: sessionId,
+          provider,
+          session: {
+            session_id: sessionId,
+            provider,
+            status: "running",
+            current_url: null,
+            live_view_url: null,
+            capabilities: adapter.capabilities(),
+          },
+        }, context);
+      },
+      async run_prompt() {},
+      async run_command() {},
+      async page_map() {},
+      async stop_session(input, context) {
+        assert.equal(liveSessions.delete(input.session_id), true);
+        calls.push(["stop_session", input.session_id]);
+        return createReceipt({
+          operation: "stop_session",
+          ok: true,
+          session_id: input.session_id,
+          provider,
+          status: "stopped",
+        }, context);
+      },
+    };
+    const browsey = createBrowsey({ adapter });
+
+    const started = await browsey.start_session(
+      { provider },
+      {
+        artifact_store: {
+          async appendTraceEvent() {
+            throw new Error("synthetic strict final-trace rejection");
+          },
+        },
+        trace: { strict: true },
+      },
+    );
+
+    assert.equal(started.ok, true);
+    assert.match(started.session_id, /^bsn_/);
+    assert.equal(liveSessions.has(started.session_id), true);
+
+    const stopped = await browsey.stop_session(
+      { session_id: started.session_id },
+      { trace: false },
+    );
+    assert.equal(stopped.ok, true);
+    assert.equal(liveSessions.size, 0);
+    assert.deepEqual(calls, [
+      ["start_session", started.session_id],
+      ["stop_session", started.session_id],
+    ]);
+  }
+});
+
+test("strict final-trace rejection still surfaces when start acquires no resource", async () => {
+  const adapter = createFakeAdapter();
+  const browsey = createBrowsey({ adapter });
+
+  await assert.rejects(
+    browsey.start_session(
+      { provider: "steel" },
+      {
+        artifact_store: {
+          async appendTraceEvent() {
+            throw new Error("synthetic strict validation-trace rejection");
+          },
+        },
+        trace: { strict: true },
+      },
+    ),
+    /synthetic strict validation-trace rejection/,
+  );
   assert.deepEqual(adapter.calls, []);
 });
 

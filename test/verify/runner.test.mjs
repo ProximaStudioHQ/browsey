@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL } from "../../src/core/labels.mjs";
+import { getStartRuntimeContext } from "../../src/core/provider-context.mjs";
+import { createReceipt } from "../../src/core/receipts.mjs";
 import { runAdhoc } from "../../src/verify/adhoc.mjs";
 import { runPlan } from "../../src/verify/runner.mjs";
 import { parseSuite } from "../../src/verify/suite.mjs";
@@ -610,29 +612,72 @@ test("runAdhoc supports suite-level expect and a session", async () => {
 // stripped on the default client path.
 function createRecordingAdapter() {
   const received = [];
-  return {
+  const adapter = {
     received,
     name: "local",
     capabilities() {
-      return { provider: "local" };
+      return {
+        schema_version: 1,
+        provider: "local",
+        session_prompt: false,
+        sessionless_prompt: false,
+        command: "raw_passthrough",
+        page_map: true,
+        start_options: {
+          initial_url: true,
+          profile_key: true,
+          storage_state: true,
+          viewport: true,
+          live_view: false,
+        },
+        residential_proxy: false,
+        captcha_solving: false,
+      };
     },
-    async start_session(input) {
+    async start_session(input, context) {
       received.push(input);
-      return { ok: true, operation: "start_session", provider: "local", session_id: "bsn_1" };
+      const sessionId = getStartRuntimeContext(context)?.session_id;
+      return createReceipt({
+        operation: "start_session",
+        ok: true,
+        provider: "local",
+        session_id: sessionId,
+        session: {
+          session_id: sessionId,
+          provider: "local",
+          status: "running",
+          current_url: input.url,
+          live_view_url: null,
+          capabilities: adapter.capabilities(),
+        },
+      }, context);
     },
     async run_prompt(input) {
       return { ok: true, operation: "run_prompt", provider: "local", session_id: input.session_id };
     },
-    async run_command(input) {
-      return { ok: true, operation: "run_command", provider: "local", session_id: input.session_id, evidence: {} };
+    async run_command(input, context) {
+      return createReceipt({
+        ok: true,
+        operation: "run_command",
+        provider: "local",
+        session_id: input.session_id,
+        evidence: {},
+      }, context);
     },
     async page_map(input) {
       return { ok: true, operation: "page_map", provider: "local", session_id: input.session_id, page_map: { elements: [] } };
     },
-    async stop_session(input) {
-      return { ok: true, operation: "stop_session", provider: "local", session_id: input.session_id };
+    async stop_session(input, context) {
+      return createReceipt({
+        ok: true,
+        operation: "stop_session",
+        provider: "local",
+        session_id: input.session_id,
+        status: "stopped",
+      }, context);
     },
   };
+  return adapter;
 }
 
 test("runPlan passes storage_state through the real validation pipeline to start_session", async () => {

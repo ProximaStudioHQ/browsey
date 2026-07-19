@@ -1,19 +1,108 @@
+import { getProviderContext } from "./provider-context.mjs";
 import { createSessionId } from "./ids.mjs";
 import { createReceipt } from "./receipts.mjs";
 
-export const DEFAULT_FIRECRAWL_CAPABILITIES = Object.freeze({
+const NATIVE_CAPABILITY_KEYS = Object.freeze([
+  "schema_version",
+  "provider",
+  "session_prompt",
+  "sessionless_prompt",
+  "command",
+  "page_map",
+  "start_options",
+  "residential_proxy",
+  "captcha_solving",
+]);
+
+const START_OPTION_KEYS = Object.freeze([
+  "initial_url",
+  "profile_key",
+  "storage_state",
+  "viewport",
+  "live_view",
+]);
+
+export const DEFAULT_FIRECRAWL_CAPABILITIES = deepFreeze({
+  schema_version: 1,
+  provider: "firecrawl",
   session_prompt: false,
-  sessionless_prompt: "scrape_interact_optional",
-  command: true,
+  sessionless_prompt: false,
+  command: "raw_passthrough",
   page_map: true,
+  start_options: {
+    initial_url: false,
+    profile_key: true,
+    storage_state: false,
+    viewport: false,
+    live_view: true,
+  },
+  residential_proxy: false,
+  captcha_solving: false,
 });
 
-// The Browsey-owned brain loop (run_prompt) is a DERIVED capability: it is
-// available whenever the provider structurally supports both `command` and
-// `page_map`, regardless of the native `session_prompt`/`sessionless_prompt`
-// flags. Never flip those native flags to represent it.
+export function snapshotNativeCapabilities(value, provider) {
+  const capabilities = readExactDataObject(
+    value,
+    NATIVE_CAPABILITY_KEYS,
+    "Provider capabilities must use the exact v1 native shape.",
+  );
+  if (capabilities.schema_version !== 1) {
+    throw new TypeError("Provider capabilities schema_version must be 1.");
+  }
+  if (capabilities.provider !== provider) {
+    throw new TypeError("Provider capabilities identity does not match the adapter.");
+  }
+  if (
+    capabilities.session_prompt !== false ||
+    capabilities.sessionless_prompt !== false
+  ) {
+    throw new TypeError("Provider native prompt capabilities are unsupported in v1.");
+  }
+  if (capabilities.command !== false && capabilities.command !== "raw_passthrough") {
+    throw new TypeError("Provider command capability is invalid.");
+  }
+  if (typeof capabilities.page_map !== "boolean") {
+    throw new TypeError("Provider page_map capability must be boolean.");
+  }
+  const startOptions = readExactDataObject(
+    capabilities.start_options,
+    START_OPTION_KEYS,
+    "Provider start_options must use the exact v1 shape.",
+  );
+  for (const key of START_OPTION_KEYS) {
+    if (typeof startOptions[key] !== "boolean") {
+      throw new TypeError(`Provider start_options.${key} must be boolean.`);
+    }
+  }
+  for (const key of ["residential_proxy", "captcha_solving"]) {
+    if (typeof capabilities[key] !== "boolean") {
+      throw new TypeError(`Provider ${key} capability must be boolean.`);
+    }
+  }
+
+  return deepFreeze({
+    schema_version: capabilities.schema_version,
+    provider: capabilities.provider,
+    session_prompt: capabilities.session_prompt,
+    sessionless_prompt: capabilities.sessionless_prompt,
+    command: capabilities.command,
+    page_map: capabilities.page_map,
+    start_options: {
+      initial_url: startOptions.initial_url,
+      profile_key: startOptions.profile_key,
+      storage_state: startOptions.storage_state,
+      viewport: startOptions.viewport,
+      live_view: startOptions.live_view,
+    },
+    residential_proxy: capabilities.residential_proxy,
+    captcha_solving: capabilities.captcha_solving,
+  });
+}
+
+// The Browsey-owned brain loop is derived from provider command + page-map
+// support. Native prompt flags remain unchanged.
 export function hasPromptLoopCapability(capabilities) {
-  return Boolean(capabilities?.command) && Boolean(capabilities?.page_map);
+  return capabilities?.command !== false && capabilities?.page_map === true;
 }
 
 const ACTION_TRANSACTION_ACTIONS = Object.freeze([
@@ -32,36 +121,34 @@ const ACTION_TRANSACTION_EFFECTS = Object.freeze({
   dialog: "not_watchable",
 });
 
-// Surface `prompt_loop` alongside the provider's native capabilities without
-// mutating the (frozen) provider object.
 export function deriveCapabilities(capabilities, options = {}) {
-  if (!capabilities || typeof capabilities !== "object") return capabilities;
-  const derived = {
-    ...capabilities,
-    prompt_loop: hasPromptLoopCapability(capabilities),
-  };
-  if (!hasPromptLoopCapability(capabilities)) return derived;
+  const promptLoop = hasPromptLoopCapability(capabilities);
+  const actionSupported =
+    promptLoop &&
+    capabilities?.command === "raw_passthrough" &&
+    options.action_observer === true;
 
-  const actions = capabilities.command === "raw_passthrough" && options.action_observer
-    ? [...ACTION_TRANSACTION_ACTIONS]
-    : [];
-  derived.action_transaction = {
-    schema_version: 1,
-    source: "derived",
-    actions,
-    effects: { ...ACTION_TRANSACTION_EFFECTS },
-  };
-  return derived;
+  return deepFreeze({
+    ...capabilities,
+    start_options: { ...capabilities.start_options },
+    prompt_loop: promptLoop,
+    action_transaction: {
+      schema_version: 1,
+      source: "derived",
+      actions: actionSupported ? [...ACTION_TRANSACTION_ACTIONS] : [],
+      effects: { ...ACTION_TRANSACTION_EFFECTS },
+    },
+  });
 }
 
 export function createSession(fields = {}, context = {}) {
   return {
     session_id: fields.session_id ?? createSessionId(context.idFactory),
-    provider: fields.provider ?? "firecrawl",
+    provider: fields.provider ?? getProviderContext(context),
     status: fields.status ?? "running",
     current_url: fields.current_url ?? null,
     live_view_url: fields.live_view_url ?? null,
-    capabilities: fields.capabilities ?? DEFAULT_FIRECRAWL_CAPABILITIES,
+    capabilities: fields.capabilities ?? null,
   };
 }
 
@@ -78,4 +165,38 @@ export function createSessionReceipt(session, options = {}, context = {}) {
     },
     context,
   );
+}
+
+function readExactDataObject(value, keys, message) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw new TypeError(message);
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const actualKeys = Reflect.ownKeys(descriptors);
+  if (
+    actualKeys.length !== keys.length ||
+    actualKeys.some((key) => typeof key !== "string" || !keys.includes(key))
+  ) {
+    throw new TypeError(message);
+  }
+
+  const output = {};
+  for (const key of keys) {
+    const descriptor = descriptors[key];
+    if (
+      !descriptor ||
+      !Object.hasOwn(descriptor, "value") ||
+      descriptor.enumerable !== true
+    ) {
+      throw new TypeError(message);
+    }
+    output[key] = descriptor.value;
+  }
+  return output;
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) deepFreeze(child);
+  return Object.freeze(value);
 }

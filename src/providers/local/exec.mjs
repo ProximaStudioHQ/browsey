@@ -14,6 +14,10 @@
 import { spawn } from "node:child_process";
 
 export function runShell(code, options = {}) {
+  if (options.signal?.aborted) {
+    return Promise.resolve(abortedResult());
+  }
+
   return new Promise((resolve, reject) => {
     const child = spawn("/bin/sh", ["-c", String(code)], {
       env: options.env ?? process.env,
@@ -23,27 +27,45 @@ export function runShell(code, options = {}) {
     const stdout = [];
     const stderr = [];
     let killed = false;
+    let settled = false;
     let timer = null;
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+
+    const killOnce = () => {
+      if (killed) return;
+      killed = true;
+      killTree(child);
+    };
+
+    const onAbort = () => killOnce();
 
     const timeoutMs = Number(options.timeout_ms);
     if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      timer = setTimeout(() => {
-        killed = true;
-        killTree(child);
-      }, timeoutMs);
+      timer = setTimeout(killOnce, timeoutMs);
       timer.unref?.();
     }
+
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
 
     child.stdout?.on("data", (chunk) => stdout.push(chunk));
     child.stderr?.on("data", (chunk) => stderr.push(chunk));
 
     child.on("error", (error) => {
-      if (timer) clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(error);
     });
 
     child.on("close", (exitCode, signal) => {
-      if (timer) clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve({
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: Buffer.concat(stderr).toString("utf8"),
@@ -52,6 +74,10 @@ export function runShell(code, options = {}) {
       });
     });
   });
+}
+
+function abortedResult() {
+  return { stdout: "", stderr: "", exit_code: -1, killed: true };
 }
 
 // Kill the whole process group so grandchildren (e.g. `sleep` spawned by the

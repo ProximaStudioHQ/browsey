@@ -63,14 +63,18 @@ export function createSteelClient(options = {}) {
       return { id };
     },
 
-    // Best-effort teardown; provisioned sessions also self-expire via apiTimeout,
-    // so a release failure is swallowed by the caller and is never fatal.
-    async releaseSession(sessionId) {
+    async releaseSession(sessionId, options = {}) {
+      const timeoutMs = positiveTimeout(options.timeout_ms, requestTimeoutMs);
       const res = await request(fetchImpl, `${apiBase}/sessions/${encodeURIComponent(sessionId)}/release`, {
         method: "POST",
         headers: { "steel-api-key": apiKey },
-      }, requestTimeoutMs);
-      return Boolean(res?.ok);
+      }, timeoutMs, { signal: options.signal });
+      if (!res.ok) {
+        throw new SteelClientError(`Steel release-session failed (HTTP ${res.status}).`, {
+          status: res.status,
+        });
+      }
+      return true;
     },
   };
 }
@@ -91,19 +95,39 @@ async function safeJson(res) {
   }
 }
 
-async function request(fetchImpl, url, init, timeoutMs) {
+async function request(fetchImpl, url, init, timeoutMs, { signal } = {}) {
+  if (signal?.aborted) {
+    throw new SteelClientError("Steel request aborted.");
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  let externallyAborted = false;
+  const onAbort = () => {
+    externallyAborted = true;
+    controller.abort();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   timer.unref?.();
   try {
     return await fetchImpl(url, { ...init, signal: controller.signal });
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (externallyAborted) {
+      throw new SteelClientError("Steel request aborted.");
+    }
+    if (timedOut) {
       throw new SteelClientError(`Steel request timed out after ${timeoutMs}ms.`);
     }
-    throw error;
+    if (error instanceof SteelClientError) throw error;
+    throw new SteelClientError("Steel request failed.");
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 

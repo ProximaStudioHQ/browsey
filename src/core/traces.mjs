@@ -6,6 +6,7 @@ import {
 } from "./artifacts.mjs";
 import { createActionId, createTraceId } from "./ids.mjs";
 import { redactEvidenceString, redactPublicUrl } from "./evidence.mjs";
+import { getProviderContext } from "./provider-context.mjs";
 
 const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
   "apikey",
@@ -55,7 +56,10 @@ export async function recordTraceEvent(context = {}, fields = {}) {
     trace_id: traceId,
     action_id: fields.action_id ?? context.action_id ?? null,
     session_id: fields.session_id ?? fields.receipt?.session_id ?? null,
-    provider: fields.provider ?? fields.receipt?.provider ?? null,
+    provider:
+      fields.provider ??
+      fields.receipt?.provider ??
+      getProviderContext(context),
     input: summarizeTraceInput(fields.operation, fields.input),
     ok: fields.receipt?.ok ?? fields.ok ?? null,
     status: fields.receipt?.status ?? fields.status ?? null,

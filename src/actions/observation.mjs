@@ -1,4 +1,5 @@
 import { redactEvidenceString } from "../core/evidence.mjs";
+import { isCoreLabel, LABEL } from "../core/labels.mjs";
 
 const PROBE_STRING_LIMIT = 256;
 const REF_LIMIT = 128;
@@ -22,6 +23,208 @@ const CHECKABLE_ROLES = new Set([
 ]);
 
 const TRI_STATE = new Set(["passed", "mismatch", "unobservable"]);
+
+const PRIVATE_OBSERVATION_ERROR = "Provider action observation was invalid.";
+const PRIVATE_MESSAGE_LIMIT = 500;
+const PRIVATE_URL_LIMIT = 8192;
+const PRIVATE_TEXT_LIMIT = 20000;
+const PRIVATE_CONTENT_LIMIT = 200;
+const PRIVATE_ELEMENT_LIMIT = 1000;
+const PRIVATE_ELEMENT_TEXT_LIMIT = 2000;
+const PRIVATE_VALUE_LIMIT = 20000;
+const PRIVATE_SELECTOR_LIMIT = 5;
+
+export function validatePrivateActionObservation(value) {
+  try {
+    const envelope = readClosedObject(value, ["ok"], ["state", "label", "message"]);
+    if (typeof envelope.ok !== "boolean") throw new TypeError();
+
+    if (envelope.ok) {
+      assertExactKeys(envelope, ["ok", "state"]);
+      return { ok: true, state: validatePrivateState(envelope.state) };
+    }
+
+    assertExactKeys(envelope, ["ok", "label", "message"]);
+    if (
+      !isCoreLabel(envelope.label) ||
+      envelope.label === LABEL.TASK_SUCCEEDED ||
+      typeof envelope.message !== "string"
+    ) {
+      throw new TypeError();
+    }
+    return {
+      ok: false,
+      label: envelope.label,
+      message: redactEvidenceString(envelope.message).slice(0, PRIVATE_MESSAGE_LIMIT),
+    };
+  } catch {
+    return {
+      ok: false,
+      label: LABEL.PROVIDER_FAILED,
+      message: PRIVATE_OBSERVATION_ERROR,
+    };
+  }
+}
+
+function validatePrivateState(value) {
+  const state = readClosedObject(value, [
+    "url",
+    "url_observed",
+    "text",
+    "text_observed",
+    "text_truncated",
+    "content",
+    "content_complete",
+    "elements",
+    "enumeration_complete",
+  ]);
+
+  if (state.url !== null) requireBoundedString(state.url, PRIVATE_URL_LIMIT);
+  requireBoolean(state.url_observed);
+  requireBoundedString(state.text, PRIVATE_TEXT_LIMIT);
+  requireBoolean(state.text_observed);
+  requireBoolean(state.text_truncated);
+  requireBoolean(state.content_complete);
+  requireBoolean(state.enumeration_complete);
+
+  return {
+    url: state.url,
+    url_observed: state.url_observed,
+    text: state.text,
+    text_observed: state.text_observed,
+    text_truncated: state.text_truncated,
+    content: readDenseArray(state.content, PRIVATE_CONTENT_LIMIT).map(validatePrivateContent),
+    content_complete: state.content_complete,
+    elements: readDenseArray(state.elements, PRIVATE_ELEMENT_LIMIT).map(validatePrivateElement),
+    enumeration_complete: state.enumeration_complete,
+  };
+}
+
+function validatePrivateContent(value) {
+  const content = readClosedObject(value, ["role", "text", "visible"], ["ref"]);
+  requireBoundedString(content.role, ROLE_LIMIT);
+  requireBoundedString(content.text, PRIVATE_ELEMENT_TEXT_LIMIT);
+  requireNullableBoolean(content.visible);
+  if (Object.hasOwn(content, "ref")) requireBoundedString(content.ref, REF_LIMIT);
+  return { ...content };
+}
+
+function validatePrivateElement(value) {
+  const element = readClosedObject(
+    value,
+    ["ref", "value", "visible", "enabled", "checked", "observed"],
+    ["role", "label", "text", "selectors", "bounds"],
+  );
+  requireBoundedString(element.ref, REF_LIMIT);
+  if (element.value !== null) requireBoundedString(element.value, PRIVATE_VALUE_LIMIT);
+  requireNullableBoolean(element.visible);
+  requireNullableBoolean(element.enabled);
+  requireNullableBoolean(element.checked);
+
+  const output = {
+    ref: element.ref,
+    ...(Object.hasOwn(element, "role")
+      ? { role: requireBoundedString(element.role, ROLE_LIMIT) }
+      : {}),
+    ...(Object.hasOwn(element, "label")
+      ? { label: requireBoundedString(element.label, PRIVATE_ELEMENT_TEXT_LIMIT) }
+      : {}),
+    ...(Object.hasOwn(element, "text")
+      ? { text: requireBoundedString(element.text, PRIVATE_ELEMENT_TEXT_LIMIT) }
+      : {}),
+    value: element.value,
+    ...(Object.hasOwn(element, "selectors")
+      ? {
+          selectors: readDenseArray(element.selectors, PRIVATE_SELECTOR_LIMIT).map(
+            (selector) => requireBoundedString(selector, PRIVATE_ELEMENT_TEXT_LIMIT),
+          ),
+        }
+      : {}),
+    visible: element.visible,
+    enabled: element.enabled,
+    checked: element.checked,
+    observed: validateObservedFacts(element.observed),
+    ...(Object.hasOwn(element, "bounds")
+      ? { bounds: validateBounds(element.bounds) }
+      : {}),
+  };
+  return output;
+}
+
+function validateObservedFacts(value) {
+  const observed = readClosedObject(value, ["visible", "enabled", "checked", "value"]);
+  for (const fact of Object.values(observed)) requireBoolean(fact);
+  return { ...observed };
+}
+
+function validateBounds(value) {
+  const bounds = readClosedObject(value, ["x", "y", "width", "height"]);
+  for (const number of Object.values(bounds)) {
+    if (typeof number !== "number" || !Number.isFinite(number)) throw new TypeError();
+  }
+  return { ...bounds };
+}
+
+function readClosedObject(value, required, optional = []) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) throw new TypeError();
+  const allowed = new Set([...required, ...optional]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.some((key) => typeof key !== "string" || !allowed.has(key))) {
+    throw new TypeError();
+  }
+  if (required.some((key) => !Object.hasOwn(descriptors, key))) throw new TypeError();
+
+  const output = {};
+  for (const key of keys) {
+    const descriptor = descriptors[key];
+    if (!Object.hasOwn(descriptor, "value") || descriptor.enumerable !== true) {
+      throw new TypeError();
+    }
+    output[key] = descriptor.value;
+  }
+  return output;
+}
+
+function readDenseArray(value, limit) {
+  if (!Array.isArray(value) || value.length > limit) throw new TypeError();
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const keys = Reflect.ownKeys(descriptors).filter((key) => key !== "length");
+  if (keys.length !== value.length) throw new TypeError();
+  return Array.from({ length: value.length }, (_, index) => {
+    const descriptor = descriptors[String(index)];
+    if (
+      !descriptor ||
+      !Object.hasOwn(descriptor, "value") ||
+      descriptor.enumerable !== true
+    ) {
+      throw new TypeError();
+    }
+    return descriptor.value;
+  });
+}
+
+function assertExactKeys(value, expected) {
+  const keys = Object.keys(value);
+  if (keys.length !== expected.length || expected.some((key) => !Object.hasOwn(value, key))) {
+    throw new TypeError();
+  }
+}
+
+function requireBoundedString(value, limit) {
+  if (typeof value !== "string" || value.length > limit) throw new TypeError();
+  return value;
+}
+
+function requireBoolean(value) {
+  if (typeof value !== "boolean") throw new TypeError();
+  return value;
+}
+
+function requireNullableBoolean(value) {
+  if (value !== null && typeof value !== "boolean") throw new TypeError();
+  return value;
+}
 
 export function parseBooleanProbe(output) {
   if (probeFailed(output)) return unobservedBoolean();

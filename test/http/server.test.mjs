@@ -3,6 +3,7 @@ import http from "node:http";
 import test from "node:test";
 
 import { createBrowsey } from "../../src/browsey.mjs";
+import { createReceipt } from "../../src/core/receipts.mjs";
 import { createHttpServer } from "../../src/http/server.mjs";
 
 const API_KEY = "test-secret-key";
@@ -284,7 +285,23 @@ test("the real action HTTP path recursively omits typed values and provider inte
   const adapter = {
     name: "fake",
     capabilities() {
-      return { provider: "fake", command: "raw_passthrough", page_map: true };
+      return {
+        schema_version: 1,
+        provider: "fake",
+        session_prompt: false,
+        sessionless_prompt: false,
+        command: "raw_passthrough",
+        page_map: true,
+        start_options: {
+          initial_url: true,
+          profile_key: true,
+          storage_state: true,
+          viewport: true,
+          live_view: false,
+        },
+        residential_proxy: false,
+        captcha_solving: false,
+      };
     },
     async start_session() { return { ok: true }; },
     async run_prompt() { return { ok: false }; },
@@ -316,24 +333,33 @@ test("the real action HTTP path recursively omits typed values and provider inte
         },
       };
     },
-    async run_command(input) {
+    async run_command(input, context) {
       const [verb, field, third] = input.command;
       if (verb === "is") {
-        return { ok: true, output: { stdout: String(field !== "checked") } };
+        return createReceipt({
+          operation: "run_command",
+          ok: true,
+          session_id: input.session_id,
+          provider: "fake",
+          output: { stdout: String(field !== "checked") },
+        }, context);
       }
       if (verb === "fill") observedValue = third;
       const stdout = verb === "get" ? `${observedValue}\n` : secret;
-      return {
-        ok: true,
-        operation: "run_command",
-        session_id: input.session_id,
-        provider: "fake",
-        output: {
-          stdout,
-          providerResponse: { value: secret, cdpUrl: `wss://${secret}` },
+      return createReceipt(
+        {
+          ok: true,
+          operation: "run_command",
+          session_id: input.session_id,
+          provider: "fake",
+          output: {
+            stdout,
+            providerResponse: { value: secret, cdpUrl: `wss://${secret}` },
+          },
+          raw_provider: { session: secret },
         },
-        raw_provider: { session: secret },
-      };
+        context,
+      );
     },
   };
   const client = createBrowsey({ adapter });

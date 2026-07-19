@@ -6,15 +6,19 @@ import {
   createValidationErrorReceipt,
 } from "./receipts.mjs";
 
-const FIRECRAWL_PROVIDER = "firecrawl";
-
 export function validateStartSessionInput(input = {}, context = {}, options = {}) {
   const object = requirePlainObject("start_session", input, context);
   if (!object.ok) return object;
 
-  const expectedProvider = options.provider ?? FIRECRAWL_PROVIDER;
+  const expectedProvider = options.provider;
+  const startOptions = options.capabilities?.start_options;
   const provider = input.provider ?? expectedProvider;
-  if (typeof provider !== "string" || provider.trim() === "") {
+  if (
+    typeof expectedProvider !== "string" ||
+    expectedProvider.trim() === "" ||
+    typeof provider !== "string" ||
+    provider.trim() === ""
+  ) {
     return invalid("start_session", "provider must be a non-empty string.", context);
   }
   if (provider !== expectedProvider) {
@@ -37,7 +41,11 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
   const viewport = normalizeViewport(input.viewport);
   if (!viewport.ok) return invalid("start_session", viewport.message, context);
 
-  const liveView = normalizeBoolean(input.live_view, true, "live_view");
+  const liveView = normalizeBoolean(
+    input.live_view,
+    startOptions?.live_view === true,
+    "live_view",
+  );
   if (!liveView.ok) return invalid("start_session", liveView.message, context);
 
   const timeout = normalizeInteger(input.timeout_ms, {
@@ -50,6 +58,22 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
 
   const metadata = normalizeObject(input.metadata, {}, "metadata");
   if (!metadata.ok) return invalid("start_session", metadata.message, context);
+
+  for (const [field, requested, capability] of [
+    ["url", url.value !== null, "initial_url"],
+    ["profile_key", profileKey.value !== null, "profile_key"],
+    ["storage_state", storageState.value !== null, "storage_state"],
+    ["viewport", viewport.value !== null, "viewport"],
+    ["live_view", liveView.value === true, "live_view"],
+  ]) {
+    if (requested && startOptions?.[capability] !== true) {
+      return unsupported(
+        "start_session",
+        `${field} is not supported by the configured ${expectedProvider} provider.`,
+        context,
+      );
+    }
+  }
 
   return {
     ok: true,
