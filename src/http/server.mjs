@@ -11,6 +11,7 @@
 //   GET    /capabilities               -> client.capabilities()
 //   POST   /sessions                   -> start_session (body is the input)
 //   POST   /sessions/:id/command       -> run_command  (body { command:[...] })
+//   POST   /sessions/:id/action        -> run_action   (body { action, postcondition? })
 //   POST   /sessions/:id/page_map      -> page_map
 //   POST   /sessions/:id/prompt        -> run_prompt   (body { goal, max_steps? };
 //                                          the server's configured brain is passed
@@ -107,6 +108,7 @@ const ROUTES = [
   { method: "GET", segments: ["capabilities"], handler: handleCapabilities },
   { method: "POST", segments: ["sessions"], handler: handleStartSession },
   { method: "POST", segments: ["sessions", ":id", "command"], handler: handleCommand },
+  { method: "POST", segments: ["sessions", ":id", "action"], handler: handleAction },
   { method: "POST", segments: ["sessions", ":id", "page_map"], handler: handlePageMap },
   { method: "POST", segments: ["sessions", ":id", "prompt"], handler: handlePrompt },
   { method: "DELETE", segments: ["sessions", ":id"], handler: handleStopSession },
@@ -132,6 +134,15 @@ async function handleCommand({ req, params, client }) {
   return {
     status: 200,
     body: await client.run_command({ ...parsed.value, session_id: params.id }, {}),
+  };
+}
+
+async function handleAction({ req, params, client }) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return {
+    status: 200,
+    body: await client.run_action({ ...parsed.value, session_id: params.id }, {}),
   };
 }
 

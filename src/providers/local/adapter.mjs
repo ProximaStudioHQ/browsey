@@ -15,10 +15,16 @@ import { evaluatePostcondition } from "../../core/postconditions.mjs";
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId, createId } from "../../core/ids.mjs";
-import { TRACE_EVENT, recordTraceEvent } from "../../core/traces.mjs";
+import {
+  TRACE_EVENT,
+  recordTraceEvent,
+  summarizeCommandForTrace,
+} from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
 import { denyFilterCommand } from "../../core/commands.mjs";
 import {
+  ACTION_OBSERVATION_MAX_ELEMENTS,
+  ACTION_OBSERVATION_SNAPSHOT_COMMAND,
   PAGE_MAP_SNAPSHOT_COMMAND,
   buildExecuteCode,
   commandVerb,
@@ -41,6 +47,10 @@ import {
 import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
 import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
+import {
+  getInternalActionContext,
+  scrubInternalActionValue,
+} from "../../actions/internal-context.mjs";
 
 const PROVIDER = "local";
 
@@ -93,12 +103,16 @@ export class LocalAdapter {
     // (e.g. Steel) injects onAcquire — provision the remote session on start —
     // and onRelease — tear it down on stop.
     this.#lifecycle = options.lifecycle ?? null;
-    // Optional per-command decorator: (session, code) => { exec, trace }. A
+    // Optional per-command decorator: (session, code, safeTrace) =>
+    // { exec, trace }. A
     // remote runtime uses it to inject its CDP target (e.g. `--cdp <wss-url>`)
     // into EVERY agent-browser invocation — the per-invocation shell model means
     // there is no persistent connection to hold, so each command must carry it.
     // `exec` is run; `trace` is the redacted form recorded to the trace log (the
-    // CDP URL carries an API key and must never be traced). Default: identity.
+    // CDP URL carries an API key and must never be traced). `safeTrace` lets the
+    // decorator retain its provider marker without reconstructing a command
+    // whose value-bearing argv positions were already removed. Default:
+    // execute `code` and record `safeTrace`.
     this.#execDecorator = options.execDecorator ?? null;
     // Only the local runtime needs a browser executable. Resolve once, lazily,
     // so Steel's remote CDP adapter never depends on a host browser and tests
@@ -268,6 +282,8 @@ export class LocalAdapter {
     }
 
     const command = buildExecuteCode(input.command);
+    const internalAction = getInternalActionContext(context);
+    const suppressRawEvidence = internalAction?.suppress_raw_evidence === true;
 
     try {
       let beforeState = { url: session.current_url };
@@ -285,7 +301,7 @@ export class LocalAdapter {
       // destroys unread entries (session-start load logs, between-step
       // stragglers); their per-step deltas come from the ring-aware tail diff
       // at capture time instead.
-      if (command.evidence_kind !== "screenshot") {
+      if (!suppressRawEvidence && command.evidence_kind !== "screenshot") {
         await this.#resetObserver(session, input.timeout_ms, context);
       }
 
@@ -294,6 +310,9 @@ export class LocalAdapter {
         command.evidence_kind === "screenshot"
           ? summarizeScreenshotExecuteOutput(output)
           : output;
+      if (internalAction?.mode === "dispatch") {
+        receiptOutput = scrubInternalActionValue(receiptOutput, context);
+      }
       let evidence = {};
 
       if (output.exit_code !== 0 || output.killed) {
@@ -323,7 +342,11 @@ export class LocalAdapter {
         await this.#injectObserver(session, input.timeout_ms, context);
       }
 
-      if (command.evidence_kind === "screenshot") {
+      if (suppressRawEvidence) {
+        if (internalAction.mode === "dispatch" && command.verb !== "open") {
+          await this.#injectObserver(session, input.timeout_ms, context);
+        }
+      } else if (command.evidence_kind === "screenshot") {
         const screenshot = await this.#writeScreenshotEvidence(output, session, context);
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
@@ -389,6 +412,28 @@ export class LocalAdapter {
       await recordProviderError(context, "run_command", error);
       return providerErrorReceipt("run_command", { session_id: sessionId }, context);
     }
+  }
+
+  async observe_action_state(input = {}, context = {}) {
+    const sessionId = input.session_id ?? null;
+    const session = this.#sessions.get(sessionId);
+    if (!session || session.stopped) {
+      return {
+        ok: false,
+        label: LABEL.SESSION_EXPIRED,
+        message: "Browser session is unknown, stopped, or expired.",
+      };
+    }
+
+    const observation = await this.#observeActionState(session, input.timeout_ms, context);
+    if (!observation.ok) {
+      return {
+        ok: false,
+        label: observation.label ?? LABEL.OBSERVATION_FAILED,
+        message: observation.message ?? "Action state observation failed.",
+      };
+    }
+    return { ok: true, state: observation.state };
   }
 
   async page_map(input = {}, context = {}) {
@@ -489,7 +534,13 @@ export class LocalAdapter {
   // Run a public agent-browser argv command (built via the shared helper).
   async #exec(session, argv, timeoutMs, context, prebuilt) {
     const command = prebuilt ?? buildExecuteCode(argv);
-    return this.#execRaw(session, command.code, timeoutMs, context);
+    return this.#execRaw(
+      session,
+      command.code,
+      timeoutMs,
+      context,
+      summarizeCommandForTrace(argv),
+    );
   }
 
   // Run a raw agent-browser command string, prefixed with the per-session env.
@@ -499,13 +550,12 @@ export class LocalAdapter {
   // regex over an already shell-quoted blob.
   async #execRaw(session, code, timeoutMs, context, traceCommand = code) {
     // A remote runtime decorates every command with its CDP target. `exec` is
-    // what runs; `trace` is the API-key-free form. When a call-site supplied its
-    // own redaction placeholder (traceCommand !== code), keep it — the decorated
-    // `trace` is only used for the default (no explicit placeholder) case.
-    const hadExplicitTrace = traceCommand !== code;
+    // what runs; `trace` is the API-key-free form. The decorator also receives
+    // the already-safe command summary so it never needs to recover redacted
+    // positional values from executable shell code.
     const { exec, trace } = this.#execDecorator
-      ? this.#execDecorator(session, code)
-      : { exec: code, trace: code };
+      ? this.#execDecorator(session, code, traceCommand)
+      : { exec: code, trace: traceCommand };
     const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${exec}`;
     if (this.#resolveBrowserEnvironment && !this.#browserEnvironment) {
       this.#browserEnvironment = Promise.resolve().then(this.#resolveBrowserEnvironment);
@@ -516,7 +566,7 @@ export class LocalAdapter {
       ...(runtime?.env ? { env: runtime.env } : {}),
     });
     const output = normalizeExecuteOutput(raw);
-    await recordProviderCall(context, hadExplicitTrace ? traceCommand : trace, output);
+    await recordProviderCall(context, trace, output);
     return output;
   }
 
@@ -716,6 +766,54 @@ export class LocalAdapter {
     } catch (error) {
       await recordProviderError(context, "run_command", error);
       return { ok: false, error };
+    }
+  }
+
+  async #observeActionState(session, timeoutMs, context) {
+    try {
+      const output = await this.#execRaw(
+        session,
+        ACTION_OBSERVATION_SNAPSHOT_COMMAND,
+        timeoutMs,
+        context,
+      );
+      if (output.exit_code !== 0 || output.killed) {
+        return {
+          ok: false,
+          label: output.killed ? LABEL.TIMEOUT : LABEL.OBSERVATION_FAILED,
+          message: output.killed
+            ? "Action state observation timed out."
+            : "Action state observation failed.",
+        };
+      }
+
+      const normalized = normalizePageMap(output, output, session, {
+        mode: "action",
+        scope: "document",
+        include_bounds: true,
+        include_selectors: true,
+        include_values: true,
+        max_elements: ACTION_OBSERVATION_MAX_ELEMENTS,
+      });
+      if (!normalized.ok) {
+        return {
+          ok: false,
+          label: LABEL.OBSERVATION_FAILED,
+          message: normalized.message,
+        };
+      }
+
+      if (normalized.page_map.url_observed && normalized.page_map.url) {
+        session.current_url = normalized.page_map.url;
+      }
+      return { ok: true, state: normalized.page_map };
+    } catch (error) {
+      await recordProviderError(context, "run_command", error);
+      return {
+        ok: false,
+        label: LABEL.OBSERVATION_FAILED,
+        message: "Action state observation failed.",
+      };
     }
   }
 
@@ -1089,7 +1187,10 @@ async function recordPostconditionTrace(context, postcondition, result) {
 // placeholder into #execRaw, so no payload bytes ever reach this function.
 async function recordProviderCall(context, command, output) {
   const ok = output.exit_code === 0 && !output.killed;
-  const stderr = ok ? null : redactedProviderDiagnostic(output.stderr || output.stdout);
+  const internalAction = getInternalActionContext(context);
+  const stderr = ok || internalAction
+    ? null
+    : redactedProviderDiagnostic(output.stderr || output.stdout, context);
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_CALL,
     operation: "run_command",
@@ -1107,17 +1208,30 @@ async function recordProviderCall(context, command, output) {
   });
 }
 
-function redactedProviderDiagnostic(value) {
-  const redacted = redactEvidenceString(String(value ?? "").trim());
+function redactedProviderDiagnostic(value, context) {
+  const scrubbed = scrubInternalActionValue(String(value ?? "").trim(), context);
+  const redacted = redactEvidenceString(scrubbed);
   return redacted.length <= 2000 ? redacted : `${redacted.slice(0, 2000)}…`;
 }
 
 async function recordProviderError(context, operation, error) {
+  const message = String(error?.message ?? "");
+  const internalAction = getInternalActionContext(context);
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.PROVIDER_ERROR,
     operation,
     provider: PROVIDER,
-    input: { error: { label: LABEL.PROVIDER_FAILED, message: String(error?.message ?? "") } },
+    input: {
+      error: {
+        label: LABEL.PROVIDER_FAILED,
+        ...(internalAction
+          ? {
+              message_present: message.length > 0,
+              message_length: message.length,
+            }
+          : { message: scrubInternalActionValue(message, context) }),
+      },
+    },
     ok: false,
     label: LABEL.PROVIDER_FAILED,
   });

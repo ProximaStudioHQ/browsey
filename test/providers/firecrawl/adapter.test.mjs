@@ -255,7 +255,7 @@ test("run_command records provider execution traces without provider secrets", a
     method: "POST",
     session_id: start.session_id,
     request: {
-      command: ["fill", "@e3", "secret"],
+      command: ["fill", "@e3", "[redacted]"],
       timeout_ms: 120000,
     },
     response: {
@@ -266,6 +266,7 @@ test("run_command records provider execution traces without provider secrets", a
       has_result: false,
     },
   });
+  assert.doesNotMatch(JSON.stringify(trace.writes), /"secret"/);
   assertNoProviderSecrets(trace.writes);
 });
 
@@ -880,6 +881,74 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
   });
   assert.doesNotMatch(JSON.stringify(receipt), /secret123/);
   assertNoProviderSecrets(receipt);
+});
+
+test("observe_action_state returns state only from an unbounded full snapshot", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: {
+          origin: "https://example.com/action",
+          refs: {
+            e1: { role: "button", name: "Hidden action", hidden: true, enabled: false },
+            e2: { role: "textbox", name: "Search", value: "" },
+          },
+          snapshot: [
+            '- button "Hidden action" [ref=e1]',
+            '- textbox "Search" [ref=e2]',
+          ].join("\n"),
+        },
+        error: null,
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const observation = await adapter.observe_action_state(
+    { session_id: start.session_id, timeout_ms: 5000 },
+    { idFactory: ids() },
+  );
+
+  assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
+    code: "agent-browser --json snapshot --urls",
+    language: "bash",
+    timeout: 5,
+  });
+  assert.equal(observation.ok, true);
+  assert.equal(Object.hasOwn(observation, "output"), false);
+  assert.equal(Object.hasOwn(observation.state, "page_map"), false);
+  assert.equal(observation.state.url, "https://example.com/action");
+  assert.equal(observation.state.enumeration_complete, true);
+  assert.deepEqual(
+    observation.state.elements.map((element) => element.ref),
+    ["e1", "e2"],
+  );
+  assert.equal(observation.state.elements[0].visible, false);
+  assert.equal(observation.state.elements[0].observed.visible, true);
+  assert.equal(observation.state.elements[1].value, "");
+  assert.equal(observation.state.elements[1].observed.value, true);
+  assertNoProviderSecrets(observation);
+});
+
+test("observe_action_state returns a state-only failure for an expired Firecrawl session", async () => {
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch: createFetch([]) });
+  const observation = await adapter.observe_action_state({ session_id: "bsn_missing" });
+
+  assert.deepEqual(observation, {
+    ok: false,
+    label: LABEL.SESSION_EXPIRED,
+    message: "Browser session is unknown, stopped, or expired.",
+  });
 });
 
 test("run_command routes page_map through the page_map helper", async () => {

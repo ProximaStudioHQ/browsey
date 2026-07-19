@@ -4,6 +4,7 @@ import test from "node:test";
 import { LABEL } from "../../../src/core/labels.mjs";
 import { STATUS } from "../../../src/core/statuses.mjs";
 import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
+import { createInternalActionContext } from "../../../src/actions/internal-context.mjs";
 
 function ids() {
   let next = 0;
@@ -481,6 +482,62 @@ test("page_map returns a provider-neutral element map labeled local", async () =
   assert.equal(receipt.provider, "local");
   assert.equal(receipt.page_map.source, "agent-browser-snapshot");
   assert.equal(receipt.page_map.elements[0].label, "Save");
+});
+
+test("observe_action_state returns complete private state from the full snapshot", async () => {
+  const shell = createShell({
+    "--json snapshot": {
+      stdout: JSON.stringify({
+        data: {
+          origin: "https://example.com/action",
+          snapshot: [
+            '- button "Hidden action" [ref=e1]',
+            '- textbox "Search" [ref=e2]',
+          ].join("\n"),
+          refs: {
+            e1: { role: "button", name: "Hidden action", hidden: true, enabled: false },
+            e2: { role: "textbox", name: "Search", value: "" },
+          },
+        },
+      }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const observation = await adapter.observe_action_state(
+    { session_id: start.session_id, timeout_ms: 5000 },
+    { idFactory: ids() },
+  );
+
+  assert.equal(observation.ok, true);
+  assert.equal(Object.hasOwn(observation, "output"), false);
+  assert.equal(Object.hasOwn(observation.state, "page_map"), false);
+  assert.equal(observation.state.url, "https://example.com/action");
+  assert.equal(observation.state.enumeration_complete, true);
+  assert.deepEqual(
+    observation.state.elements.map((element) => element.ref),
+    ["e1", "e2"],
+  );
+  assert.equal(observation.state.elements[0].visible, false);
+  assert.equal(observation.state.elements[0].observed.visible, true);
+  assert.equal(observation.state.elements[1].value, "");
+  assert.equal(observation.state.elements[1].observed.value, true);
+
+  const snapshotCall = codesOf(shell).find((code) => code.includes("--json snapshot"));
+  assert.match(snapshotCall, /agent-browser --json snapshot --urls(?:\s|$)/);
+  assert.doesNotMatch(snapshotCall, /(?:^|\s)-d(?:\s|$)/);
+});
+
+test("observe_action_state returns a state-only failure for an expired local session", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const observation = await adapter.observe_action_state({ session_id: "bsn_missing" });
+
+  assert.deepEqual(observation, {
+    ok: false,
+    label: LABEL.SESSION_EXPIRED,
+    message: "Browser session is unknown, stopped, or expired.",
+  });
 });
 
 test("run_command via page_map verb delegates to page_map", async () => {
@@ -1091,6 +1148,188 @@ test("the base64 observer source never appears in the recorded trace", async () 
     /eval -b '(?!\[observer-source\])/,
     "no eval -b payload other than the placeholder appears in the trace",
   );
+});
+
+test("provider-call traces redact lowered fill values before persistence", async () => {
+  const trace = traceCapturingStore();
+  const adapter = createLocalAdapter({ runShell: createShell() });
+  const context = { idFactory: ids(), artifact_store: trace.store, trace_id: "trc_fill" };
+  const started = await adapter.start_session({}, context);
+
+  await adapter.run_command(
+    { session_id: started.session_id, command: ["fill", "@e3", "do-not-trace"] },
+    context,
+  );
+
+  const serialized = JSON.stringify(trace.events);
+  assert.doesNotMatch(serialized, /do-not-trace/);
+  assert.match(serialized, /\[redacted\]/);
+});
+
+test("internal action dispatch suppresses raw evidence and scrubs known values", async () => {
+  const shell = createShell({
+    "'fill'": { stdout: "page echoed private-action-value" },
+  }, {
+    consoleMessages: [{ type: "error", text: "private-action-value" }],
+  });
+  const evidence = [];
+  const traces = [];
+  const adapter = createLocalAdapter({ runShell: shell });
+  const baseContext = {
+    idFactory: ids(),
+    trace_id: "trc_internal",
+    artifact_store: {
+      async writeEvidenceArtifact(artifact) {
+        evidence.push(artifact);
+        return { kind: "memory", evidence_id: artifact.evidence_id };
+      },
+      async writeTraceEvent(traceId, event) {
+        traces.push(event);
+      },
+    },
+  };
+  const started = await adapter.start_session({}, baseContext);
+  const context = createInternalActionContext(baseContext, {
+    mode: "dispatch",
+    sensitive_values: ["private-action-value"],
+  });
+
+  const receipt = await adapter.run_command(
+    { session_id: started.session_id, command: ["fill", "@e3", "private-action-value"] },
+    context,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(evidence.length, 0);
+  assert.doesNotMatch(JSON.stringify(receipt), /private-action-value/);
+  assert.doesNotMatch(JSON.stringify(traces), /private-action-value/);
+  assert.equal(codesOf(shell).some((code) => code.includes("--json console")), false);
+  assert.equal(codesOf(shell).some((code) => code.includes("--json errors")), false);
+});
+
+test("internal action observation keeps proof values in memory but not traces or raw evidence", async () => {
+  const traces = [];
+  const secret = "private-proof-value";
+  const shell = createShell({
+    "agent-browser 'get' 'value' '@e1'": { stdout: secret },
+  });
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveBrowserEnvironment: async () => ({ env: {} }),
+  });
+  const context = {
+    trace_id: "trc_internal_observation",
+    action_id: "act_internal_observation",
+    idFactory: ids(),
+    artifact_store: {
+      async appendTraceEvent(_traceId, event) {
+        traces.push(event);
+      },
+    },
+  };
+  const started = await adapter.start_session({}, { ...context, trace: false });
+  const receipt = await adapter.run_command(
+    {
+      session_id: started.session_id,
+      command: ["get", "value", "@e1"],
+      postcondition: { kind: "none" },
+      timeout_ms: 5000,
+      metadata: {},
+    },
+    createInternalActionContext(context, {
+      mode: "observation",
+      sensitive_values: [secret],
+    }),
+  );
+
+  assert.equal(receipt.output.stdout, secret, "the private proof engine can compare the value");
+  assert.deepEqual(receipt.evidence, {}, "raw console/network evidence stays suppressed");
+  assert.doesNotMatch(JSON.stringify(traces), new RegExp(secret));
+});
+
+test("failed internal action stdout and stderr never persist in provider-call traces", async (t) => {
+  for (const scenario of [
+    {
+      name: "dispatch stdout",
+      mode: "dispatch",
+      command: ["click", "@e1"],
+      match: "agent-browser 'click' '@e1'",
+      output: { stdout: "hostile page stdout must stay private", exit_code: 1 },
+      secret: "hostile page stdout must stay private",
+    },
+    {
+      name: "observation stderr",
+      mode: "observation",
+      command: ["get", "value", "@e1"],
+      match: "agent-browser 'get' 'value' '@e1'",
+      output: { stderr: "hostile provider stderr must stay private", exit_code: 1 },
+      secret: "hostile provider stderr must stay private",
+    },
+  ]) {
+    await t.test(scenario.name, async () => {
+      const trace = traceCapturingStore();
+      const shell = createShell({ [scenario.match]: scenario.output });
+      const adapter = createLocalAdapter({ runShell: shell });
+      const baseContext = {
+        idFactory: ids(),
+        artifact_store: trace.store,
+        trace_id: `trc_internal_${scenario.mode}`,
+      };
+      const started = await adapter.start_session({}, { ...baseContext, trace: false });
+
+      await adapter.run_command(
+        {
+          session_id: started.session_id,
+          command: scenario.command,
+          postcondition: { kind: "none" },
+          timeout_ms: 5000,
+          metadata: {},
+        },
+        createInternalActionContext(baseContext, { mode: scenario.mode }),
+      );
+
+      const failedCall = trace.events.find(
+        (event) => event.type === "provider.call" && event.input?.exit_code === 1,
+      );
+      assert.ok(failedCall, "the failed provider call is traced");
+      assert.equal(failedCall.input.stdout_length, scenario.output.stdout?.length ?? 0);
+      assert.equal(failedCall.input.stderr_length, scenario.output.stderr?.length ?? 0);
+      assert.equal(Object.hasOwn(failedCall.input, "stderr"), false);
+      assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(scenario.secret));
+    });
+  }
+});
+
+test("thrown internal observation errors persist only fixed safe trace facts", async () => {
+  const trace = traceCapturingStore();
+  const secret = "hostile thrown provider page error must stay private";
+  const shell = async (code) => {
+    if (code.includes("--json snapshot")) throw new Error(secret);
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell: shell });
+  const baseContext = {
+    idFactory: ids(),
+    artifact_store: trace.store,
+    trace_id: "trc_internal_thrown_observation",
+  };
+  const started = await adapter.start_session({}, { ...baseContext, trace: false });
+
+  const receipt = await adapter.observe_action_state(
+    { session_id: started.session_id, timeout_ms: 5000 },
+    createInternalActionContext(baseContext, { mode: "observation" }),
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.OBSERVATION_FAILED);
+  const errorEvent = trace.events.find((event) => event.type === "provider.error");
+  assert.ok(errorEvent, "the thrown provider error is traced");
+  assert.deepEqual(errorEvent.input.error, {
+    label: LABEL.PROVIDER_FAILED,
+    message_present: true,
+    message_length: secret.length,
+  });
+  assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(secret));
 });
 
 test("failed provider-call traces include capped redacted stderr and are marked failed", async () => {

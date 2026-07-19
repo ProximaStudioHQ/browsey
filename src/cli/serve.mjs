@@ -28,7 +28,8 @@ const USAGE = `Usage:
 
 Starts the Browsey HTTP service: a single BrowseyClient exposed over JSON routes
 (GET /health, GET /capabilities, POST /sessions, POST /sessions/:id/command,
-POST /sessions/:id/page_map, POST /sessions/:id/prompt, DELETE /sessions/:id).
+POST /sessions/:id/action, POST /sessions/:id/page_map,
+POST /sessions/:id/prompt, DELETE /sessions/:id).
 Responses are the raw, already-redacted Browsey receipts.
 
 Options:

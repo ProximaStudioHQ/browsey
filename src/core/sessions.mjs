@@ -16,11 +16,42 @@ export function hasPromptLoopCapability(capabilities) {
   return Boolean(capabilities?.command) && Boolean(capabilities?.page_map);
 }
 
+const ACTION_TRANSACTION_ACTIONS = Object.freeze([
+  "navigate",
+  "click",
+  "fill",
+  "select",
+  "check",
+  "uncheck",
+]);
+
+const ACTION_TRANSACTION_EFFECTS = Object.freeze({
+  navigation: "not_watchable",
+  popup: "not_watchable",
+  download: "not_watchable",
+  dialog: "not_watchable",
+});
+
 // Surface `prompt_loop` alongside the provider's native capabilities without
 // mutating the (frozen) provider object.
-export function deriveCapabilities(capabilities) {
+export function deriveCapabilities(capabilities, options = {}) {
   if (!capabilities || typeof capabilities !== "object") return capabilities;
-  return { ...capabilities, prompt_loop: hasPromptLoopCapability(capabilities) };
+  const derived = {
+    ...capabilities,
+    prompt_loop: hasPromptLoopCapability(capabilities),
+  };
+  if (!hasPromptLoopCapability(capabilities)) return derived;
+
+  const actions = capabilities.command === "raw_passthrough" && options.action_observer
+    ? [...ACTION_TRANSACTION_ACTIONS]
+    : [];
+  derived.action_transaction = {
+    schema_version: 1,
+    source: "derived",
+    actions,
+    effects: { ...ACTION_TRANSACTION_EFFECTS },
+  };
+  return derived;
 }
 
 export function createSession(fields = {}, context = {}) {

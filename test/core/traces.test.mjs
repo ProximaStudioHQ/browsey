@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  TRACE_EVENT,
+  recordTraceEvent,
+  summarizeCommandForTrace,
+} from "../../src/core/traces.mjs";
+
+test("rendered-text wait arguments never enter command traces", () => {
+  const secret = "private rendered body text $()`'\nnext";
+  assert.deepEqual(
+    summarizeCommandForTrace(["wait", "--timeout", "0", "--text", secret]),
+    ["wait", "--timeout", "0", "--text", "[redacted]"],
+  );
+  assert.deepEqual(
+    summarizeCommandForTrace(["wait", `--text=${secret}`, "--timeout", "0"]),
+    ["wait", "--text=[redacted]", "--timeout", "0"],
+  );
+  assert.deepEqual(
+    summarizeCommandForTrace(["wait", "-t", secret]),
+    ["wait", "-t", "[redacted]"],
+  );
+  assert.deepEqual(
+    summarizeCommandForTrace(["wait", "--timeout", "0", "--fn", secret]),
+    ["wait", "--timeout", "0", "--fn", "[redacted]"],
+  );
+});
+
+test("run_action traces scrub known values across free text and preserve protocol identity", async () => {
+  const events = [];
+  const secret = "tenant";
+  const metadataSecret = "unstructured-metadata-secret";
+
+  await recordTraceEvent(
+    {
+      trace_id: "trc_action",
+      action_id: "act_action",
+      now: () => "2026-07-18T00:00:00.000Z",
+      artifact_store: {
+        async appendTraceEvent(_traceId, event) {
+          events.push(event);
+        },
+      },
+    },
+    {
+      type: TRACE_EVENT.ACTION_START,
+      operation: "run_action",
+      input: {
+        session_id: "bsn_1",
+        action: {
+          type: "fill",
+          target: {
+            role: "textbox",
+            name: "[redacted-looking] Echo t%65nant",
+          },
+          value: secret,
+        },
+        postcondition: {
+          kind: "text_visible",
+          text: "[redacted-looking] tenant",
+        },
+        metadata: { note: metadataSecret, nested: { arbitrary: secret } },
+        callback_url:
+          "https://person:password@example.test/done?token=secret&safe=visible",
+      },
+    },
+  );
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].input.action.value, "[redacted]");
+  assert.equal(events[0].input.action.target.name, "[redacted-action-value]");
+  assert.equal(events[0].input.postcondition.text, "[redacted]");
+  assert.equal(events[0].input.metadata, "[redacted]");
+  assert.equal(events[0].input.session_id, "bsn_1");
+  assert.equal(events[0].input.action.type, "fill");
+  assert.equal(events[0].input.action.target.role, "textbox");
+  assert.equal(events[0].input.postcondition.kind, "text_visible");
+  assert.match(events[0].input.callback_url, /safe=visible/);
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /tenant|t%65nant|unstructured-metadata-secret|person|password|token=secret/i,
+  );
+});
+
+test("run_action traces redact invalid value-bearing subtrees before validation", async () => {
+  const events = [];
+  const secret = "INVALID-TYPED-VALUE-LEAK";
+
+  await recordTraceEvent(
+    {
+      trace_id: "trc_invalid_action",
+      artifact_store: {
+        async appendTraceEvent(_traceId, event) {
+          events.push(event);
+        },
+      },
+    },
+    {
+      type: TRACE_EVENT.ACTION_END,
+      operation: "run_action",
+      input: {
+        action: {
+          type: "fill",
+          target: { role: "textbox", name: `Echo ${secret}` },
+          value: { raw: secret },
+        },
+        postcondition: {
+          kind: "text_visible",
+          value: { raw: secret },
+          text: { raw: secret },
+          nested: [{ text: { raw: secret } }],
+        },
+      },
+    },
+  );
+
+  assert.equal(events[0].input.action.value, "[redacted]");
+  assert.equal(events[0].input.action.target.name, "[redacted-action-value]");
+  assert.equal(events[0].input.postcondition.value, "[redacted]");
+  assert.equal(events[0].input.postcondition.text, "[redacted]");
+  assert.equal(events[0].input.postcondition.nested[0].text, "[redacted]");
+  assert.doesNotMatch(JSON.stringify(events), /INVALID-TYPED-VALUE-LEAK/);
+});

@@ -15,6 +15,10 @@
 // KPI values, summaries). Browsey parses this into separate bounded content and
 // actionable-element collections, excluding value-bearing control subtrees.
 export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls -d 5";
+// Action resolution must enumerate the whole accessibility tree. The result is
+// still capped in memory and explicitly marked incomplete when that cap is hit.
+export const ACTION_OBSERVATION_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls";
+export const ACTION_OBSERVATION_MAX_ELEMENTS = 1000;
 export const SCREENSHOT_COMMAND =
   'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"; agent-browser screenshot "$tmp" >/dev/null; base64 "$tmp"; rm -f "$tmp"';
 export const PAGE_MAP_SOURCE = "agent-browser-snapshot";
@@ -126,25 +130,57 @@ export function normalizePageMap(raw, output, session, options, redact = identit
   const data = isPlainObject(payload?.data) ? payload.data : payload;
   const refs = isPlainObject(data?.refs) ? data.refs : {};
   const snapshot = typeof data?.snapshot === "string" ? data.snapshot : "";
+  const actionMode = options.mode === "action";
   const snapshotEntries = extractSnapshotEntries(snapshot);
-  const allContent = extractSnapshotContent(snapshot);
-  const elementRefs = orderedElementRefs(refs, snapshotEntries).filter(isInteractivePageMapEntry);
+  const allContent = extractSnapshotContent(snapshot, {
+    deduplicate: !actionMode,
+  });
+  const elementRefs = orderedElementRefs(refs, snapshotEntries).filter(
+    actionMode ? () => true : isInteractivePageMapEntry,
+  );
   const url = firstString(data?.origin, data?.url, session.current_url);
   const elements = elementRefs
     .slice(0, options.max_elements)
     .map((entry) => normalizePageMapElement(entry, options, redact))
     .filter(Boolean);
 
-  const content = allContent
+  const normalizedContent = allContent.map((item) => ({
+    ...item,
+    visible: actionMode ? observedContentVisibility(item, refs) : true,
+  }));
+  const content = normalizedContent
     .slice(0, PAGE_MAP_CONTENT_MAX_ITEMS)
     .map((item) => ({
       ...item,
       text: redact(item.text),
       ...(item.ref ? { ref: redact(item.ref) } : {}),
     }));
-  const visibleText = allContent.map((item) => item.text).join("\n");
+  const textContent = actionMode
+    ? normalizedContent.filter((item) => item.visible === true)
+    : normalizedContent;
+  const visibleText = textContent.map((item) => item.text).join("\n");
   const redactedText = visibleText ? redact(visibleText) : "";
   const boundedText = redactedText.slice(0, PAGE_MAP_TEXT_MAX_CHARS);
+  const contentTruncated = allContent.length > content.length;
+  const textTruncated = redactedText.length > boundedText.length;
+  const sourceTruncated = snapshotEnumerationTruncated(payload, data);
+
+  if (actionMode) {
+    return {
+      ok: true,
+      page_map: {
+        url: url ? redact(url) : null,
+        url_observed: hasText(data?.origin) || hasText(data?.url),
+        text: boundedText,
+        text_observed: typeof data?.snapshot === "string",
+        text_truncated: textTruncated,
+        content,
+        content_complete: !contentTruncated && !textTruncated && !sourceTruncated,
+        elements,
+        enumeration_complete: elementRefs.length === elements.length && !sourceTruncated,
+      },
+    };
+  }
 
   return {
     ok: true,
@@ -153,11 +189,11 @@ export function normalizePageMap(raw, output, session, options, redact = identit
       scope: options.scope,
       url: url ? redact(url) : null,
       text: boundedText || null,
-      text_truncated: redactedText.length > boundedText.length,
+      text_truncated: textTruncated,
       content,
       content_count: allContent.length,
       max_content_items: PAGE_MAP_CONTENT_MAX_ITEMS,
-      content_truncated: allContent.length > content.length,
+      content_truncated: contentTruncated,
       elements,
       element_count: elements.length,
       raw_element_count: elementRefs.length,
@@ -177,10 +213,12 @@ export function snapshotText(raw, output) {
 }
 
 function isInteractivePageMapEntry(entry) {
+  return isInteractiveEntry(entry) && isVisiblePageMapEntry(entry.raw);
+}
+
+function isInteractiveEntry(entry) {
   const role = firstString(entry.raw.role, entry.role);
-  return role
-    ? INTERACTIVE_PAGE_MAP_ROLES.has(role.toLowerCase()) && isVisiblePageMapEntry(entry.raw)
-    : false;
+  return role ? INTERACTIVE_PAGE_MAP_ROLES.has(role.toLowerCase()) : false;
 }
 
 function isVisiblePageMapEntry(raw) {
@@ -248,7 +286,7 @@ function extractSnapshotEntries(snapshot) {
 // indentation tree so content under value-bearing controls is excluded while
 // ordinary page copy remains observable. Accessible control labels still
 // appear elsewhere in the tree and actionable elements retain their labels.
-function extractSnapshotContent(snapshot) {
+function extractSnapshotContent(snapshot, { deduplicate = true } = {}) {
   const content = [];
   const seenText = new Set();
   let excludedSubtreeIndent = null;
@@ -256,12 +294,11 @@ function extractSnapshotContent(snapshot) {
   const addContent = (role, text, ref) => {
     if (!hasText(text)) return;
     const key = text.replace(/\s+/g, " ").trim();
-    if (seenText.has(key)) return;
-    seenText.add(key);
+    if (deduplicate && seenText.has(key)) return;
+    if (deduplicate) seenText.add(key);
     content.push({
       role: role.toLowerCase(),
       text: text.trim(),
-      visible: true,
       ...(ref ? { ref } : {}),
     });
   };
@@ -290,6 +327,12 @@ function extractSnapshotContent(snapshot) {
   }
 
   return content;
+}
+
+function observedContentVisibility(item, refs) {
+  if (!hasText(item?.ref)) return null;
+  const raw = isPlainObject(refs[item.ref]) ? refs[item.ref] : {};
+  return normalizeObservedVisible(raw).value;
 }
 
 function extractQuotedSnapshotLabel(line) {
@@ -331,21 +374,32 @@ function normalizePageMapElement(entry, options, redact) {
   const selectors = options.include_selectors
     ? normalizeSelectorCandidates(entry.ref, raw, redact)
     : [];
-  const visible = firstBoolean(raw.visible, raw.isVisible) ?? true;
-  const enabled = normalizeEnabled(raw);
+  const actionMode = options.mode === "action";
+  const observedVisible = normalizeObservedVisible(raw);
+  const observedEnabled = normalizeObservedEnabled(raw);
+  const visible = actionMode ? observedVisible.value : observedVisible.value ?? true;
+  const enabled = actionMode ? observedEnabled.value : observedEnabled.value ?? true;
   const checked = firstBoolean(raw.checked, raw.isChecked);
-  const value = options.include_values ? firstString(raw.value) : null;
+  const value = options.include_values && typeof raw.value === "string" ? raw.value : null;
   const bounds = options.include_bounds ? normalizeBounds(raw.bounds ?? raw.boundingBox ?? raw.box) : null;
 
   if (role) element.role = redact(role);
   if (label) element.label = redact(label);
   if (text && text !== label) element.text = redact(text);
-  if (value) element.value = value;
+  if (actionMode || value !== null) element.value = value;
   if (selectors.length > 0) element.selectors = selectors;
-  if (visible !== null) element.visible = visible;
-  if (enabled !== null) element.enabled = enabled;
-  if (checked !== null) element.checked = checked;
+  if (actionMode || visible !== null) element.visible = visible;
+  if (actionMode || enabled !== null) element.enabled = enabled;
+  if (actionMode || checked !== null) element.checked = checked;
   if (bounds) element.bounds = bounds;
+  if (actionMode) {
+    element.observed = {
+      visible: observedVisible.observed,
+      enabled: observedEnabled.observed,
+      checked: checked !== null,
+      value: typeof raw.value === "string",
+    };
+  }
 
   return element;
 }
@@ -369,11 +423,31 @@ function normalizeSelectorCandidates(ref, raw, redact) {
     .map((selector) => redact(selector));
 }
 
-function normalizeEnabled(raw) {
+function normalizeObservedVisible(raw) {
+  const visible = firstBoolean(raw.visible, raw.isVisible);
+  if (visible !== null) return { value: visible, observed: true };
+
+  const hidden = firstBoolean(raw.hidden, raw.isHidden, raw.ariaHidden, raw["aria-hidden"]);
+  if (hidden === true) return { value: false, observed: true };
+  return { value: null, observed: false };
+}
+
+function normalizeObservedEnabled(raw) {
   const enabled = firstBoolean(raw.enabled, raw.isEnabled);
-  if (enabled !== null) return enabled;
-  if (typeof raw.disabled === "boolean") return !raw.disabled;
-  return true;
+  if (enabled !== null) return { value: enabled, observed: true };
+  if (typeof raw.disabled === "boolean") return { value: !raw.disabled, observed: true };
+  return { value: null, observed: false };
+}
+
+function snapshotEnumerationTruncated(payload, data) {
+  return [
+    payload?.truncated,
+    payload?.isTruncated,
+    payload?.is_truncated,
+    data?.truncated,
+    data?.isTruncated,
+    data?.is_truncated,
+  ].some((value) => value === true);
 }
 
 function normalizeBounds(bounds) {

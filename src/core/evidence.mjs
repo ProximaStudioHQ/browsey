@@ -133,6 +133,35 @@ export function redactEvidenceString(value) {
     .replace(BASIC_AUTH_URL, "$1[redacted]@");
 }
 
+export function redactPublicUrl(value) {
+  if (typeof value !== "string") return value;
+
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol)) {
+      return redactEvidenceString(value);
+    }
+
+    url.username = "";
+    url.password = "";
+    for (const key of new Set(url.searchParams.keys())) {
+      if (isSensitiveUrlParam(key)) {
+        url.searchParams.set(key, "[redacted]");
+      }
+    }
+    return redactEvidenceString(url.href);
+  } catch {
+    return redactEvidenceString(value);
+  }
+}
+
+function isSensitiveUrlParam(key) {
+  const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, "");
+  return SENSITIVE_INLINE_KEYS.some(
+    (candidate) => normalized === candidate.replace(/[^a-z0-9]/g, ""),
+  );
+}
+
 function isSensitiveKey(key) {
   const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, "");
   return SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment));

@@ -138,12 +138,14 @@ to emit a literal `${VAR}` without interpolating it.
 
 ## Driving the browser (runtime)
 
-Suites verify; the **command rail** drives. Beyond `verify`, Browsey exposes the
-raw session primitives so a product can use it as a runtime browser-automation
-tool (in place of a hosted browser tool). Two ways in:
+Suites verify; the typed **action rail** drives routine mutations and proves
+their outcome. The lower-level command rail remains available for explicit
+escape-hatch work. Beyond `verify`, Browsey exposes both rails so a product can
+use it as a runtime browser-automation tool (in place of a hosted browser
+tool). Two ways in:
 
 - **Library** — `import { BrowseyClient } from "browsey"`: `start_session`,
-  `run_command`, `page_map`, `run_prompt`, `stop_session`.
+  `run_action`, `run_command`, `page_map`, `run_prompt`, `stop_session`.
 - **HTTP service** — `browsey serve` exposes those same primitives over HTTP for
   non-Node consumers, behind Bearer auth (`BROWSEY_API_KEY`).
 

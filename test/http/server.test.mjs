@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 
+import { createBrowsey } from "../../src/browsey.mjs";
 import { createHttpServer } from "../../src/http/server.mjs";
 
 const API_KEY = "test-secret-key";
@@ -35,6 +36,17 @@ function createFakeClient(overrides = {}) {
         command: input.command,
         label: "task_succeeded",
         current_url: "https://example.test/after",
+      };
+    },
+    async run_action(input, ctx) {
+      calls.push({ op: "run_action", input, ctx });
+      return {
+        ok: input.action?.type !== "click" || input.postcondition?.kind !== "none",
+        operation: "run_action",
+        provider: "fake",
+        session_id: input.session_id,
+        label: "task_succeeded",
+        action: { schema_version: 1, type: input.action?.type ?? null },
       };
     },
     async page_map(input, ctx) {
@@ -236,6 +248,119 @@ test("POST /sessions/:id/page_map returns the page_map receipt", async () => {
     assert.equal(res.status, 200);
     assert.equal(res.json.operation, "page_map");
     assert.equal(res.json.session_id, "bsn_x");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("POST /sessions/:id/action uses the path session and returns domain outcomes as HTTP 200", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({ client, apiKey: API_KEY, log: () => {} }));
+  try {
+    const res = await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_path/action",
+      headers: auth(),
+      body: {
+        session_id: "bsn_body",
+        action: { type: "click", target: { role: "button", name: "Save" } },
+        postcondition: { kind: "none" },
+      },
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.json.operation, "run_action");
+    assert.equal(res.json.ok, false, "domain failure remains an HTTP success");
+    const call = client.calls.find((entry) => entry.op === "run_action");
+    assert.equal(call.input.session_id, "bsn_path");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("the real action HTTP path recursively omits typed values and provider internals", async () => {
+  const secret = "http-private-fill-value";
+  let observedValue = "";
+  const adapter = {
+    name: "fake",
+    capabilities() {
+      return { provider: "fake", command: "raw_passthrough", page_map: true };
+    },
+    async start_session() { return { ok: true }; },
+    async run_prompt() { return { ok: false }; },
+    async page_map() { return { ok: true, page_map: { elements: [] } }; },
+    async stop_session() { return { ok: true }; },
+    async observe_action_state() {
+      return {
+        ok: true,
+        state: {
+          url: "https://example.test/form",
+          url_observed: true,
+          text: "Email",
+          text_observed: true,
+          text_truncated: false,
+          content: [],
+          content_complete: true,
+          elements: [{
+            ref: "e1",
+            role: "textbox",
+            label: "Email",
+            text: "Email",
+            value: observedValue,
+            visible: true,
+            enabled: true,
+            checked: null,
+            observed: { visible: true, enabled: true, checked: false, value: true },
+          }],
+          enumeration_complete: true,
+        },
+      };
+    },
+    async run_command(input) {
+      const [verb, field, third] = input.command;
+      if (verb === "is") {
+        return { ok: true, output: { stdout: String(field !== "checked") } };
+      }
+      if (verb === "fill") observedValue = third;
+      const stdout = verb === "get" ? `${observedValue}\n` : secret;
+      return {
+        ok: true,
+        operation: "run_command",
+        session_id: input.session_id,
+        provider: "fake",
+        output: {
+          stdout,
+          providerResponse: { value: secret, cdpUrl: `wss://${secret}` },
+        },
+        raw_provider: { session: secret },
+      };
+    },
+  };
+  const client = createBrowsey({ adapter });
+  const server = await listen(createHttpServer({ client, apiKey: API_KEY, log: () => {} }));
+  try {
+    const res = await request(server, {
+      method: "POST",
+      path: "/sessions/path-session/action",
+      headers: auth(),
+      body: {
+        session_id: "body-session",
+        action: {
+          type: "fill",
+          target: { role: "textbox", name: "Email" },
+          value: secret,
+        },
+      },
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(res.json.session_id, "path-session");
+    assert.equal(res.json.action.proof.passed, true);
+    assert.doesNotMatch(
+      JSON.stringify(res.json),
+      /http-private-fill-value|providerResponse|raw_provider|cdpUrl/,
+    );
   } finally {
     await closeServer(server);
   }

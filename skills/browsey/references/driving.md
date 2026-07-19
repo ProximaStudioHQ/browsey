@@ -15,16 +15,40 @@ consumer's shape.
 
 ## The primitive rail
 
-Every provider exposes the same minimal contract:
+The Browsey client exposes the same provider-neutral contract over every
+supported runtime:
 
 ```
 start_session(input)  ->  open a browser session (optionally at a target URL)
+run_action(input)     ->  run one typed mutation and prove its outcome
 run_command(input)    ->  drive it with agent-browser verbs (open, click,
                           fill, find, wait, screenshot, ...)
 page_map(input)       ->  a compact, redacted map of the current page
                           (url, visible text, actionable elements with @refs)
 stop_session(input)   ->  end the session
 ```
+
+Prefer `run_action` for routine state changes. It accepts `navigate`, `click`,
+`fill`, `select`, `check`, and `uncheck`; resolves non-navigation targets by
+portable role + accessible name; serializes the whole transaction per session;
+and returns `ok: true` only after required proof passes. `click` requires a
+caller postcondition because dispatch alone cannot prove its effect:
+
+```js
+const receipt = await client.run_action({
+  session_id,
+  action: {
+    type: "click",
+    target: { role: "button", name: "Save" },
+  },
+  postcondition: { kind: "text_visible", text: "Saved" },
+  timeout_ms: 30_000,
+});
+```
+
+The returned `action` summary distinguishes resolution, actionability,
+dispatch certainty, proof, and observed effects. One total deadline covers
+queueing through proof; Browsey never blindly retries after uncertain dispatch.
 
 `run_command` takes `{ session_id, command: [...] }`, where `command` is an
 agent-browser argv array (`["open","https://example.com"]`,
@@ -48,8 +72,9 @@ or secret ever leaves the client. What you get back is safe to log or forward.
 ## `run_prompt` — the brain (goal in, receipt out)
 
 **The primitive rail above is the simple default.** The common way to drive
-Browsey is for the consuming agent to read `page_map` and issue `run_command`s
-itself, using its own model — no Browsey-side LLM, no extra key. `run_prompt` and
+Browsey is for the consuming agent to read `page_map`, issue `run_action` for
+proved mutations, and use `run_command` only when the typed rail does not cover
+the required operation — no Browsey-side LLM, no extra key. `run_prompt` and
 its brain are **optional**: a convenience for when you would rather hand Browsey a
 goal and let a **bring-your-own-model** brain run the loop. Browsey never requires
 a brain or any LLM.
@@ -109,20 +134,21 @@ const receipt = await client.run_prompt(
 
 Or inject your own `brain(state)` — any function matching the contract works.
 
-### Outcomes: challenge / needs-human
+### Outcomes: blocked / human handoff
 
 Some flows hit a wall a bot should not fight: a captcha, an MFA prompt, an email
 verification. When a challenge surfaces, the loop **yields** rather than
-looping against it. The receipt comes back with `status: "needs_human"`,
+looping against it. The receipt comes back with `status: "blocked"`,
 `human_required: true`, and a `challenge` describing what is blocking. (On
 Steel, the proxy/captcha options may auto-solve some of these before they ever
-surface.) Treat `needs_human` as a hand-off signal, not a failure to retry.
+surface.) Treat `blocked` plus `human_required` as a hand-off signal, not a
+failure to retry.
 
 The receipt shape:
 
 ```
 { ok, operation: "run_prompt", session_id, action_id, trace_id, provider,
-  status: "succeeded" | "failed" | "needs_human", label, current_url, summary,
+  status: "succeeded" | "failed" | "blocked", label, current_url, summary,
   steps: [{ step, command, label, status, current_url }...],   // redacted
   evidence, challenge, human_required, retry_hint, error }
 ```
@@ -158,6 +184,7 @@ Routes (all JSON; the `:id` in the path becomes `session_id`):
 | `GET` | `/health` | `{ ok, version }` |
 | `GET` | `/capabilities` | `client.capabilities()` |
 | `POST` | `/sessions` | `start_session` (body is the input) |
+| `POST` | `/sessions/:id/action` | `run_action` (body `{ action, postcondition?, timeout_ms? }`) |
 | `POST` | `/sessions/:id/command` | `run_command` (body `{ command:[...] }`) |
 | `POST` | `/sessions/:id/page_map` | `page_map` |
 | `POST` | `/sessions/:id/prompt` | `run_prompt` (body `{ goal, max_steps? }`) |
@@ -188,7 +215,7 @@ try:
                                  "max_steps": 8},
                            headers=HEADERS).json()
 
-    if result["status"] == "needs_human":
+    if result["status"] == "blocked":
         # A captcha / MFA / verification surfaced — hand off, don't retry.
         handle_challenge(result["challenge"])
     elif result["ok"]:

@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   redactEvidenceData,
   redactEvidenceString,
+  redactPublicUrl,
   writeEvidenceArtifact,
 } from "../../src/core/evidence.mjs";
 
@@ -87,6 +88,16 @@ test("redactEvidenceData redacts sensitive object keys and string secrets togeth
   assert.equal(out.cookie, "[redacted]", "sensitive key redacted structurally");
   assert.equal(out.nested.authorization, "[redacted]", "nested sensitive key redacted");
   assert.equal(out.nested.note, "plain text", "benign text preserved");
+});
+
+test("redactPublicUrl removes userinfo and sensitive query values", () => {
+  const url = redactPublicUrl(
+    "https://person:password@example.test/path?token=secret&safe=visible&sessionid=abc#Bearer xyz",
+  );
+
+  assert.doesNotMatch(url, /person|password|secret|sessionid=abc|Bearer xyz/);
+  assert.match(url, /safe=visible/);
+  assert.match(url, /redacted/);
 });
 
 test("writes evidence through an injected managed artifact store", async () => {

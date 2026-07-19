@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { createBrowsey } from "browsey";
+import { getInternalActionContext } from "../src/actions/internal-context.mjs";
 import {
   LABEL,
   createChallengeReceipt,
@@ -15,6 +16,79 @@ import {
 function ids() {
   let next = 0;
   return () => `fixed-${++next}`;
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+async function waitFor(check, message = "condition was not reached") {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(message);
+}
+
+function actionObservation(url) {
+  return {
+    url,
+    url_observed: true,
+    text: "",
+    text_observed: true,
+    text_truncated: false,
+    content: [],
+    content_complete: true,
+    elements: [],
+    enumeration_complete: true,
+  };
+}
+
+function createActionAdapter({ onOpen } = {}) {
+  const adapter = createReceiptAdapter();
+  let currentUrl = "https://example.test/start";
+  adapter.capabilities = () => ({
+    provider: "fake",
+    command: "raw_passthrough",
+    page_map: true,
+  });
+  adapter.observe_action_state = async (input, context) => {
+    adapter.calls.push(["observe_action_state", input, context]);
+    return { ok: true, state: actionObservation(currentUrl) };
+  };
+  adapter.run_command = async (input, context) => {
+    adapter.calls.push(["run_command", input, context]);
+    if (input.command[0] === "open") {
+      await onOpen?.(input);
+      currentUrl = input.command[1];
+    }
+    return createReceipt(
+      {
+        operation: "run_command",
+        ok: true,
+        session_id: input.session_id,
+        provider: "fake",
+        current_url: currentUrl,
+        output: { stdout: "true" },
+      },
+      context,
+    );
+  };
+  return adapter;
+}
+
+function navigateAction(sessionId = "bsn_1", url = "https://example.test/done") {
+  return {
+    session_id: sessionId,
+    action: { type: "navigate", url },
+    timeout_ms: 5000,
+  };
 }
 
 function createFakeAdapter() {
@@ -208,6 +282,334 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
   ]);
 });
 
+test("derived action capabilities are honest and match successful session receipts", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.capabilities = () => ({
+    provider: "fake",
+    command: "raw_passthrough",
+    page_map: true,
+  });
+  adapter.observe_action_state = async () => ({ ok: true, state: {} });
+  adapter.start_session = async (input, context) => createReceipt(
+    {
+      operation: "start_session",
+      ok: true,
+      session_id: "bsn_1",
+      provider: "fake",
+      session: {
+        session_id: "bsn_1",
+        provider: "fake",
+        capabilities: adapter.capabilities(),
+      },
+    },
+    context,
+  );
+  const browsey = createBrowsey({ adapter });
+
+  const capabilities = browsey.capabilities();
+  const started = await browsey.start_session({ provider: "fake" }, { trace: false });
+
+  assert.deepEqual(started.session.capabilities, capabilities);
+  assert.deepEqual(capabilities.action_transaction.actions, [
+    "navigate",
+    "click",
+    "fill",
+    "select",
+    "check",
+    "uncheck",
+  ]);
+  assert.equal(capabilities.action_transaction.effects.navigation, "not_watchable");
+});
+
+test("run_action owns one redacted outer action and trace identity", async () => {
+  const adapter = createActionAdapter();
+  const browsey = createBrowsey({ adapter });
+  const artifactRoot = await tempArtifactRoot();
+  const sensitiveUrl =
+    "https://user:password@example.test/done?token=action-query-secret";
+
+  const receipt = await browsey.run_action(
+    navigateAction("bsn_1", sensitiveUrl),
+    { artifact_root: artifactRoot, idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.operation, "run_action");
+  assert.equal(receipt.action_id, "act_fixed1");
+  assert.equal(receipt.trace_id, "trc_fixed2");
+  assert.equal(receipt.action.type, "navigate");
+
+  const observationCall = adapter.calls.find(([operation]) =>
+    operation === "observe_action_state");
+  const dispatchCall = adapter.calls.find(([operation, input]) =>
+    operation === "run_command" && input.command[0] === "open");
+  assert.equal(getInternalActionContext(observationCall[2]).mode, "observation");
+  assert.equal(getInternalActionContext(dispatchCall[2]).mode, "dispatch");
+  assert.equal(observationCall[2].action_id, receipt.action_id);
+  assert.equal(dispatchCall[2].trace_id, receipt.trace_id);
+
+  const events = await readTraceEvents(artifactRoot, receipt.trace_id);
+  assert.equal(events[0].type, "action.start");
+  assert.equal(events.at(-1).type, "action.end");
+  assert.ok(events.some((event) => event.type === "action.phase"));
+  assert.ok(events.every((event) => event.action_id === receipt.action_id));
+  assert.ok(events.every((event) => event.trace_id === receipt.trace_id));
+  assert.doesNotMatch(
+    JSON.stringify({ receipt, events }),
+    /user:password|action-query-secret/,
+  );
+});
+
+test("an active action excludes later same-session command, maps, aliases, and stop", async () => {
+  const entered = deferred();
+  const release = deferred();
+  const adapter = createActionAdapter({
+    async onOpen() {
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  const browsey = createBrowsey({ adapter });
+
+  const action = browsey.run_action(navigateAction(), { trace: false });
+  await entered.promise;
+
+  const command = browsey.run_command(
+    { session_id: "bsn_1", command: ["snapshot"] },
+    { trace: false },
+  );
+  const pageMap = browsey.page_map({ session_id: "bsn_1" }, { trace: false });
+  const alias = browsey.run_command(
+    { session_id: "bsn_1", command: ["page_map"] },
+    { trace: false },
+  );
+  const stop = browsey.stop_session({ session_id: "bsn_1" }, { trace: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(
+    adapter.calls.filter(([operation, input]) =>
+      operation === "run_command" && input.command[0] === "snapshot").length,
+    0,
+  );
+  assert.equal(adapter.calls.filter(([operation]) => operation === "page_map").length, 0);
+  assert.equal(adapter.calls.filter(([operation]) => operation === "stop_session").length, 0);
+
+  release.resolve();
+  const [actionReceipt, commandReceipt, pageReceipt, aliasReceipt, stopReceipt] =
+    await Promise.all([action, command, pageMap, alias, stop]);
+
+  assert.equal(actionReceipt.ok, true);
+  assert.equal(commandReceipt.ok, true);
+  assert.equal(pageReceipt.ok, true);
+  assert.equal(aliasReceipt.operation, "page_map");
+  assert.equal(stopReceipt.ok, true);
+});
+
+test("an accepted action waits for older ordinary work and forms a fair barrier", async () => {
+  const ordinaryEntered = deferred();
+  const releaseOrdinary = deferred();
+  const actionEntered = deferred();
+  const releaseAction = deferred();
+  const adapter = createActionAdapter({
+    async onOpen() {
+      actionEntered.resolve();
+      await releaseAction.promise;
+    },
+  });
+  const runActionCommand = adapter.run_command.bind(adapter);
+  adapter.run_command = async (input, context) => {
+    if (input.command[0] !== "snapshot") {
+      return runActionCommand(input, context);
+    }
+    adapter.calls.push(["run_command", input]);
+    ordinaryEntered.resolve();
+    await releaseOrdinary.promise;
+    return createReceipt(
+      {
+        operation: "run_command",
+        ok: true,
+        session_id: input.session_id,
+        provider: "fake",
+      },
+      context,
+    );
+  };
+  const browsey = createBrowsey({ adapter });
+
+  const ordinary = browsey.run_command(
+    { session_id: "bsn_1", command: ["snapshot"] },
+    { trace: false },
+  );
+  await ordinaryEntered.promise;
+  const action = browsey.run_action(navigateAction(), { trace: false });
+  const laterMap = browsey.page_map({ session_id: "bsn_1" }, { trace: false });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(
+    adapter.calls.filter(([operation]) => operation === "observe_action_state").length,
+    0,
+  );
+  assert.equal(adapter.calls.filter(([operation]) => operation === "page_map").length, 0);
+
+  releaseOrdinary.resolve();
+  await ordinary;
+  await actionEntered.promise;
+  assert.equal(adapter.calls.filter(([operation]) => operation === "page_map").length, 0);
+  releaseAction.resolve();
+  await action;
+  await laterMap;
+});
+
+test("a queued action expires on the shared action clock without later dispatch", async () => {
+  const ordinaryEntered = deferred();
+  const releaseOrdinary = deferred();
+  const adapter = createActionAdapter();
+  const runActionCommand = adapter.run_command.bind(adapter);
+  adapter.run_command = async (input, context) => {
+    if (input.command[0] !== "snapshot") {
+      return runActionCommand(input, context);
+    }
+    adapter.calls.push(["run_command", input]);
+    ordinaryEntered.resolve();
+    await releaseOrdinary.promise;
+    return createReceipt(
+      {
+        operation: "run_command",
+        ok: true,
+        session_id: input.session_id,
+        provider: "fake",
+      },
+      context,
+    );
+  };
+  let now = 10_000;
+  const browsey = createBrowsey({ adapter, actionClock: () => now });
+
+  const ordinary = browsey.run_command(
+    { session_id: "bsn_1", command: ["snapshot"] },
+    { trace: false },
+  );
+  await ordinaryEntered.promise;
+  const action = browsey.run_action(
+    { ...navigateAction(), timeout_ms: 1000 },
+    { trace: false },
+  );
+  now = 11_000;
+  releaseOrdinary.resolve();
+
+  await ordinary;
+  const receipt = await action;
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.TIMEOUT);
+  assert.equal(receipt.action.execution.state, "not_attempted");
+  assert.equal(
+    adapter.calls.filter(([operation]) => operation === "observe_action_state").length,
+    0,
+  );
+  assert.equal(
+    adapter.calls.filter(([operation, input]) =>
+      operation === "run_command" && input.command[0] === "open").length,
+    0,
+  );
+});
+
+test("same-session ordinary commands retain shared concurrency", async () => {
+  const bothEntered = deferred();
+  const release = deferred();
+  const adapter = createActionAdapter();
+  let active = 0;
+  adapter.run_command = async (input, context) => {
+    adapter.calls.push(["run_command", input]);
+    active += 1;
+    if (active === 2) bothEntered.resolve();
+    await release.promise;
+    return createReceipt(
+      {
+        operation: "run_command",
+        ok: true,
+        session_id: input.session_id,
+        provider: "fake",
+      },
+      context,
+    );
+  };
+  const browsey = createBrowsey({ adapter });
+
+  const first = browsey.run_command(
+    { session_id: "bsn_1", command: ["snapshot"] },
+    { trace: false },
+  );
+  const second = browsey.run_command(
+    { session_id: "bsn_1", command: ["get", "url"] },
+    { trace: false },
+  );
+  await bothEntered.promise;
+
+  assert.equal(active, 2);
+  release.resolve();
+  await Promise.all([first, second]);
+});
+
+test("an active action does not block work on a different session", async () => {
+  const entered = deferred();
+  const release = deferred();
+  const adapter = createActionAdapter({
+    async onOpen() {
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  const browsey = createBrowsey({ adapter });
+
+  const action = browsey.run_action(navigateAction("bsn_a"), { trace: false });
+  await entered.promise;
+  const other = await browsey.run_command(
+    { session_id: "bsn_b", command: ["snapshot"] },
+    { trace: false },
+  );
+
+  assert.equal(other.ok, true);
+  assert.ok(adapter.calls.some(([operation, input]) =>
+    operation === "run_command" && input.session_id === "bsn_b"));
+  release.resolve();
+  assert.equal((await action).ok, true);
+});
+
+test("run_prompt children queue behind an action without locking the whole prompt", async () => {
+  const entered = deferred();
+  const release = deferred();
+  const adapter = createActionAdapter({
+    async onOpen() {
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  const browsey = createBrowsey({ adapter });
+  let brainCalls = 0;
+
+  const action = browsey.run_action(navigateAction(), { trace: false });
+  await entered.promise;
+  const prompt = browsey.run_prompt(
+    { session_id: "bsn_1", goal: "finish", max_steps: 1 },
+    {
+      trace: false,
+      async brain() {
+        brainCalls += 1;
+        return { action: "done", summary: "done" };
+      },
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(adapter.calls.filter(([operation]) => operation === "page_map").length, 0);
+  assert.equal(brainCalls, 0);
+
+  release.resolve();
+  assert.equal((await action).ok, true);
+  assert.equal((await prompt).ok, true);
+  assert.equal(brainCalls, 1);
+});
+
 test("createBrowsey default Firecrawl start_session does not request viewport", async () => {
   const fetch = createFetch([
     createJsonResponse(200, {
@@ -268,6 +670,25 @@ test("createBrowsey validates public input before provider calls", async () => {
   assert.equal(events.length, 1);
   assert.equal(events[0].type, "command.end");
   assert.equal(events[0].label, LABEL.VALIDATION_FAILED);
+});
+
+test("run_action validation fails before queueing or provider calls", async () => {
+  const adapter = createActionAdapter();
+  const browsey = createBrowsey({ adapter });
+  const artifactRoot = await tempArtifactRoot();
+
+  const receipt = await browsey.run_action(null, {
+    artifact_root: artifactRoot,
+    idFactory: ids(),
+  });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.operation, "run_action");
+  assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
+  assert.equal(receipt.action, undefined);
+  assert.deepEqual(adapter.calls, []);
+  const events = await readTraceEvents(artifactRoot, receipt.trace_id);
+  assert.deepEqual(events.map((event) => event.type), ["action.end"]);
 });
 
 test("createBrowsey rejects unsupported public providers before provider calls", async () => {
@@ -412,7 +833,8 @@ test("createBrowsey records command traces under the artifact root", async () =>
   assert.equal(events[0].operation, "run_command");
   assert.equal(events[0].trace_id, receipt.trace_id);
   assert.equal(events[0].action_id, receipt.action_id);
-  assert.deepEqual(events[0].input.command, ["fill", "@e3", "email@example.com"]);
+  assert.deepEqual(events[0].input.command, ["fill", "@e3", "[redacted]"]);
+  assert.doesNotMatch(JSON.stringify(events), /email@example\.com/);
   assert.equal(events[0].input.metadata.access_token, "[redacted]");
   assert.equal(events[0].input.metadata.firecrawl_api_key, "[redacted]");
   assert.equal(events[0].input.metadata.note, "[redacted-bearer-token] plus [redacted-firecrawl-key]");
@@ -506,6 +928,37 @@ test("createBrowsey records challenge detected traces", async () => {
     label: LABEL.CAPTCHA_REQUIRED,
     description: "Captcha or bot challenge detected",
   });
+});
+
+test("a bare auth_required failure does not emit a challenge handoff trace", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => createReceipt(
+    {
+      operation: "run_command",
+      ok: false,
+      session_id: input.session_id,
+      provider: "fake",
+      label: LABEL.AUTH_REQUIRED,
+      error: { label: LABEL.AUTH_REQUIRED, message: "Provider credential missing." },
+    },
+    context,
+  );
+  const browsey = createBrowsey({ adapter });
+  const writes = [];
+
+  await browsey.run_command(
+    { session_id: "bsn_1", command: ["click", "@e1"] },
+    {
+      artifact_store: {
+        async appendTraceEvent(traceId, event) {
+          writes.push(event);
+        },
+      },
+      idFactory: ids(),
+    },
+  );
+
+  assert.deepEqual(writes.map((event) => event.type), ["command.start", "command.end"]);
 });
 
 test("trace write failures do not fail browser operations by default", async () => {

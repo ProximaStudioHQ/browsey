@@ -11,12 +11,18 @@ import { evaluatePostcondition } from "../../core/postconditions.mjs";
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
-import { TRACE_EVENT, recordTraceEvent } from "../../core/traces.mjs";
+import {
+  TRACE_EVENT,
+  recordTraceEvent,
+  summarizeCommandForTrace,
+} from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
 import { denyFilterCommand } from "../../core/commands.mjs";
 import { createFirecrawlClient } from "./client.mjs";
 import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
 import {
+  ACTION_OBSERVATION_MAX_ELEMENTS,
+  ACTION_OBSERVATION_SNAPSHOT_COMMAND,
   PAGE_MAP_SNAPSHOT_COMMAND,
   buildExecuteCode,
   commandVerb,
@@ -27,6 +33,10 @@ import {
   summarizePageMapExecuteOutput,
   summarizeScreenshotExecuteOutput,
 } from "../agent-browser-commands.mjs";
+import {
+  getInternalActionContext,
+  scrubInternalActionValue,
+} from "../../actions/internal-context.mjs";
 
 const FIRECRAWL_LIFECYCLE_CAPABILITIES = Object.freeze({
   ...DEFAULT_FIRECRAWL_CAPABILITIES,
@@ -182,6 +192,7 @@ export class FirecrawlAdapter {
     }
 
     const command = buildExecuteCode(input.command);
+    const internalAction = getInternalActionContext(context);
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.execute",
@@ -219,6 +230,9 @@ export class FirecrawlAdapter {
       let receiptOutput = command.evidence_kind === "screenshot"
         ? summarizeScreenshotExecuteOutput(output)
         : output;
+      if (internalAction?.mode === "dispatch") {
+        receiptOutput = scrubInternalActionValue(receiptOutput, context);
+      }
       let evidence = {};
       await recordProviderCall(context, "run_command", {
         ...providerSummary,
@@ -301,6 +315,33 @@ export class FirecrawlAdapter {
       await recordProviderError(context, "run_command", providerSummary, error);
       return providerErrorReceipt("run_command", error, { session_id: sessionId }, context);
     }
+  }
+
+  async observe_action_state(input = {}, context = {}) {
+    const sessionId = input.session_id ?? null;
+    const session = this.#sessions.get(sessionId);
+    if (!session || session.stopped) {
+      return {
+        ok: false,
+        label: LABEL.SESSION_EXPIRED,
+        message: "Browser session is unknown, stopped, or expired.",
+      };
+    }
+
+    const observation = await observeActionState(
+      this.#client,
+      session,
+      input,
+      context,
+    );
+    if (!observation.ok) {
+      return {
+        ok: false,
+        label: observation.label ?? LABEL.OBSERVATION_FAILED,
+        message: observation.message ?? "Action state observation failed.",
+      };
+    }
+    return { ok: true, state: observation.state };
   }
 
   async page_map(input = {}, context = {}) {
@@ -510,6 +551,76 @@ async function observePostconditionState(client, session, input, context) {
   }
 }
 
+async function observeActionState(client, session, input, context) {
+  const providerSummary = createProviderSummary({
+    provider_operation: "browser.execute",
+    method: "POST",
+    session_id: session.session_id,
+    request: {
+      command: "action.observe",
+      timeout_ms: input.timeout_ms,
+    },
+  });
+
+  try {
+    const raw = await client.executeBrowserSession(session.id, {
+      code: ACTION_OBSERVATION_SNAPSHOT_COMMAND,
+      timeout_ms: input.timeout_ms,
+    });
+    const output = normalizeExecuteOutput(raw, session);
+    await recordProviderCall(context, "run_command", {
+      ...providerSummary,
+      response: executeResponseSummary(output),
+    });
+
+    const failed =
+      raw?.success === false || raw?.error || output.exit_code !== 0 || output.killed;
+    if (failed) {
+      return {
+        ok: false,
+        label: output.killed ? LABEL.TIMEOUT : LABEL.OBSERVATION_FAILED,
+        message: output.killed
+          ? "Action state observation timed out."
+          : "Action state observation failed.",
+      };
+    }
+
+    const normalized = normalizePageMap(
+      raw,
+      output,
+      session,
+      {
+        mode: "action",
+        scope: "document",
+        include_bounds: true,
+        include_selectors: true,
+        include_values: true,
+        max_elements: ACTION_OBSERVATION_MAX_ELEMENTS,
+      },
+      (value) => redactProviderString(value, session),
+    );
+    if (!normalized.ok) {
+      return {
+        ok: false,
+        label: LABEL.OBSERVATION_FAILED,
+        message: normalized.message,
+      };
+    }
+
+    if (normalized.page_map.url_observed && normalized.page_map.url) {
+      session.current_url = normalized.page_map.url;
+    }
+    return { ok: true, state: normalized.page_map };
+  } catch (error) {
+    await recordProviderError(context, "run_command", providerSummary, error);
+    return {
+      ok: false,
+      label: LABEL.OBSERVATION_FAILED,
+      message: "Action state observation failed.",
+    };
+  }
+}
+
 async function recordPostconditionTrace(context, operation, postcondition, result) {
   await safeRecordProviderTrace(context, {
     type: TRACE_EVENT.POSTCONDITION,
@@ -645,7 +756,7 @@ function timeoutRequestSummary(input = {}) {
 
 function executeRequestSummary(input = {}) {
   return {
-    command: input.command ?? null,
+    command: summarizeCommandForTrace(input.command ?? null),
     timeout_ms: numberOrNull(input.timeout_ms),
   };
 }

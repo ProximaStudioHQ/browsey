@@ -5,6 +5,7 @@ import {
   writeTraceEvent,
 } from "./artifacts.mjs";
 import { createActionId, createTraceId } from "./ids.mjs";
+import { redactEvidenceString, redactPublicUrl } from "./evidence.mjs";
 
 const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
   "apikey",
@@ -23,6 +24,9 @@ export const TRACE_EVENT = Object.freeze({
   PROMPT_END: "prompt.end",
   COMMAND_START: "command.start",
   COMMAND_END: "command.end",
+  ACTION_START: "action.start",
+  ACTION_PHASE: "action.phase",
+  ACTION_END: "action.end",
   PAGE_MAP: "page_map",
   POSTCONDITION: "postcondition",
   CHALLENGE_DETECTED: "challenge.detected",
@@ -69,26 +73,102 @@ export { browseyRoot, traceFilePath, traceRoot };
 function summarizeTraceInput(operation, input) {
   if (!input || typeof input !== "object") return null;
 
-  const summary = redactTraceValue(input);
+  const summary = redactTraceValue(input, "", {
+    redactText: operation === "run_action",
+  });
+  if (operation === "run_command" && Array.isArray(input.command)) {
+    summary.command = summarizeCommandForTrace(input.command);
+  }
+  if (operation === "run_action" && Object.hasOwn(input, "metadata")) {
+    summary.metadata = "[redacted]";
+  }
   if (operation === "run_prompt" && typeof input.goal === "string") {
     summary.goal = `[redacted:${input.goal.length}]`;
   }
-  return summary;
+  return operation === "run_action"
+    ? scrubKnownActionTraceValues(summary, collectActionTraceValues(input))
+    : summary;
 }
 
-function redactTraceValue(value, key = "") {
+function collectActionTraceValues(input) {
+  return [
+    input?.action?.value,
+    input?.postcondition?.value,
+    input?.postcondition?.text,
+  ].flatMap((value) => collectStringLeaves(value));
+}
+
+function collectStringLeaves(value) {
+  if (typeof value === "string") return value === "" ? [] : [value];
+  if (Array.isArray(value)) return value.flatMap((item) => collectStringLeaves(item));
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.values(value).flatMap((item) => collectStringLeaves(item));
+  }
+  return [];
+}
+
+function scrubKnownActionTraceValues(value, sensitiveValues, key = "") {
+  if (sensitiveValues.length === 0) return value;
   if (typeof value === "string") {
-    if (isSensitiveKey(key)) return "[redacted]";
-    return redactTraceString(value);
+    if (["kind", "label", "operation", "provider", "role", "session_id", "status", "type"]
+      .includes(key)) return value;
+    if (/^\[redacted(?::\d+)?\]$/.test(value)) return value;
+    return decodedTraceContainsAny(value, sensitiveValues)
+      ? "[redacted-action-value]"
+      : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactTraceValue(item, key));
+    return value.map((item) => scrubKnownActionTraceValues(item, sensitiveValues, key));
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
       Object.entries(value).map(([childKey, childValue]) => [
         childKey,
-        redactTraceValue(childValue, childKey),
+        scrubKnownActionTraceValues(childValue, sensitiveValues, childKey),
+      ]),
+    );
+  }
+  return value;
+}
+
+function decodedTraceContainsAny(value, sensitiveValues) {
+  const candidates = [String(value)];
+  let decoded = candidates[0];
+  for (let count = 0; count < 3; count += 1) {
+    const next = decoded
+      .replaceAll("+", " ")
+      .replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => (
+        Buffer.from(encoded.replaceAll("%", ""), "hex").toString("utf8")
+      ));
+    if (next === decoded) break;
+    candidates.push(next);
+    decoded = next;
+  }
+  return sensitiveValues.some((secret) => candidates.some((candidate) => (
+    candidate.toLowerCase().includes(secret.toLowerCase())
+  )));
+}
+
+function redactTraceValue(value, key = "", options = {}) {
+  if (
+    (isSensitiveKey(key) || (options.redactText && isExactKey(key, "text"))) &&
+    value !== null &&
+    value !== undefined
+  ) {
+    return "[redacted]";
+  }
+  if (typeof value === "string") {
+    if (isUrlKey(key)) return redactPublicUrl(value);
+    return redactTraceString(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactTraceValue(item, key, options));
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, childValue]) => [
+        childKey,
+        redactTraceValue(childValue, childKey, options),
       ]),
     );
   }
@@ -96,14 +176,70 @@ function redactTraceValue(value, key = "") {
 }
 
 function redactTraceString(value) {
-  return value
-    .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
-    .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]");
+  return redactEvidenceString(value);
+}
+
+export function summarizeCommandForTrace(command) {
+  if (!Array.isArray(command)) return redactTraceValue(command);
+
+  const summary = command.map((token) => redactEvidenceString(String(token)));
+  const first = String(command[0] ?? "").toLowerCase();
+  const second = String(command[1] ?? "").toLowerCase();
+
+  if (["fill", "type", "select"].includes(first)) {
+    redactCommandTail(summary, 2);
+  } else if (first === "keyboard" && ["type", "inserttext"].includes(second)) {
+    redactCommandTail(summary, 2);
+  } else if (first === "cookies" && second === "set") {
+    redactCommandTail(summary, 2);
+  } else if (first === "storage" && ["local", "session"].includes(second)) {
+    const operation = String(command[2] ?? "").toLowerCase();
+    if (operation === "set") redactCommandTail(summary, 3);
+  } else if (first === "set" && ["headers", "credentials"].includes(second)) {
+    redactCommandTail(summary, 2);
+  } else if (first === "wait") {
+    redactCommandOption(summary, command, ["--text", "-t", "--fn"]);
+  }
+
+  if (first === "open" && typeof command[1] === "string") {
+    summary[1] = redactPublicUrl(command[1]);
+  }
+  return summary;
+}
+
+function redactCommandOption(summary, command, options) {
+  for (let index = 1; index < command.length; index += 1) {
+    const token = String(command[index]);
+    const option = options.find((candidate) => (
+      token === candidate || token.startsWith(`${candidate}=`)
+    ));
+    if (!option) continue;
+    if (token === option && index + 1 < summary.length) {
+      summary[index + 1] = "[redacted]";
+    } else {
+      summary[index] = `${option}=[redacted]`;
+    }
+  }
+}
+
+function redactCommandTail(command, from) {
+  for (let index = from; index < command.length; index += 1) {
+    command[index] = "[redacted]";
+  }
 }
 
 function isSensitiveKey(key) {
   const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, "");
   return SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment));
+}
+
+function isUrlKey(key) {
+  const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, "");
+  return normalized === "url" || normalized.endsWith("url");
+}
+
+function isExactKey(key, expected) {
+  return String(key).toLowerCase().replace(/[^a-z0-9]/g, "") === expected;
 }
 
 function evidencePaths(receipt) {

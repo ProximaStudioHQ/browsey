@@ -73,14 +73,16 @@ export function createSteelAdapter(options = {}) {
   // Insert `--cdp <url>` after every `agent-browser` token. The exec form carries
   // the real (API-key-bearing) URL; the trace form carries a redaction
   // placeholder so the secret never reaches the trace log.
-  const execDecorator = (session, code) => {
+  const execDecorator = (session, code, safeTrace = code) => {
     const url = session.steel_cdp_url;
-    if (!url) return { exec: code, trace: code };
+    if (!url) return { exec: code, trace: safeTrace };
     const execInject = `agent-browser --cdp ${shellQuote(url)} `;
     const traceInject = `agent-browser --cdp ${shellQuote(TRACE_PLACEHOLDER)} `;
     return {
       exec: code.split("agent-browser ").join(execInject),
-      trace: code.split("agent-browser ").join(traceInject),
+      trace: safeTrace === code
+        ? code.split("agent-browser ").join(traceInject)
+        : { command: safeTrace, remote_target: TRACE_PLACEHOLDER },
     };
   };
 

@@ -67,6 +67,22 @@ test("creates the common receipt envelope", () => {
   });
 });
 
+test("preserves an action transaction summary on the common receipt envelope", () => {
+  const action = { schema_version: 1, type: "navigate" };
+  const receipt = createReceipt(
+    {
+      operation: "run_action",
+      ok: false,
+      session_id: "bsn_123",
+      label: LABEL.POSTCONDITION_FAILED,
+      action,
+    },
+    { idFactory: deterministicIds() },
+  );
+
+  assert.equal(receipt.action, action);
+});
+
 test("creates a start_session success receipt with the session attached", () => {
   const session = createSession({ session_id: "bsn_fixed" });
   const receipt = createSessionReceipt(session, {}, { idFactory: deterministicIds() });
@@ -123,6 +139,49 @@ test("derives the prompt_loop capability without flipping native prompt flags", 
     provider: "fake",
     prompt_loop: false,
   });
+});
+
+test("derives an honest action transaction capability without mutating provider facts", () => {
+  const capabilities = Object.freeze({
+    provider: "local",
+    command: "raw_passthrough",
+    page_map: true,
+  });
+  const derived = deriveCapabilities(capabilities, { action_observer: true });
+
+  assert.deepEqual(derived.action_transaction, {
+    schema_version: 1,
+    source: "derived",
+    actions: ["navigate", "click", "fill", "select", "check", "uncheck"],
+    effects: {
+      navigation: "not_watchable",
+      popup: "not_watchable",
+      download: "not_watchable",
+      dialog: "not_watchable",
+    },
+  });
+  assert.equal("action_transaction" in capabilities, false);
+
+  assert.deepEqual(
+    deriveCapabilities({ command: true, page_map: true }, { action_observer: false })
+      .action_transaction.actions,
+    [],
+  );
+  assert.equal(
+    "action_transaction" in deriveCapabilities({ command: false, page_map: true }),
+    false,
+  );
+  assert.equal(
+    "action_transaction" in deriveCapabilities({ command: "raw_passthrough", page_map: false }),
+    false,
+  );
+});
+
+test("defines action failure labels as non-challenge labels", () => {
+  assert.equal(LABEL.TARGET_NOT_FOUND, "target_not_found");
+  assert.equal(LABEL.TARGET_AMBIGUOUS, "target_ambiguous");
+  assert.equal(LABEL.TARGET_NOT_ACTIONABLE, "target_not_actionable");
+  assert.equal(LABEL.OBSERVATION_FAILED, "observation_failed");
 });
 
 test("creates blocked challenge receipts with human handoff fields", () => {

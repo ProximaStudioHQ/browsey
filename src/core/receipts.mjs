@@ -33,7 +33,7 @@ export function createReceipt(fields, context = {}) {
     error: fields.error ?? null,
   };
 
-  for (const key of ["session", "output", "page_map", "receipts", "summary", "steps"]) {
+  for (const key of ["session", "output", "page_map", "action", "receipts", "summary", "steps"]) {
     if (Object.hasOwn(fields, key)) {
       receipt[key] = fields[key];
     }

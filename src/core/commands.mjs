@@ -83,7 +83,7 @@ function isArgv(value) {
   );
 }
 
-function normalizePostcondition(postcondition) {
+export function normalizePostcondition(postcondition) {
   if (postcondition === undefined || postcondition === null) {
     return { ok: true, value: { kind: "none" } };
   }

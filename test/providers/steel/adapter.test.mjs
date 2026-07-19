@@ -103,13 +103,25 @@ test("the CDP URL's API key reaches the shell (for execution) but NOT the trace"
     // { type: "trace", trace_id, event } for every recorded trace event.
     artifact_store: (record) => traced.push(record),
   };
-  await adapter.start_session({ url: "https://example.com" }, context);
+  const started = await adapter.start_session({ url: "https://example.com" }, context);
+  await adapter.run_command(
+    {
+      session_id: started.session_id,
+      command: ["fill", "@e1", "PRIVATE_FIELD_VALUE"],
+    },
+    context,
+  );
 
   // Execution: the real API-key-bearing URL is in the shell commands.
   assert.ok(shell.commands.some((c) => c.includes("SECRET_KEY")), "shell ran the real CDP URL");
   // Trace: the secret is replaced by the placeholder — it must never be recorded.
   const serialized = JSON.stringify(traced);
   assert.equal(serialized.includes("SECRET_KEY"), false, "secret must not reach the trace");
+  assert.equal(
+    serialized.includes("PRIVATE_FIELD_VALUE"),
+    false,
+    "typed values must not reach the remote-provider trace",
+  );
   assert.ok(serialized.includes("[steel-cdp-url]"), "trace shows the redaction placeholder");
 });
 
