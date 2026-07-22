@@ -6,7 +6,11 @@ import test from "node:test";
 
 import { createBrowsey } from "browsey";
 import { getInternalActionContext } from "../src/actions/internal-context.mjs";
-import { getStartRuntimeContext } from "../src/core/provider-context.mjs";
+import {
+  getOperationRuntimeContext,
+  getStartRuntimeContext,
+  getStopRuntimeContext,
+} from "../src/core/provider-context.mjs";
 import {
   LABEL,
   createChallengeReceipt,
@@ -228,6 +232,55 @@ async function readTraceEvents(root, traceId) {
   const content = await readFile(traceFilePath({ artifact_root: root }, traceId), "utf8");
   return content.trim().split("\n").map((line) => JSON.parse(line));
 }
+
+test("public operation signals become provider-neutral internal context", async () => {
+  const adapter = createReceiptAdapter();
+  const contexts = [];
+  for (const operation of ["start_session", "run_command", "page_map"]) {
+    const original = adapter[operation].bind(adapter);
+    adapter[operation] = async (input, context) => {
+      contexts.push({ operation, context });
+      return original(input, context);
+    };
+  }
+  const browsey = createBrowsey({ adapter });
+  const controller = new AbortController();
+  const context = { signal: controller.signal, trace: false, idFactory: ids() };
+
+  const started = await browsey.start_session({}, context);
+  await browsey.run_command({
+    session_id: started.session_id,
+    command: ["click", "@e1"],
+  }, context);
+  await browsey.page_map({ session_id: started.session_id }, context);
+
+  for (const entry of contexts) {
+    assert.equal(getOperationRuntimeContext(entry.context)?.signal, controller.signal);
+    assert.equal(Object.hasOwn(entry.context, "signal"), false);
+  }
+});
+
+test("stop owns its cleanup signal instead of inheriting caller cancellation", async () => {
+  const adapter = createReceiptAdapter();
+  let stopContext;
+  const originalStop = adapter.stop_session.bind(adapter);
+  adapter.stop_session = async (input, context) => {
+    stopContext = context;
+    return originalStop(input, context);
+  };
+  const browsey = createBrowsey({ adapter });
+  const caller = new AbortController();
+  caller.abort();
+
+  const receipt = await browsey.stop_session(
+    { session_id: "bsn_owned", timeout_ms: 100 },
+    { signal: caller.signal, trace: false },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.notEqual(getStopRuntimeContext(stopContext).signal, caller.signal);
+  assert.equal(getStopRuntimeContext(stopContext).signal.aborted, false);
+});
 
 test("createBrowsey exposes a stable provider-backed operation surface", async () => {
   const adapter = createFakeAdapter();
@@ -531,16 +584,19 @@ test("a queued action expires on the shared action clock without later dispatch"
   );
 });
 
-test("same-session ordinary commands retain shared concurrency", async () => {
-  const bothEntered = deferred();
-  const release = deferred();
+test("same-session commands execute in acceptance order", async () => {
+  const firstEntered = deferred();
+  const releaseFirst = deferred();
+  const secondEntered = deferred();
   const adapter = createActionAdapter();
-  let active = 0;
   adapter.run_command = async (input, context) => {
     adapter.calls.push(["run_command", input]);
-    active += 1;
-    if (active === 2) bothEntered.resolve();
-    await release.promise;
+    if (input.command[0] === "snapshot") {
+      firstEntered.resolve();
+      await releaseFirst.promise;
+    } else {
+      secondEntered.resolve();
+    }
     return createReceipt(
       {
         operation: "run_command",
@@ -561,10 +617,15 @@ test("same-session ordinary commands retain shared concurrency", async () => {
     { session_id: "bsn_1", command: ["get", "url"] },
     { trace: false },
   );
-  await bothEntered.promise;
+  await firstEntered.promise;
+  await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(active, 2);
-  release.resolve();
+  assert.equal(
+    adapter.calls.filter(([operation]) => operation === "run_command").length,
+    1,
+  );
+  releaseFirst.resolve();
+  await secondEntered.promise;
   await Promise.all([first, second]);
 });
 
@@ -987,6 +1048,150 @@ test("createBrowsey strips raw provider objects from adapter receipts", async ()
     JSON.stringify(receipt),
     /fc_raw_session|cdp\.firecrawl|live\.firecrawl\.test/,
   );
+});
+
+test("client boundary suppresses value-bearing command output from any adapter", async () => {
+  const secret = "ARBITRARY-PASSWORD-9xQ";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => createReceipt(
+    {
+      operation: "run_command",
+      ok: true,
+      session_id: input.session_id,
+      provider: "fake",
+      output: {
+        stdout: `provider echoed ${secret}`,
+        stderr: `provider rejected ${secret}`,
+        result: { submitted: secret },
+        exit_code: 0,
+        killed: false,
+      },
+    },
+    context,
+  );
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.run_command(
+    { session_id: "bsn_1", command: ["fill", "@e1", secret] },
+    { trace: false },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(receipt.output, {
+    stdout: `[command-output:${`provider echoed ${secret}`.length}]`,
+    stderr: `[command-error-output:${`provider rejected ${secret}`.length}]`,
+    result: null,
+    exit_code: 0,
+    killed: false,
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+});
+
+test("client boundary scrubs submitted values from arbitrary adapter evidence", async () => {
+  const secret = "BROWSEY_ADAPTER_EVIDENCE_CANARY_2bc8";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => createReceipt(
+    {
+      operation: "run_command",
+      ok: true,
+      session_id: input.session_id,
+      provider: "fake",
+      output: { stdout: "", stderr: "", result: null, exit_code: 0, killed: false },
+      evidence: {
+        console: {
+          entries: [{ level: "log", text: `page echoed ${secret}` }],
+          issues: [],
+          watched: true,
+        },
+      },
+    },
+    context,
+  );
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.run_command(
+    { session_id: "bsn_1", command: ["fill", "#secret", secret] },
+    { trace: false },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+  assert.equal(
+    receipt.evidence.console.entries[0].text,
+    "[redacted-command-value]",
+  );
+});
+
+test("client boundary scrubs a submitted value reflected into the page URL and details", async () => {
+  const secret = "BROWSEY_URL_ECHO_CANARY_91d3";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => ({
+    ...createReceipt({
+      operation: "run_command",
+      ok: true,
+      session_id: input.session_id,
+      provider: "fake",
+      current_url: `http://127.0.0.1/echo?q=${secret}`,
+      output: { stdout: "", stderr: "", result: null, exit_code: 0, killed: false },
+    }, context),
+    postcondition: {
+      ok: true,
+      details: { observed: `navigated after ${secret}` },
+    },
+  });
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.run_command(
+    {
+      session_id: "bsn_1",
+      command: ["fill", "#secret", secret],
+      postcondition: { kind: "page_changed" },
+    },
+    { trace: false },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+  assert.match(receipt.current_url, /^http:\/\/127\.0\.0\.1\/echo\?q=/);
+  assert.match(receipt.current_url, /redacted-command-value/);
+  assert.equal(receipt.postcondition.details.observed, "[redacted-command-value]");
+});
+
+test("submitted values stay scrubbed from later receipts until session teardown", async () => {
+  const secret = "BROWSEY_LATER_RECEIPT_CANARY_8ea2";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => createReceipt({
+    operation: "run_command",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    current_url: "https://example.test/form",
+    output: { stdout: "", stderr: "", result: null, exit_code: 0, killed: false },
+  }, context);
+  adapter.page_map = async (input, context) => createReceipt({
+    operation: "page_map",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    current_url: `https://example.test/echo?q=${secret}`,
+    page_map: {
+      url: `https://example.test/echo?q=${secret}`,
+      text: `page copied ${secret}`,
+      elements: [],
+    },
+  }, context);
+  const browsey = createBrowsey({ adapter });
+
+  await browsey.run_command(
+    { session_id: "bsn_1", command: ["fill", "#secret", secret] },
+    { trace: false },
+  );
+  const later = await browsey.page_map({ session_id: "bsn_1" }, { trace: false });
+
+  assert.equal(later.ok, true);
+  assert.doesNotMatch(JSON.stringify(later), new RegExp(secret));
+  assert.match(later.current_url, /redacted-command-value/);
+  assert.equal(later.page_map.text, "[redacted-command-value]");
 });
 
 test("createBrowsey records command traces under the artifact root", async () => {

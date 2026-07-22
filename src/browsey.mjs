@@ -7,6 +7,7 @@ import {
 import { runPromptLoop } from "./brain/loop.mjs";
 import { createSessionId } from "./core/ids.mjs";
 import {
+  createOperationRuntimeContext,
   createProviderContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
@@ -18,6 +19,12 @@ import {
 import { deriveCapabilities, hasPromptLoopCapability } from "./core/sessions.mjs";
 import { SessionCoordinator } from "./core/session-coordinator.mjs";
 import { LABEL } from "./core/labels.mjs";
+import {
+  publicCommandSensitiveValues,
+  scrubPublicCommandReceipt,
+  scrubPublicReceiptKnownValues,
+  summarizePublicCommandOutput,
+} from "./core/commands.mjs";
 import {
   TRACE_EVENT,
   createTraceContext,
@@ -57,6 +64,7 @@ export class BrowseyClient {
   #setTimeout;
   #clearTimeout;
   #coordinator;
+  #sessionSensitiveValues = new Map();
 
   constructor(adapter, options = {}) {
     const snapshot = snapshotProviderAdapter(adapter);
@@ -103,14 +111,18 @@ export class BrowseyClient {
         runtimeContext,
         this.#expectation("start_session", traceContext, sessionId),
       );
+      if (receipt.ok === true || receipt.label === LABEL.CLEANUP_FAILED) {
+        this.#sessionSensitiveValues.set(sessionId, new Set());
+      }
     }
 
     try {
       await traceFinal(traceContext, TRACE_EVENT.SESSION_START, "start_session", input, receipt);
     } catch (error) {
-      // A successful start transfers cleanup ownership to the caller. Once the
-      // session exists, final trace persistence cannot hide its session ID.
-      if (receipt.ok !== true) throw error;
+      // A successful start transfers cleanup ownership to the caller. A failed
+      // start whose cleanup is still pending does too. Once either receipt
+      // carries an owned session, final trace persistence cannot hide its ID.
+      if (receipt.ok !== true && receipt.label !== LABEL.CLEANUP_FAILED) throw error;
     }
     return receipt;
   }
@@ -146,6 +158,7 @@ export class BrowseyClient {
       );
     }
 
+    receipt = this.#scrubSessionReceipt(receipt, validation.input?.session_id);
     await traceFinal(traceContext, TRACE_EVENT.PROMPT_END, "run_prompt", input, receipt);
     return receipt;
   }
@@ -165,11 +178,21 @@ export class BrowseyClient {
     }
 
     const deadlineAt = this.#actionClock() + validation.input.timeout_ms;
+    if (["fill", "select"].includes(validation.input.action.type)) {
+      this.#rememberSessionValues(
+        validation.input.session_id,
+        [validation.input.action.value],
+      );
+    }
     const finish = async (result) => {
-      const receipt = this.#bound(
+      const bounded = this.#bound(
         result,
         this.#expectation("run_action", traceContext, validation.input.session_id),
         traceContext,
+      );
+      const receipt = this.#scrubSessionReceipt(
+        bounded,
+        validation.input.session_id,
       );
       await traceFinal(traceContext, TRACE_EVENT.ACTION_END, "run_action", input, receipt);
       return receipt;
@@ -227,17 +250,55 @@ export class BrowseyClient {
       return this.page_map(input, traceContext);
     }
 
-    return this.#coordinator.runShared(validation.input.session_id, async () => {
-      await traceStart(traceContext, TRACE_EVENT.COMMAND_START, "run_command", input);
-      const receipt = await this.#invoke(
-        "run_command",
-        validation.input,
-        traceContext,
-        this.#expectation("run_command", traceContext, validation.input.session_id),
+    const deadlineAt = this.#actionClock() + validation.input.timeout_ms;
+    this.#rememberSessionValues(
+      validation.input.session_id,
+      publicCommandSensitiveValues(validation.input.command),
+    );
+    const expectation = this.#expectation(
+      "run_command",
+      traceContext,
+      validation.input.session_id,
+    );
+    const finish = async (result) => {
+      const bounded = this.#bound(result, expectation, traceContext);
+      const summarized = bounded?.output
+        ? { ...bounded, output: summarizePublicCommandOutput(validation.input.command, bounded.output) }
+        : bounded;
+      const receipt = this.#scrubSessionReceipt(
+        scrubPublicCommandReceipt(summarized, validation.input.command),
+        validation.input.session_id,
       );
       await traceFinal(traceContext, TRACE_EVENT.COMMAND_END, "run_command", input, receipt);
       return receipt;
-    });
+    };
+
+    return this.#coordinator.runExclusive(
+      validation.input.session_id,
+      {
+        deadline_at: deadlineAt,
+        onExpired: async () => finish(createErrorReceipt(
+          "run_command",
+          LABEL.TIMEOUT,
+          "The command deadline expired while waiting for the session.",
+          {
+            session_id: validation.input.session_id,
+            provider: this.#provider,
+            retry_hint: "Inspect the session before deciding whether to retry.",
+          },
+          traceContext,
+        )),
+      },
+      async () => {
+        await traceStart(traceContext, TRACE_EVENT.COMMAND_START, "run_command", input);
+        return finish(await this.#invoke(
+          "run_command",
+          validation.input,
+          traceContext,
+          expectation,
+        ));
+      },
+    );
   }
 
   async page_map(input = {}, context = {}) {
@@ -249,11 +310,15 @@ export class BrowseyClient {
       return receipt;
     }
     return this.#coordinator.runShared(validation.input.session_id, async () => {
-      const receipt = await this.#invoke(
+      const bounded = await this.#invoke(
         "page_map",
         validation.input,
         traceContext,
         this.#expectation("page_map", traceContext, validation.input.session_id),
+      );
+      const receipt = this.#scrubSessionReceipt(
+        bounded,
+        validation.input.session_id,
       );
       await traceFinal(traceContext, TRACE_EVENT.PAGE_MAP, "page_map", input, receipt);
       return receipt;
@@ -281,8 +346,14 @@ export class BrowseyClient {
       validation.input.session_id,
     );
     const finish = async (result) => {
-      const receipt = this.#bound(result, expectation, traceContext);
+      const receipt = this.#scrubSessionReceipt(
+        this.#bound(result, expectation, traceContext),
+        validation.input.session_id,
+      );
       await traceFinal(traceContext, TRACE_EVENT.SESSION_STOP, "stop_session", input, receipt);
+      if (receipt.ok === true) {
+        this.#sessionSensitiveValues.delete(validation.input.session_id);
+      }
       return receipt;
     };
 
@@ -339,7 +410,15 @@ export class BrowseyClient {
   }
 
   #traceContext(context) {
-    return createTraceContext(createProviderContext(context, this.#provider));
+    const source = context && (typeof context === "object" || typeof context === "function")
+      ? context
+      : {};
+    const { signal, ...publicContext } = source;
+    let providerContext = createProviderContext(publicContext, this.#provider);
+    if (isAbortSignalLike(signal)) {
+      providerContext = createOperationRuntimeContext(providerContext, { signal });
+    }
+    return createTraceContext(providerContext);
   }
 
   #expectation(operation, context, sessionId) {
@@ -370,6 +449,29 @@ export class BrowseyClient {
     return enforceProviderReceiptBoundary(expectation, receipt, context);
   }
 
+  #rememberSessionValues(sessionId, values) {
+    if (typeof sessionId !== "string" || !Array.isArray(values)) return;
+    let remembered = this.#sessionSensitiveValues.get(sessionId);
+    if (!remembered) {
+      remembered = new Set();
+      this.#sessionSensitiveValues.set(sessionId, remembered);
+    }
+    for (const value of values) {
+      if (typeof value === "string" && value !== "") remembered.add(value);
+    }
+  }
+
+  #scrubSessionReceipt(receipt, sessionId) {
+    const remembered = this.#sessionSensitiveValues.get(sessionId);
+    const scrubbed = remembered?.size
+      ? scrubPublicReceiptKnownValues(receipt, [...remembered])
+      : receipt;
+    if (scrubbed?.label === LABEL.SESSION_EXPIRED) {
+      this.#sessionSensitiveValues.delete(sessionId);
+    }
+    return scrubbed;
+  }
+
   async #invoke(operation, input, context, expectation) {
     try {
       const receipt = await this.#operations[operation](input, context);
@@ -393,7 +495,7 @@ export class BrowseyClient {
   }
 
   async #runActionCommand(input, context) {
-    const validation = validateRunCommandInput(input, context);
+    const validation = validateRunCommandInput(input, context, { trusted_internal: true });
     if (!validation.ok) {
       return this.#boundValidation("run_command", validation.receipt, input, context);
     }
@@ -430,6 +532,16 @@ function authoritativeSessionId(input) {
     return undefined;
   }
   return input.session_id.trim();
+}
+
+function isAbortSignalLike(value) {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof value.aborted === "boolean" &&
+      typeof value.addEventListener === "function" &&
+      typeof value.removeEventListener === "function",
+  );
 }
 
 async function traceStart(context, type, operation, input) {

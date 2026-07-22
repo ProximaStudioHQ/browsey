@@ -28,6 +28,28 @@ page_map(input)       ->  a compact, redacted map of the current page
 stop_session(input)   ->  end the session
 ```
 
+### Direct-agent CLI
+
+The default local path is sessionful and starts its private runtime
+automatically; do not start a separate service or call Agent Browser directly:
+
+```sh
+browsey session start https://example.com --json
+browsey page <session-id> --json
+browsey action <session-id> --input - --json
+browsey command <session-id> --json -- get title
+browsey screenshot <session-id> --json
+browsey session status <session-id> --json
+browsey session stop <session-id> --json
+```
+
+`action --input -` reads one JSON object from stdin, which is preferred for
+credentials and other sensitive values. `command` accepts only Browsey's closed
+browser-control vocabulary; session/provider override flags, code evaluation,
+filesystem operations, and credential/state export commands are rejected.
+`session list` reports locally tracked routes. Always stop sessions in cleanup;
+idle and hard leases are only a crash backstop.
+
 Prefer `run_action` for routine state changes. It accepts `navigate`, `click`,
 `fill`, `select`, `check`, and `uncheck`; resolves non-navigation targets by
 portable role + accessible name; serializes the whole transaction per session;
@@ -56,8 +78,10 @@ agent-browser argv array (`["open","https://example.com"]`,
 `page_map` is how a caller (or the brain) sees the page between actions; prefer
 the element `@refs` it returns over brittle CSS selectors.
 
-Every receipt is already **boundary-redacted** — no `storage_state`, CDP url,
-or secret ever leaves the client. What you get back is safe to log or forward.
+Receipts are **boundary-redacted**: Browsey removes known secret-bearing fields
+and command arguments such as passwords, headers, storage state, and CDP URLs.
+Page text and screenshots can still contain application or user data, so treat
+evidence as sensitive unless the target application is known to be public.
 
 ### Provider choice: local vs Steel
 
@@ -183,6 +207,8 @@ Routes (all JSON; the `:id` in the path becomes `session_id`):
 |---|---|---|
 | `GET` | `/health` | `{ ok, version }` |
 | `GET` | `/capabilities` | `client.capabilities()` |
+| `GET` | `/sessions` | lifecycle status for tracked sessions |
+| `GET` | `/sessions/:id` | lifecycle status for one tracked session |
 | `POST` | `/sessions` | `start_session` (body is the input) |
 | `POST` | `/sessions/:id/action` | `run_action` (body `{ action, postcondition?, timeout_ms? }`) |
 | `POST` | `/sessions/:id/command` | `run_command` (body `{ command:[...] }`) |
@@ -192,7 +218,8 @@ Routes (all JSON; the `:id` in the path becomes `session_id`):
 
 The server logs one request line per call (method, path, status, ms) and
 **never** logs headers or bodies, so bearer tokens and receipt contents stay out
-of logs.
+of service logs. The JSON response remains application data and should be
+handled accordingly.
 
 ### Python: start → prompt → stop
 

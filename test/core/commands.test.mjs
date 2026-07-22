@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   POSTCONDITION_KINDS,
   denyFilterCommand,
+  summarizePublicCommandOutput,
   validateCommandInput,
 } from "../../src/core/commands.mjs";
 import { LABEL } from "../../src/core/labels.mjs";
@@ -23,7 +24,7 @@ test("pins the initial postcondition kinds", () => {
   ]);
 });
 
-test("accepts a non-empty argv array plus a valid postcondition", () => {
+test("accepts the closed browser-control vocabulary plus a valid postcondition", () => {
   assert.deepEqual(
     validateCommandInput({
       command: ["fill", "@e3", "person@example.com"],
@@ -42,14 +43,29 @@ test("accepts a non-empty argv array plus a valid postcondition", () => {
     ["open", "https://example.com"],
     ["snapshot", "-i"],
     ["click", "@e1"],
+    ["dblclick", "@e1"],
+    ["type", "@e1", "hello"],
     ["find", "text", "Save", "click"],
     ["press", "Enter"],
+    ["keyboard", "type", "hello"],
+    ["hover", "@e1"],
+    ["focus", "@e1"],
+    ["check", "@e1"],
+    ["uncheck", "@e1"],
+    ["select", "@e1", "one"],
+    ["drag", "@e1", "@e2"],
     ["scroll", "down", "500"],
+    ["scrollintoview", "@e1"],
     ["get", "url"],
+    ["is", "visible", "@e1"],
+    ["mouse", "move", "10", "20"],
+    ["tab", "list"],
     ["wait", "--load", "networkidle"],
     ["screenshot"],
     ["page_map"],
-    ["scrape"],
+    ["back"],
+    ["forward"],
+    ["reload"],
   ]) {
     assert.equal(validateCommandInput({ command }).ok, true, command.join(" "));
   }
@@ -79,42 +95,179 @@ test("non-argv command values fail validation", () => {
   }
 });
 
-test("deny-filter rejects code-execution verbs", () => {
-  for (const verb of [
-    "eval",
-    "node",
-    "python",
-    "python3",
-    "bash",
-    "sh",
-    "exec",
-    "require",
-    "import",
-  ]) {
-    const result = validateCommandInput({ command: [verb, "something"] });
-    assert.equal(result.ok, false, verb);
-    assert.equal(result.label, LABEL.COMMAND_REJECTED, verb);
+test("closed policy rejects secret, lifecycle, connection, code, filesystem, and admin commands", () => {
+  const secret = "SYNTHETIC_SECRET_7a3d";
+  const commands = [
+    ["cookies", "set", "foo", secret],
+    ["storage", "local", "set", "foo", secret],
+    ["close"],
+    ["session", "list"],
+    ["connect", `wss://browser.invalid/?token=${secret}`],
+    ["eval", `document.cookie = ${JSON.stringify(secret)}`],
+    ["node", "-e", secret],
+    ["python", "-c", secret],
+    ["bash", "-c", secret],
+    ["sh", "-c", secret],
+    ["exec", secret],
+    ["require", secret],
+    ["import", secret],
+    ["upload", "@e1", `/tmp/${secret}`],
+    ["download", "@e1", `/tmp/${secret}`],
+    ["pdf", `/tmp/${secret}.pdf`],
+    ["trace", "start", `/tmp/${secret}.zip`],
+    ["profiler", "start", `/tmp/${secret}.json`],
+    ["record", "start", `/tmp/${secret}.webm`],
+    ["auth", "save", secret],
+    ["network", "requests"],
+    ["clipboard", "write", secret],
+    ["set", "credentials", "user", secret],
+    ["console"],
+    ["errors"],
+    ["inspect"],
+    ["chat", secret],
+    ["batch", secret],
+    ["confirm", secret],
+    ["deny", secret],
+    ["dashboard", "start"],
+    ["install"],
+    ["upgrade"],
+    ["profiles"],
+    ["skills", "list"],
+    ["scrape"],
+    ["future-agent-browser-command", secret],
+  ];
+
+  for (const command of commands) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, false, command.join(" "));
+    assert.equal(result.label, LABEL.COMMAND_REJECTED, command.join(" "));
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(secret), command.join(" "));
   }
 });
 
-test("deny-filter is case-insensitive on the verb", () => {
-  for (const command of [["EVAL", "x"], ["Node", "y"], ["PYTHON3", "z"]]) {
+test("closed policy is case-insensitive on the verb", () => {
+  for (const command of [["EVAL", "x"], ["Cookies", "get"], ["SESSION", "list"]]) {
     const result = validateCommandInput({ command });
     assert.equal(result.ok, false, command[0]);
     assert.equal(result.label, LABEL.COMMAND_REJECTED, command[0]);
   }
 });
 
-test("deny-filter allows tokens that contain shell metacharacters", () => {
+test("closed policy allows shell metacharacters only as argv tokens of allowed controls", () => {
   for (const command of [
     ["open", "https://x.com/?a=1&b=2"],
     ["click", "div > span"],
     ["fill", "@e3", "$HOME and `whoami`"],
-    ["open", "https://x.com; rm -rf /"],
-    ["evaluate-something", "@e1"],
+    ["open", "https://x.com/$HOME;whoami"],
   ]) {
     assert.equal(denyFilterCommand(command).ok, true, command.join(" "));
     assert.equal(validateCommandInput({ command }).ok, true, command.join(" "));
+  }
+});
+
+test("closed policy rejects sensitive and unknown grouped command forms", () => {
+  const secret = "SYNTHETIC_NESTED_SECRET_42ac";
+  for (const command of [
+    ["get", "cdp-url"],
+    ["get", "value", "@password"],
+    ["get", "html", "body"],
+    ["get", "attr", "@password", "value"],
+    ["get", "future-secret-source"],
+    ["is", "future-state", "@e1"],
+    ["keyboard", "future-operation", "x"],
+    ["mouse", "future-operation", "1"],
+    ["tab", "future-operation"],
+    ["tab", "new", `data:text/html,<script>${secret}</script>`],
+    ["tab", "new", "file:///tmp/private"],
+    ["tab", "close", "all"],
+    ["find", "text", "Save", "eval", secret],
+    ["find", "nth", "2", "a", "eval", secret],
+    ["wait", "--fn", secret],
+    ["wait", "-f", secret],
+    ["wait", "--download", `/tmp/${secret}`],
+    ["wait", `--download=/tmp/${secret}`],
+    ["snapshot", "--engine", "lightpanda"],
+    ["click", "@e1", "--debug"],
+    ["snapshot", "--user-agent", secret],
+    ["open", `file:///tmp/${secret}`],
+    ["open", `javascript:${secret}`],
+    ["open", `data:text/html,<script>${secret}</script>`],
+    ["open", `blob:https://example.com/${secret}`],
+    ["open", "about:blank"],
+    ["open", "ftp://example.com/file"],
+    ["open"],
+    ["screenshot", `/tmp/${secret}.png`],
+  ]) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, false, command.join(" "));
+    assert.equal(result.label, LABEL.COMMAND_REJECTED, command.join(" "));
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(secret), command.join(" "));
+  }
+});
+
+test("value-bearing wait and tab commands suppress provider output", () => {
+  const secret = "SYNTHETIC_OUTPUT_SECRET_903f";
+  const output = { stdout: secret, stderr: secret, result: { secret } };
+  for (const command of [
+    ["wait", "--text", secret],
+    ["wait", `--text=${secret}`],
+    ["wait", "--url", `https://example.com/${secret}`],
+    ["wait", `--url=https://example.com/${secret}`],
+    ["tab", "new", `https://example.com/${secret}`],
+  ]) {
+    assert.doesNotMatch(
+      JSON.stringify(summarizePublicCommandOutput(command, output)),
+      new RegExp(secret),
+      command.join(" "),
+    );
+  }
+});
+
+test("trusted typed-action internals can use private proof commands", () => {
+  const result = validateCommandInput(
+    { command: ["get", "value", "@e1"] },
+    { trusted_internal: true },
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.input.command, ["get", "value", "@e1"]);
+});
+
+test("closed policy rejects dangerous Agent Browser global flags anywhere in argv", () => {
+  const secret = "SYNTHETIC_FLAG_SECRET_91bf";
+  for (const flag of [
+    "--session",
+    "--session-name",
+    "--cdp",
+    "--profile",
+    "--state",
+    "--config",
+    "--auto-connect",
+    "--executable-path",
+    "--extension",
+    "--args",
+    "--proxy",
+    "--proxy-bypass",
+    "--headers",
+    "--provider",
+    "-p",
+    "--allow-file-access",
+    "--screenshot-dir",
+    "--screenshot-quality",
+    "--screenshot-format",
+    "--download-path",
+    "--action-policy",
+    "--confirm-actions",
+    "--confirm-interactive",
+  ]) {
+    for (const command of [
+      ["open", "https://example.com", flag, secret],
+      ["open", "https://example.com", `${flag}=${secret}`],
+    ]) {
+      const result = validateCommandInput({ command });
+      assert.equal(result.ok, false, command.join(" "));
+      assert.equal(result.label, LABEL.COMMAND_REJECTED, command.join(" "));
+      assert.doesNotMatch(JSON.stringify(result), new RegExp(secret), command.join(" "));
+    }
   }
 });
 

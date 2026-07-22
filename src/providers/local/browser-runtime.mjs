@@ -1,5 +1,7 @@
-import { access } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { constants } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 
 // Resolve an explicit browser first, then reuse Playwright's installed Chromium
 // when available. agent-browser still gets the untouched environment when
@@ -40,6 +42,19 @@ export async function resolveLocalBrowserEnvironment(options = {}) {
     // may not be installed. agent-browser's own discovery remains the fallback.
   }
 
+  const discoverBrowserPaths = options.discoverBrowserPaths ?? (() => defaultBrowserPaths({ env }));
+  for (const executablePath of await discoverBrowserPaths()) {
+    if (nonEmpty(executablePath) && await canExecute(executablePath)) {
+      return {
+        env: { ...env, AGENT_BROWSER_EXECUTABLE_PATH: executablePath },
+        source: "shared",
+        executable_path: executablePath,
+        executable: true,
+        error: null,
+      };
+    }
+  }
+
   return {
     env,
     source: "agent-browser",
@@ -47,6 +62,34 @@ export async function resolveLocalBrowserEnvironment(options = {}) {
     executable: null,
     error: null,
   };
+}
+
+async function defaultBrowserPaths({ env }) {
+  const roots = [
+    nonEmpty(env.PLAYWRIGHT_BROWSERS_PATH),
+    path.join(homedir(), ".claude", "tools", "browsers"),
+  ].filter(Boolean);
+  const candidates = [];
+  for (const root of roots) {
+    let entries;
+    try {
+      entries = await readdir(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries
+      .filter((value) => value.isDirectory() && /^(?:chromium|chrome)-/i.test(value.name))
+      .sort((left, right) => right.name.localeCompare(left.name))) {
+      const base = path.join(root, entry.name);
+      candidates.push(
+        path.join(base, "chrome-linux", "chrome"),
+        path.join(base, "chrome-linux64", "chrome"),
+        path.join(base, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+        path.join(base, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+      );
+    }
+  }
+  return candidates;
 }
 
 async function defaultCanExecute(filePath) {

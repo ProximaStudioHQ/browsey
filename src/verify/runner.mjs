@@ -16,7 +16,9 @@
 // default is the local-adapter-backed BrowseyClient.
 
 import { createBrowsey } from "../browsey.mjs";
+import { redactEvidenceString } from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
+import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { POSTCONDITION_ASSERTION_KINDS, evaluateAssertion } from "./assertions.mjs";
 
@@ -41,6 +43,7 @@ export async function runPlan(plan, options = {}) {
   const evidenceRefs = [];
   let sessionId = null;
   let driverError = null;
+  let startFailureReceipt = null;
 
   // Tracks the page state across steps so before/after-style postconditions
   // (url_changed, page_changed) have a `before`.
@@ -53,32 +56,38 @@ export async function runPlan(plan, options = {}) {
     collectEvidenceRefs(evidenceRefs, startReceipt);
 
     if (!startReceipt.ok) {
-      // Return early; the finally still runs stop_session (idempotent cleanup).
-      return buildResult(plan, steps, [], evidenceRefs, startReceipt, null);
-    }
+      startFailureReceipt = startReceipt;
+    } else {
+      if (startReceipt.current_url) priorState = { url: startReceipt.current_url, page_map: null };
 
-    if (startReceipt.current_url) priorState = { url: startReceipt.current_url, page_map: null };
-
-    for (const step of plan.steps) {
-      const stepResult = await runStep(client, sessionId, step, priorState, context);
-      steps.push(stepResult.public);
-      collectEvidenceRefs(evidenceRefs, stepResult.receipt);
-      if (stepResult.screenshotReceipt) {
-        collectEvidenceRefs(evidenceRefs, stepResult.screenshotReceipt);
+      for (const step of plan.steps) {
+        const stepResult = await runStep(client, sessionId, step, priorState, context);
+        steps.push(stepResult.public);
+        collectEvidenceRefs(evidenceRefs, stepResult.receipt);
+        if (stepResult.screenshotReceipt) {
+          collectEvidenceRefs(evidenceRefs, stepResult.screenshotReceipt);
+        }
+        // Unconditional: aggregation step numbers are 1-based positions in this
+        // list, so every plan step must contribute exactly one report.
+        runReports.push(stepResult.report);
+        priorState = stepResult.afterState;
       }
-      // Unconditional: aggregation step numbers are 1-based positions in this
-      // list, so every plan step must contribute exactly one report.
-      runReports.push(stepResult.report);
-      priorState = stepResult.afterState;
     }
   } catch (error) {
     driverError = error;
-  } finally {
-    await safeStop(client, sessionId, context);
   }
 
-  const runChecks = evaluateRunChecks(plan.runChecks, runReports);
-  return buildResult(plan, steps, runChecks, evidenceRefs, null, driverError);
+  const cleanup = await stopSessionWithRetry(client, sessionId, context);
+  const runChecks = startFailureReceipt ? [] : evaluateRunChecks(plan.runChecks, runReports);
+  return buildResult(
+    plan,
+    steps,
+    runChecks,
+    evidenceRefs,
+    startFailureReceipt,
+    driverError,
+    cleanup,
+  );
 }
 
 async function runStep(client, sessionId, step, priorState, context) {
@@ -140,7 +149,13 @@ async function runStep(client, sessionId, step, priorState, context) {
   }
 
   return {
-    public: { command: step.command, receipt, assertions, ok, failure_screenshot: failureScreenshot },
+    public: {
+      command: summarizeCommandForTrace(step.command),
+      receipt,
+      assertions,
+      ok,
+      failure_screenshot: failureScreenshot,
+    },
     receipt,
     report,
     afterState,
@@ -241,11 +256,20 @@ function collectEvidenceRefs(refs, receipt) {
   }
 }
 
-function buildResult(plan, steps, runChecks, evidenceRefs, startFailureReceipt, driverError) {
+function buildResult(
+  plan,
+  steps,
+  runChecks,
+  evidenceRefs,
+  startFailureReceipt,
+  driverError,
+  cleanup,
+) {
   const stepsOk = steps.every((s) => s.ok);
   const checksOk = runChecks.every((c) => c.ok);
   const startedOk = !startFailureReceipt;
-  const ok = startedOk && !driverError && stepsOk && checksOk;
+  const cleanupOk = cleanup?.ok === true;
+  const ok = startedOk && !driverError && stepsOk && checksOk && cleanupOk;
 
   const failedSteps = steps.filter((s) => !s.ok).length;
   const failedChecks = runChecks.filter((c) => !c.ok).length;
@@ -259,6 +283,7 @@ function buildResult(plan, steps, runChecks, evidenceRefs, startFailureReceipt, 
     // Preserve the actual failed receipt. Without this, `verify --json` knew
     // only that startup failed and discarded the provider's actionable output.
     start_failure: startFailureReceipt ?? null,
+    cleanup,
     summary: {
       steps: steps.length,
       failed_steps: failedSteps,
@@ -266,15 +291,56 @@ function buildResult(plan, steps, runChecks, evidenceRefs, startFailureReceipt, 
       failed_run_checks: failedChecks,
       start_failed: !startedOk,
       driver_error: driverError ? String(driverError.message ?? driverError) : null,
+      cleanup_failed: !cleanupOk,
     },
   };
 }
 
-async function safeStop(client, sessionId, context) {
-  try {
-    await client.stop_session({ session_id: sessionId }, context);
-  } catch {
-    // stop_session is best-effort cleanup; a failure here must not mask the run
-    // result or throw out of the driver.
+// stop_session is idempotent across Browsey's provider contract, so one retry
+// is safe and bounded. The public result intentionally keeps only the fields an
+// agent can act on; raw provider output and thrown transport messages never
+// cross this boundary.
+export async function stopSessionWithRetry(client, sessionId, context = {}) {
+  let lastReceipt = null;
+
+  for (let attempts = 1; attempts <= 2; attempts += 1) {
+    try {
+      lastReceipt = await client.stop_session({ session_id: sessionId }, context);
+      if (lastReceipt?.ok === true) {
+        return cleanupSummary(lastReceipt, true, attempts);
+      }
+    } catch {
+      lastReceipt = null;
+    }
   }
+
+  return cleanupSummary(lastReceipt, false, 2);
+}
+
+function cleanupSummary(receipt, ok, attempts) {
+  const label = publicString(receipt?.label ?? receipt?.error?.label)
+    ?? (ok ? LABEL.TASK_SUCCEEDED : LABEL.PROVIDER_FAILED);
+  const message = ok
+    ? null
+    : publicString(receipt?.error?.message)
+      ?? "Browser provider cleanup was not confirmed.";
+  const retryHint = ok
+    ? null
+    : publicString(receipt?.retry_hint)
+      ?? "Retry stop_session to finish cleanup.";
+
+  return {
+    ok,
+    attempted: true,
+    attempts,
+    label,
+    trace_id: publicString(receipt?.trace_id),
+    retry_hint: retryHint,
+    error: message,
+  };
+}
+
+function publicString(value) {
+  if (typeof value !== "string" || value.length === 0) return null;
+  return redactEvidenceString(value);
 }

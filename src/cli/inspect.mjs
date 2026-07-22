@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
+import { stopSessionWithRetry } from "../verify/runner.mjs";
 
 const USAGE = `Usage:
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
@@ -102,9 +103,8 @@ export async function runInspectCli(argv = [], deps = {}) {
     return EXIT.USAGE;
   }
 
-  // inspectPage never throws: driver errors come back as { ok:false, error }
-  // and the session is stopped in its finally, so the CLI never leaks a
-  // browser session or an uncaught exception.
+  // inspectPage never throws: driver errors come back as { ok:false, error },
+  // and cleanup is confirmed (with one safe retry) before success is reported.
   let inspection;
   try {
     inspection = await inspectPage(createClient(), args);
@@ -113,7 +113,18 @@ export async function runInspectCli(argv = [], deps = {}) {
   }
 
   if (!inspection.ok) {
+    if (args.json && inspection.cleanup?.ok === false) {
+      stdout(`${JSON.stringify(redactEvidenceData({
+        ok: false,
+        error: inspection.error,
+        cleanup: inspection.cleanup,
+      }), null, 2)}\n`);
+      return EXIT.FAILED;
+    }
     stderr(`Inspection failed: ${redactEvidenceString(inspection.error)}\n`);
+    if (inspection.cleanup?.ok === false) {
+      stderr(formatCleanupFailure(inspection.cleanup));
+    }
     return EXIT.FAILED;
   }
 
@@ -184,17 +195,38 @@ function parseArgs(argv) {
 }
 
 // Drive the one-shot inspection: start_session(url) -> settle wait ->
-// page_map -> optional screenshot. stop_session ALWAYS runs (finally) once a
-// session id is known, even when a step fails or throws.
+// page_map -> optional screenshot. stop_session ALWAYS runs once a session id
+// is known, even when a step fails or throws; unconfirmed cleanup is part of
+// the result instead of being swallowed.
 async function inspectPage(client, args) {
-  let sessionId = null;
+  const lifecycle = { sessionId: null };
+  const inspection = await inspectWork(client, args, lifecycle);
+  const cleanup = lifecycle.sessionId
+    ? await stopSessionWithRetry(client, lifecycle.sessionId, {})
+    : skippedCleanup();
+
+  if (inspection.result) inspection.result.cleanup = cleanup;
+  if (!cleanup.ok) {
+    return {
+      ok: false,
+      error: inspection.ok
+        ? "browser cleanup was not confirmed"
+        : inspection.error,
+      result: inspection.result ?? null,
+      cleanup,
+    };
+  }
+  return { ...inspection, cleanup };
+}
+
+async function inspectWork(client, args, lifecycle) {
   try {
     const start = await client.start_session({ url: args.url }, {});
-    sessionId = start.session_id ?? start.session?.session_id ?? null;
+    lifecycle.sessionId = start.session_id ?? start.session?.session_id ?? null;
     if (!start.ok) {
       return { ok: false, error: receiptError(start, "could not open the page") };
     }
-    if (!sessionId) {
+    if (!lifecycle.sessionId) {
       // An ok receipt with no session id leaves nothing to drive (or stop):
       // every follow-up op would fail against a session we cannot name.
       return {
@@ -218,7 +250,7 @@ async function inspectPage(client, args) {
     if (args.settleMs > 0) {
       const settle = await client.run_command(
         {
-          session_id: sessionId,
+          session_id: lifecycle.sessionId,
           command: ["wait", String(args.settleMs)],
           timeout_ms: Math.max(30000, args.settleMs + SETTLE_TIMEOUT_MARGIN_MS),
         },
@@ -236,7 +268,7 @@ async function inspectPage(client, args) {
       }
     }
 
-    const mapped = await client.page_map({ session_id: sessionId }, {});
+    const mapped = await client.page_map({ session_id: lifecycle.sessionId }, {});
     if (!mapped.ok) {
       return { ok: false, error: receiptError(mapped, "could not map the page") };
     }
@@ -244,7 +276,7 @@ async function inspectPage(client, args) {
 
     let screenshot = null;
     if (args.screenshot) {
-      screenshot = await captureScreenshot(client, sessionId);
+      screenshot = await captureScreenshot(client, lifecycle.sessionId);
     }
 
     return {
@@ -263,8 +295,6 @@ async function inspectPage(client, args) {
     };
   } catch (error) {
     return { ok: false, error: errorMessage(error) };
-  } finally {
-    if (sessionId) await safeStop(client, sessionId);
   }
 }
 
@@ -295,12 +325,27 @@ async function captureScreenshot(client, sessionId) {
   return artifact;
 }
 
-async function safeStop(client, sessionId) {
-  try {
-    await client.stop_session({ session_id: sessionId }, {});
-  } catch {
-    // stop_session is best-effort cleanup; a failure must not mask the result.
-  }
+function skippedCleanup() {
+  return {
+    ok: true,
+    attempted: false,
+    attempts: 0,
+    label: null,
+    trace_id: null,
+    retry_hint: null,
+    error: null,
+  };
+}
+
+function formatCleanupFailure(cleanup) {
+  const attempts = cleanup.attempts === 1 ? "1 attempt" : `${cleanup.attempts} attempts`;
+  const lines = [
+    `Cleanup failed [${cleanup.label ?? "provider_failed"}] after ${attempts}.`,
+  ];
+  if (cleanup.error) lines.push(`  error: ${cleanup.error}`);
+  if (cleanup.trace_id) lines.push(`  trace: ${cleanup.trace_id}`);
+  if (cleanup.retry_hint) lines.push(`  retry: ${cleanup.retry_hint}`);
+  return `${lines.map(redactEvidenceString).join("\n")}\n`;
 }
 
 // Readable report. Egress-boundary redaction is the SAME two-layer discipline

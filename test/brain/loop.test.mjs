@@ -266,6 +266,41 @@ test("runPromptLoop keeps secrets out of the surfaced steps", async () => {
   );
 });
 
+test("runPromptLoop summarizes value-bearing commands before brain history and public steps", async (t) => {
+  const cases = [
+    { command: ["fill", "#password", "SYNTHETIC_FILL_SECRET"], expected: ["fill", "#password", "[redacted]"] },
+    { command: ["type", "@e1", "SYNTHETIC_TYPE_SECRET"], expected: ["type", "@e1", "[redacted]"] },
+    { command: ["select", "@e2", "SYNTHETIC_SELECT_SECRET"], expected: ["select", "@e2", "[redacted]"] },
+    { command: ["keyboard", "type", "SYNTHETIC_KEYBOARD_SECRET"], expected: ["keyboard", "type", "[redacted]"] },
+    { command: ["keyboard", "inserttext", "SYNTHETIC_INSERT_SECRET"], expected: ["keyboard", "inserttext", "[redacted]"] },
+    { command: ["find", "label", "Password", "fill", "SYNTHETIC_FIND_FILL_SECRET"], expected: ["find", "label", "Password", "fill", "[redacted]"] },
+    { command: ["wait", "--text", "SYNTHETIC_WAIT_SECRET"], expected: ["wait", "--text", "[redacted]"] },
+  ];
+
+  for (const { command, expected } of cases) {
+    await t.test(command.slice(0, 2).join(" "), async () => {
+      const secret = command.at(-1);
+      const client = fakeClient({ pages: [pageReceipt(), pageReceipt()] });
+      const brain = scriptedBrain([
+        { action: "command", command },
+        { action: "done", summary: "done" },
+      ]);
+
+      const receipt = await runPromptLoop({ client, input: baseInput, brain, trace: {} });
+
+      assert.deepEqual(
+        client.calls.run_command[0].input.command,
+        command,
+        "provider dispatch still receives the executable command",
+      );
+      assert.deepEqual(brain.states[1].history[0].command, expected);
+      assert.deepEqual(receipt.steps[0].command, expected);
+      assert.doesNotMatch(JSON.stringify(brain.states), new RegExp(secret));
+      assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+    });
+  }
+});
+
 // --- through BrowseyClient: gate + boundary --------------------------------
 
 function fakeAdapter(overrides = {}) {

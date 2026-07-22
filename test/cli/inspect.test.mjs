@@ -194,6 +194,125 @@ test("inspect CLI: happy path -> exit 0; human report has URL, elements, console
   assert.equal(callsOf(client, "stop_session").length, 1, "session stopped");
 });
 
+test("inspect CLI: retries one unconfirmed cleanup and exits 0 after confirmed recovery", async () => {
+  const client = createFakeClient();
+  let stopAttempts = 0;
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input]);
+    stopAttempts += 1;
+    return {
+      ok: stopAttempts === 2,
+      operation: "stop_session",
+      provider: "fake",
+      session_id: input.session_id,
+      label: stopAttempts === 2 ? LABEL.TASK_SUCCEEDED : LABEL.PROVIDER_FAILED,
+      trace_id: `trc_inspect_${stopAttempts}`,
+      retry_hint: stopAttempts === 1 ? "Retry stop_session." : null,
+      error: stopAttempts === 1
+        ? { label: LABEL.PROVIDER_FAILED, message: "Cleanup not confirmed." }
+        : undefined,
+    };
+  };
+  const cap = createCapture();
+
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 0);
+  assert.equal(stopAttempts, 2);
+  assert.equal(cap.errText(), "");
+});
+
+test("inspect CLI: unconfirmed cleanup fails a successful inspection with redacted diagnostics", async () => {
+  const client = createFakeClient();
+  let stopAttempts = 0;
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input]);
+    stopAttempts += 1;
+    return {
+      ok: false,
+      operation: "stop_session",
+      provider: "fake",
+      session_id: input.session_id,
+      label: LABEL.PROVIDER_FAILED,
+      trace_id: `trc_inspect_cleanup_${stopAttempts}`,
+      retry_hint: "Retry with token=inspect-secret.",
+      error: { label: LABEL.PROVIDER_FAILED, message: "password=inspect-password" },
+    };
+  };
+  const cap = createCapture();
+
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.equal(stopAttempts, 2);
+  assert.equal(cap.outText(), "", "a cleanup failure cannot print a success report");
+  assert.match(cap.errText(), /cleanup failed \[provider_failed\] after 2 attempts/i);
+  assert.match(cap.errText(), /trc_inspect_cleanup_2/);
+  assert.match(cap.errText(), /retry:/i);
+  assert.doesNotMatch(cap.errText(), /inspect-secret|inspect-password/);
+});
+
+test("inspect CLI: --json emits a compact structured cleanup failure", async () => {
+  const client = createFakeClient();
+  client.stop_session = async (input) => ({
+    ok: false,
+    operation: "stop_session",
+    provider: "fake",
+    session_id: input.session_id,
+    label: LABEL.PROVIDER_FAILED,
+    trace_id: "trc_inspect_json_cleanup",
+    retry_hint: "Retry with token=json-secret.",
+    error: { label: LABEL.PROVIDER_FAILED, message: "password=json-password" },
+  });
+  const cap = createCapture();
+
+  const code = await runInspectCli(["https://app.test/", "--json"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.equal(cap.errText(), "");
+  const output = JSON.parse(cap.outText());
+  assert.deepEqual(Object.keys(output).sort(), ["cleanup", "error", "ok"]);
+  assert.equal(output.ok, false);
+  assert.equal(output.cleanup.trace_id, "trc_inspect_json_cleanup");
+  assert.equal(output.cleanup.attempts, 2);
+  assert.doesNotMatch(cap.outText(), /json-secret|json-password/);
+});
+
+test("inspect CLI: page-map failure stays primary when cleanup also fails", async () => {
+  const client = createFakeClient({ failPageMap: true });
+  let stopAttempts = 0;
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input]);
+    stopAttempts += 1;
+    throw new Error("cleanup transport leaked password=hidden-cleanup-secret");
+  };
+  const cap = createCapture();
+
+  const code = await runInspectCli(["https://app.test/"], {
+    createClient: () => client,
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(code, 1);
+  assert.equal(stopAttempts, 2);
+  assert.match(cap.errText(), /Inspection failed: could not map the page \(Local page_map execution failed\.\)/);
+  assert.match(cap.errText(), /cleanup failed \[provider_failed\]/i);
+  assert.doesNotMatch(cap.errText(), /hidden-cleanup-secret/);
+});
+
 test("inspect CLI: console errors + failing requests are printed as facts and still exit 0", async () => {
   const client = createFakeClient({
     evidence: {

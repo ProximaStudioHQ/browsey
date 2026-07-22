@@ -1,4 +1,5 @@
 import { LABEL } from "./labels.mjs";
+import { redactKnownValues } from "./evidence.mjs";
 
 export const POSTCONDITION_KINDS = Object.freeze([
   "none",
@@ -21,16 +22,106 @@ const TARGET_POSTCONDITIONS = new Set([
   "unchecked",
 ]);
 
-const DENIED_VERBS = new Set([
-  "eval",
-  "node",
-  "python",
-  "python3",
-  "bash",
-  "sh",
-  "exec",
-  "require",
-  "import",
+// Public run_command is a bounded browser-control escape hatch. Keep this
+// vocabulary closed: newly-added Agent Browser commands must be reviewed here
+// before callers can dispatch them through a provider.
+const ALLOWED_VERBS = new Set([
+  "open",
+  "click",
+  "dblclick",
+  "type",
+  "fill",
+  "press",
+  "keyboard",
+  "hover",
+  "focus",
+  "check",
+  "uncheck",
+  "select",
+  "drag",
+  "scroll",
+  "scrollintoview",
+  "wait",
+  "screenshot",
+  "snapshot",
+  "back",
+  "forward",
+  "reload",
+  "get",
+  "is",
+  "find",
+  "mouse",
+  "tab",
+  "page_map",
+]);
+
+const ALLOWED_GROUPED_COMMANDS = new Map([
+  ["get", new Set(["text", "title", "url", "count", "box", "styles"])],
+  ["is", new Set(["visible", "enabled", "checked"])],
+  ["keyboard", new Set(["type", "inserttext"])],
+  ["mouse", new Set(["move", "down", "up", "wheel"])],
+]);
+
+const ALLOWED_FIND_LOCATORS = new Set([
+  "role",
+  "text",
+  "label",
+  "placeholder",
+  "alt",
+  "title",
+  "testid",
+  "first",
+  "last",
+  "nth",
+]);
+const ALLOWED_FIND_ACTIONS = new Set([
+  "click",
+  "fill",
+  "type",
+  "hover",
+  "focus",
+  "check",
+  "uncheck",
+  "text",
+]);
+const ALLOWED_OPEN_PROTOCOLS = new Set(["http:", "https:"]);
+
+// These global options can retarget execution, load local state/code, expose
+// credentials, or escape Browsey's session ownership. Agent Browser accepts
+// global flags in multiple argv positions, so inspect every token.
+const BLOCKED_GLOBAL_OPTIONS = new Set([
+  "--session",
+  "--session-name",
+  "--cdp",
+  "--profile",
+  "--state",
+  "--config",
+  "--auto-connect",
+  "--executable-path",
+  "--extension",
+  "--args",
+  "--proxy",
+  "--proxy-bypass",
+  "--headers",
+  "--provider",
+  "-p",
+  "--allow-file-access",
+  "--screenshot-dir",
+  "--screenshot-quality",
+  "--screenshot-format",
+  "--download-path",
+  "--download",
+  "--action-policy",
+  "--confirm-actions",
+  "--confirm-interactive",
+  "--fn",
+  "-f",
+]);
+
+const ALLOWED_COMMAND_OPTIONS = new Map([
+  ["find", new Set(["--name", "--exact"])],
+  ["snapshot", new Set(["-i", "--interactive", "-c", "--compact", "-d", "--depth", "-s", "--selector"])],
+  ["wait", new Set(["--url", "--load", "--text", "-t", "--state", "--timeout"])],
 ]);
 
 export function denyFilterCommand(command) {
@@ -39,14 +130,154 @@ export function denyFilterCommand(command) {
   }
 
   const verb = command[0].toLowerCase();
-  if (DENIED_VERBS.has(verb)) {
-    return reject(LABEL.COMMAND_REJECTED, `Command verb is not allowed: ${verb}`);
+  if (!ALLOWED_VERBS.has(verb)) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      "Command verb is not part of the public browser-control vocabulary.",
+    );
+  }
+
+  const blockedOption = command.find((token) => isBlockedGlobalOption(token));
+  if (blockedOption) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      `Agent Browser global option is not allowed: ${optionName(blockedOption)}`,
+    );
+  }
+
+  const unknownOption = command.slice(1).find((token) => (
+    String(token).startsWith("-") && !isAllowedCommandOption(verb, token)
+  ));
+  if (unknownOption) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      `Command option is not part of the public browser-control vocabulary: ${optionName(unknownOption)}`,
+    );
+  }
+
+  const grouped = ALLOWED_GROUPED_COMMANDS.get(verb);
+  if (grouped && !grouped.has(String(command[1] ?? "").toLowerCase())) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      `Command form is not part of the public browser-control vocabulary: ${verb}`,
+    );
+  }
+
+  if (verb === "tab" && !isAllowedTabCommand(command)) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      "Command form is not part of the public browser-control vocabulary: tab",
+    );
+  }
+
+  if (verb === "find" && !isAllowedFindCommand(command)) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      "Command form is not part of the public browser-control vocabulary: find",
+    );
+  }
+
+  if (verb === "open" && !isAllowedOpenTarget(command[1])) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      "Public open targets must be absolute HTTP(S) URLs.",
+    );
+  }
+
+  if (verb === "screenshot" && command.length !== 1) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      "Public screenshots use Browsey's managed evidence destination.",
+    );
   }
 
   return { ok: true };
 }
 
-export function validateCommandInput(input) {
+export function summarizePublicCommandOutput(command, output) {
+  if (!isValueBearingCommand(command) || isSummarizedCommandOutput(output)) {
+    return output;
+  }
+
+  return {
+    ...output,
+    stdout: `[command-output:${String(output?.stdout ?? "").length}]`,
+    stderr: `[command-error-output:${String(output?.stderr ?? "").length}]`,
+    result: null,
+  };
+}
+
+// Return only values that a command writes into page state. Locator text,
+// public URLs, key names, and wait predicates are intentionally excluded: they
+// have their own URL/trace shaping and are not submitted field values.
+export function publicCommandSensitiveValues(command) {
+  if (!isArgv(command)) return [];
+  const verb = command[0].toLowerCase();
+
+  if (["type", "fill", "select"].includes(verb)) {
+    return command.slice(2);
+  }
+  if (verb === "keyboard" && ["type", "inserttext"].includes(command[1]?.toLowerCase())) {
+    return command.slice(2);
+  }
+  if (verb === "find") {
+    const actionIndex = command[1]?.toLowerCase() === "nth" ? 4 : 3;
+    const action = command[actionIndex]?.toLowerCase();
+    return ["fill", "type"].includes(action) ? command.slice(actionIndex + 1) : [];
+  }
+  return [];
+}
+
+// The provider boundary removes raw provider handles and performs generic
+// secret-shape redaction. This second pass is provenance-aware: it prevents a
+// custom adapter from returning a submitted field value in evidence or an
+// error message even when that value has no recognizable secret syntax.
+export function scrubPublicCommandReceipt(receipt, command) {
+  return scrubPublicReceiptKnownValues(receipt, publicCommandSensitiveValues(command));
+}
+
+export function scrubPublicReceiptKnownValues(receipt, sensitiveValues = []) {
+  if (sensitiveValues.length === 0 || !receipt || typeof receipt !== "object") {
+    return receipt;
+  }
+  return scrubReceiptGraph(receipt, sensitiveValues);
+}
+
+const RECEIPT_IDENTITY_KEYS = new Set([
+  "action_id",
+  "content_type",
+  "evidence_id",
+  "kind",
+  "label",
+  "name",
+  "operation",
+  "provider",
+  "session_id",
+  "status",
+  "trace_id",
+]);
+
+function scrubReceiptGraph(value, sensitiveValues, key = "") {
+  if (typeof value === "string") {
+    return RECEIPT_IDENTITY_KEYS.has(key)
+      ? value
+      : redactKnownValues(value, sensitiveValues, key);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubReceiptGraph(item, sensitiveValues, key));
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, childValue]) => [
+        childKey,
+        scrubReceiptGraph(childValue, sensitiveValues, childKey),
+      ]),
+    );
+  }
+  return value;
+}
+
+export function validateCommandInput(input, options = {}) {
   if (!isPlainObject(input)) {
     return reject(LABEL.VALIDATION_FAILED, "Command input must be an object.");
   }
@@ -60,8 +291,10 @@ export function validateCommandInput(input) {
 
   const command = input.command;
 
-  const denied = denyFilterCommand(command);
-  if (!denied.ok) return denied;
+  if (options.trusted_internal !== true) {
+    const denied = denyFilterCommand(command);
+    if (!denied.ok) return denied;
+  }
 
   const postcondition = normalizePostcondition(input.postcondition);
   if (!postcondition.ok) return postcondition;
@@ -81,6 +314,90 @@ function isArgv(value) {
     value.length > 0 &&
     value.every((token) => typeof token === "string" && token !== "")
   );
+}
+
+function isBlockedGlobalOption(token) {
+  const normalized = String(token).toLowerCase();
+  return [...BLOCKED_GLOBAL_OPTIONS].some(
+    (option) => normalized === option || normalized.startsWith(`${option}=`),
+  );
+}
+
+function isValueBearingCommand(command) {
+  const verb = String(command?.[0] ?? "").toLowerCase();
+  if (["open", "type", "fill", "select"].includes(verb)) return true;
+  if (verb === "keyboard") {
+    return ["type", "inserttext"].includes(String(command?.[1] ?? "").toLowerCase());
+  }
+  if (verb === "find") {
+    const locator = String(command?.[1] ?? "").toLowerCase();
+    const actionIndex = locator === "nth" ? 4 : 3;
+    return ["fill", "type"].includes(String(command?.[actionIndex] ?? "").toLowerCase());
+  }
+  if (verb === "wait") {
+    return command.slice(1).some((token) => {
+      const normalized = String(token).toLowerCase();
+      return normalized === "--text" || normalized === "-t" || normalized === "--url" ||
+        normalized.startsWith("--text=") || normalized.startsWith("-t=") ||
+        normalized.startsWith("--url=");
+    });
+  }
+  if (verb === "tab") {
+    return String(command?.[1] ?? "").toLowerCase() === "new" && command.length > 2;
+  }
+  return false;
+}
+
+function isSummarizedCommandOutput(output) {
+  return (
+    output?.result === null &&
+    /^\[command-output:\d+\]$/.test(String(output?.stdout ?? "")) &&
+    /^\[command-error-output:\d+\]$/.test(String(output?.stderr ?? ""))
+  );
+}
+
+function optionName(token) {
+  return String(token).toLowerCase().split("=", 1)[0];
+}
+
+function isAllowedCommandOption(verb, token) {
+  const allowed = ALLOWED_COMMAND_OPTIONS.get(verb);
+  if (!allowed) return false;
+  const normalized = String(token).toLowerCase();
+  return [...allowed].some((option) => (
+    normalized === option || normalized.startsWith(`${option}=`)
+  ));
+}
+
+function isAllowedTabCommand(command) {
+  const operation = command[1];
+  if (operation === undefined) return command.length === 1;
+  const normalized = String(operation).toLowerCase();
+  if (/^\d+$/.test(normalized)) return command.length === 2;
+  if (normalized === "list") return command.length === 2;
+  if (normalized === "close") {
+    return command.length === 2 || (command.length === 3 && /^\d+$/.test(command[2]));
+  }
+  if (normalized === "new") {
+    return command.length === 2 || (command.length === 3 && isAllowedOpenTarget(command[2]));
+  }
+  return false;
+}
+
+function isAllowedFindCommand(command) {
+  const locator = String(command[1] ?? "").toLowerCase();
+  if (!ALLOWED_FIND_LOCATORS.has(locator)) return false;
+  const actionIndex = locator === "nth" ? 4 : 3;
+  return ALLOWED_FIND_ACTIONS.has(String(command[actionIndex] ?? "").toLowerCase());
+}
+
+function isAllowedOpenTarget(value) {
+  if (typeof value !== "string" || value.trim() === "") return false;
+  try {
+    return ALLOWED_OPEN_PROTOCOLS.has(new URL(value).protocol.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 export function normalizePostcondition(postcondition) {

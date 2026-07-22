@@ -1,14 +1,42 @@
 ---
 name: browsey
-description: Use Browsey's CLI to inspect pages and run real-browser verification suites. Use only when setting up Browsey, when a user or project instruction explicitly requests Browsey, or when creating, running, or debugging Browsey suites; do not trigger for generic frontend work or generic browser testing.
+description: Use Browsey for browser automation, website interaction, page inspection, screenshots, and real-browser frontend verification. Trigger for generic browser work as well as Browsey setup and suites; agents call Browsey instead of Agent Browser, Playwright, CDP, or provider APIs directly.
 ---
 
 # Browsey
 
+## Default browser automation path
+
+For ordinary browser work, use Browsey's sessionful CLI. Do not call Agent
+Browser, Playwright, CDP, Steel, or Firecrawl directly unless you are debugging
+Browsey itself.
+
+```sh
+browsey session start https://example.com --json
+browsey page <session-id> --json
+browsey action <session-id> --input '{"action":{"type":"navigate","url":"https://example.com"}}' --json
+browsey screenshot <session-id> --json
+browsey session stop <session-id> --json
+```
+
+Typed actions read one JSON envelope. Use stdin for values, and give every
+click an observable postcondition:
+
+```sh
+printf '%s\n' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
+  | browsey action <session-id> --input - --json
+```
+
+Always stop the session in cleanup. Browsey also applies an idle and maximum
+lifetime lease as a crash backstop. See [references/driving.md](references/driving.md)
+for the complete runtime command surface.
+
 ## Prerequisite
 
-- The `agent-browser` CLI must be installed. Run `browsey doctor` to check —
-  it reports on the agent-browser wrapper/script and runtime health.
+- Browsey ships its package-local `agent-browser` dependency. Do not install or
+  invoke a separate global copy. Run `browsey doctor` to verify installation and
+  browser launch, then `browsey self-test` to prove the complete session/action/
+  evidence/cleanup path.
 - The app under test must already be **running locally** at the target URL.
   Browsey does not start your dev server for you.
 

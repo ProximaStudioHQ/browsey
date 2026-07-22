@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 
 import { LABEL } from "../../../src/core/labels.mjs";
 import {
+  createOperationRuntimeContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
 } from "../../../src/core/provider-context.mjs";
@@ -112,6 +115,60 @@ function codesOf(shell) {
   return shell.calls.map((call) => call.code);
 }
 
+test("ordinary local provider work forwards the operation abort signal to runShell", async () => {
+  let receivedSignal;
+  let signalReceived;
+  const received = new Promise((resolve) => { signalReceived = resolve; });
+  const runShell = async (_code, options) => {
+    receivedSignal = options.signal;
+    signalReceived();
+    if (options.signal.aborted) {
+      return { stdout: "", stderr: "aborted", exit_code: 1, killed: true };
+    }
+    await new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
+    return { stdout: "", stderr: "aborted", exit_code: 1, killed: true };
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const controller = new AbortController();
+  const context = createOperationRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+  });
+
+  const pending = adapter.page_map({ session_id: started.session_id }, context);
+  await received;
+  controller.abort();
+  const receipt = await pending;
+
+  assert.equal(receivedSignal, controller.signal);
+  assert.equal(receipt.ok, false);
+});
+
+test("an aborted start releases an acquired runtime exactly once", async () => {
+  const controller = new AbortController();
+  let releaseCalls = 0;
+  const adapter = createLocalAdapter({
+    lifecycle: {
+      async onAcquire({ signal }) {
+        assert.equal(signal, controller.signal);
+        controller.abort();
+      },
+      async onRelease() {
+        releaseCalls += 1;
+      },
+    },
+    runShell: createShell(),
+  });
+  const context = createOperationRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+  });
+
+  const receipt = await adapter.start_session({}, context);
+
+  assert.equal(receipt.ok, false);
+  assert.equal(releaseCalls, 1);
+});
+
 test("capabilities is the exact immutable Local v1 native descriptor", () => {
   const adapter = createLocalAdapter({ runShell: createShell() });
   const caps = adapter.capabilities();
@@ -153,7 +210,7 @@ test("start_session honors the client-owned runtime session id", async () => {
   assert.equal(receipt.session.session_id, "bsn_client_owned");
 });
 
-test("start_session mints a session, sets a unique AGENT_BROWSER_SESSION_NAME, and labels receipts local", async () => {
+test("start_session mints a session, sets a unique AGENT_BROWSER_SESSION, and labels receipts local", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
 
@@ -168,14 +225,18 @@ test("start_session mints a session, sets a unique AGENT_BROWSER_SESSION_NAME, a
   assert.equal(receipt.session.provider, "local");
   assert.equal(receipt.session.capabilities.command, "raw_passthrough");
 
-  // Every command string carries the per-session env name.
+  // Every command string selects the per-session isolated Agent Browser daemon.
   const second = createShell();
   const adapter2 = createLocalAdapter({ runShell: second });
   await adapter2.start_session({ url: "https://example.com" }, { idFactory: ids() });
   const envName = codesOf(second)
-    .map((c) => c.match(/AGENT_BROWSER_SESSION_NAME='([^']+)'/)?.[1])
+    .map((c) => c.match(/AGENT_BROWSER_SESSION='([^']+)'/)?.[1])
     .find(Boolean);
-  assert.ok(envName, "command strings carry AGENT_BROWSER_SESSION_NAME");
+  assert.ok(envName, "command strings carry AGENT_BROWSER_SESSION");
+  assert.ok(
+    codesOf(second).every((code) => !code.includes("AGENT_BROWSER_SESSION_NAME=")),
+    "persisted-profile naming is never confused with runtime isolation",
+  );
 });
 
 test("start_session honors input.url via open and updates current_url", async () => {
@@ -208,6 +269,98 @@ test("local commands inherit the resolved Playwright browser environment", async
 
   const open = shell.calls.find((call) => call.code.includes("'open'"));
   assert.equal(open.options.env.AGENT_BROWSER_EXECUTABLE_PATH, "/cache/chromium");
+});
+
+test("an invalid explicit browser fails before shelling and retains no cleanup obligation", async () => {
+  const shell = createShell();
+  let resolutions = 0;
+  const invalidPath = "/private/invalid-browser-path";
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveBrowserEnvironment: async () => {
+      resolutions += 1;
+      return {
+        env: { AGENT_BROWSER_EXECUTABLE_PATH: invalidPath },
+        source: "environment",
+        executable_path: invalidPath,
+        executable: false,
+        error: `AGENT_BROWSER_EXECUTABLE_PATH is not executable: ${invalidPath}`,
+      };
+    },
+  });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  assert.notEqual(receipt.label, LABEL.CLEANUP_FAILED);
+  assert.equal(receipt.session_id, null, "preflight failure transfers no cleanup handle");
+  assert.equal(shell.calls.length, 0, "resolver errors never reach the shell transport");
+  assert.equal(resolutions, 1);
+  assert.doesNotMatch(JSON.stringify(receipt), /invalid-browser-path/);
+
+  const after = await adapter.run_command(
+    { session_id: receipt.session_id, command: ["snapshot"] },
+    { idFactory: ids() },
+  );
+  assert.equal(after.label, LABEL.SESSION_EXPIRED, "preflight failure never retains a session");
+  const stopped = await adapter.stop_session({ session_id: receipt.session_id });
+  assert.equal(stopped.ok, true, "there is no deferred cleanup obligation");
+});
+
+test("a confirmed failed start clears cached local discovery for the next attempt", async () => {
+  const shell = createShell({ "'open'": { exit_code: 1, stderr: "navigation failed" } });
+  let resolutions = 0;
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveBrowserEnvironment: async () => {
+      resolutions += 1;
+      return {
+        env: { AGENT_BROWSER_EXECUTABLE_PATH: `/discovered/browser-${resolutions}` },
+        source: "shared",
+        executable_path: `/discovered/browser-${resolutions}`,
+        executable: true,
+        error: null,
+      };
+    },
+  });
+
+  const failed = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+  assert.equal(failed.label, LABEL.NAVIGATION_FAILED);
+  assert.notEqual(failed.label, LABEL.CLEANUP_FAILED);
+
+  const retried = await adapter.start_session({}, { idFactory: ids() });
+  assert.equal(retried.ok, true);
+  assert.equal(resolutions, 2, "the retry re-runs filesystem/browser discovery");
+});
+
+test("local commands prepend the package-local agent-browser bin before PATH fallback", async () => {
+  const shell = createShell();
+  const fallbackPath = "/fallback/bin";
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    env: { PATH: fallbackPath },
+    resolveBrowserEnvironment: async () => ({
+      env: { PATH: fallbackPath },
+      source: "agent-browser",
+      executable_path: null,
+      executable: null,
+      error: null,
+    }),
+  });
+
+  await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  const require = createRequire(import.meta.url);
+  const packageBin = join(dirname(dirname(require.resolve("agent-browser/package.json"))), ".bin");
+  const open = shell.calls.find((call) => call.code.includes("'open'"));
+  assert.equal(open.options.env.PATH, `${packageBin}${delimiter}${fallbackPath}`);
 });
 
 test("start_session honors input.viewport via a viewport command", async () => {
@@ -256,6 +409,48 @@ test("start_session closes and forgets a session when initial navigation fails",
   assert.equal(after.label, LABEL.SESSION_EXPIRED, "failed session was removed");
 });
 
+test("failed-start close failure remains owned and retryable without leaking diagnostics", async () => {
+  const calls = [];
+  let closeCalls = 0;
+  const shell = async (code) => {
+    calls.push(code);
+    if (code.includes("'open'")) {
+      return { stdout: "", stderr: "navigation failed", exit_code: 1, killed: false };
+    }
+    if (code.includes("'close'") && ++closeCalls === 1) {
+      return {
+        stdout: "",
+        stderr: "cleanup secret PRIVATE_CLOSE_TOKEN",
+        exit_code: 1,
+        killed: false,
+      };
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  const started = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+
+  assert.equal(started.ok, false);
+  assert.equal(started.label, LABEL.CLEANUP_FAILED);
+  assert.match(started.retry_hint, /stop_session/);
+  assert.equal(JSON.stringify(started).includes("PRIVATE_CLOSE_TOKEN"), false);
+
+  const gated = await adapter.run_command({
+    session_id: started.session_id,
+    command: ["snapshot"],
+  });
+  assert.equal(gated.label, LABEL.SESSION_EXPIRED, "unfinished startup is cleanup-only");
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id });
+  assert.equal(stopped.ok, true);
+  assert.equal(closeCalls, 2, "stop retries the unconfirmed close stage");
+  assert.equal(calls.filter((code) => code.includes("'open'")).length, 1);
+});
+
 test("run_command builds the agent-browser command string and runs it through the shell", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
@@ -272,6 +467,84 @@ test("run_command builds the agent-browser command string and runs it through th
     c.includes("agent-browser 'find' 'text' 'Save' 'click'"),
   );
   assert.ok(commandCall, "built the quoted agent-browser command string");
+});
+
+test("public value-bearing command receipts never echo submitted values", async () => {
+  const secret = "ARBITRARY-PASSWORD-9xQ";
+  const shell = createShell({
+    "'fill'": {
+      stdout: `provider echoed ${secret}`,
+      stderr: `provider rejected ${secret}`,
+      exit_code: 0,
+      killed: false,
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["fill", "@e1", secret] },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(receipt.output, {
+    stdout: `[command-output:${`provider echoed ${secret}`.length}]`,
+    stderr: `[command-error-output:${`provider rejected ${secret}`.length}]`,
+    exit_code: 0,
+    killed: false,
+    result: null,
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+});
+
+test("page console echoes of submitted values are scrubbed from receipts and artifacts", async () => {
+  const secret = "BROWSEY_BARE_VALUE_CANARY_9f71";
+  const shell = createShell({}, {
+    consoleMessages: [{ type: "log", text: secret }],
+  });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = { idFactory: ids(), artifact_store: evidence.store };
+  const start = await adapter.start_session({}, context);
+
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["fill", "#secret", secret] },
+    context,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+  assert.doesNotMatch(JSON.stringify(evidence.writes), new RegExp(secret));
+  assert.match(JSON.stringify(receipt.evidence.console), /redacted-command-value/);
+});
+
+test("a failed value command keeps its echo redaction pending for the next evidence read", async () => {
+  const secret = "BROWSEY_FAILED_VALUE_CANARY_6a14";
+  const shell = createShell({
+    "'fill'": { stderr: "failed", exit_code: 1 },
+  }, {
+    consoleMessages: [{ type: "log", text: `attempted ${secret}` }],
+  });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = { idFactory: ids(), artifact_store: evidence.store };
+  const start = await adapter.start_session({}, context);
+
+  const failed = await adapter.run_command(
+    { session_id: start.session_id, command: ["fill", "#secret", secret] },
+    context,
+  );
+  const next = await adapter.run_command(
+    { session_id: start.session_id, command: ["click", "#continue"] },
+    context,
+  );
+
+  assert.equal(failed.ok, false);
+  assert.equal(next.ok, true);
+  assert.doesNotMatch(JSON.stringify(next), new RegExp(secret));
+  assert.doesNotMatch(JSON.stringify(evidence.writes), new RegExp(secret));
+  assert.match(JSON.stringify(next.evidence.console), /redacted-command-value/);
 });
 
 test("run_command open updates current_url and re-injects the observer", async () => {
@@ -293,20 +566,35 @@ test("run_command open updates current_url and re-injects the observer", async (
   );
 });
 
-test("run_command deny-filter rejects code-execution verbs without touching the shell", async () => {
+test("run_command rejects secret and administrative verbs without touching the shell or receipt", async () => {
   const shell = createShell();
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({}, { idFactory: ids() });
 
   const before = shell.calls.length;
-  const receipt = await adapter.run_command(
-    { session_id: start.session_id, command: ["eval", "alert(1)"] },
-    { idFactory: ids() },
-  );
+  const secret = "SYNTHETIC_SECRET_7a3d";
+  for (const command of [
+    ["cookies", "set", "foo", secret],
+    ["storage", "local", "set", "foo", secret],
+    ["session", "list"],
+    ["connect", `wss://browser.invalid/?token=${secret}`],
+    ["close"],
+    ["eval", secret],
+    ["upload", "@e1", `/tmp/${secret}`],
+    ["dashboard", "start"],
+    ["open", "https://example.com", "--session", secret],
+    ["wait", "--fn", secret],
+  ]) {
+    const receipt = await adapter.run_command(
+      { session_id: start.session_id, command },
+      { idFactory: ids() },
+    );
 
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
-  assert.equal(receipt.provider, "local");
+    assert.equal(receipt.ok, false, command.join(" "));
+    assert.equal(receipt.label, LABEL.COMMAND_REJECTED, command.join(" "));
+    assert.equal(receipt.provider, "local", command.join(" "));
+    assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret), command.join(" "));
+  }
   assert.equal(shell.calls.length, before, "no shell call issued for a denied verb");
 });
 
@@ -331,6 +619,9 @@ test("run_command screenshot writes evidence without leaking base64", async () =
   assert.equal(receipt.evidence.screenshot.content_type, "image/png");
   assert.equal(receipt.evidence.screenshot.byte_length, screenshotBytes.byteLength);
   assert.equal(receipt.output.stdout, `[screenshot-bytes:${screenshotBytes.byteLength}]`);
+  const screenshotCall = codesOf(shell).find((code) => code.includes("mktemp /tmp/browsey-screenshot"));
+  assert.match(screenshotCall, /^export AGENT_BROWSER_SESSION='abx_[^']+';/);
+  assert.match(screenshotCall, /; agent-browser screenshot /);
   assert.doesNotMatch(JSON.stringify(receipt), new RegExp(screenshotBase64));
   assert.ok(evidence.writes.some((w) => w.kind === "screenshot"));
 });

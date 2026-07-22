@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 
-import { runServeCli } from "../../src/cli/serve.mjs";
+import { installServeSignalHandlers, runServeCli } from "../../src/cli/serve.mjs";
 
 // A fake createServer that records the options it was built with and a fake
 // server that resolves listen() without binding a real socket — so serve's
@@ -150,6 +151,101 @@ test("serve --insecure starts keyless and passes provider through", async () => 
   assert.equal(captured.opts.insecure, true);
   assert.equal(captured.opts.apiKey, undefined);
   assert.equal(clientOpts.provider, "steel", "provider threaded into createClient");
+});
+
+for (const host of ["0.0.0.0", "::", "192.0.2.10", "example.test"]) {
+  test(`serve --insecure rejects non-loopback host ${host}`, async () => {
+    let clientCreated = false;
+    const cap = createCapture();
+    const code = await runServeCli(["--insecure", "--host", host], {
+      createClient: () => {
+        clientCreated = true;
+        return fakeClient();
+      },
+      env: {},
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.equal(code, 2);
+    assert.equal(clientCreated, false);
+    assert.match(cap.errText(), /loopback/i);
+  });
+}
+
+for (const host of ["127.0.0.1", "::1", "localhost"]) {
+  test(`serve --insecure accepts loopback host ${host}`, async () => {
+    const { factory } = fakeServerFactory();
+    const cap = createCapture();
+    const result = await runServeCli(["--insecure", "--host", host], {
+      createClient: () => fakeClient(),
+      createServer: factory,
+      env: {},
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+    assert.ok(result.server);
+  });
+}
+
+test("serve signal ownership drains once and removes both signal handlers", async () => {
+  const signals = new EventEmitter();
+  const calls = [];
+  const processLike = { exitCode: undefined };
+  let finishDrain;
+  const drainPending = new Promise((resolve) => { finishDrain = resolve; });
+  const owner = installServeSignalHandlers({
+    server: { name: "server" },
+    signalTarget: signals,
+    processLike,
+    timeoutMs: 123,
+    drain: async (server, options) => {
+      calls.push({ server, options });
+      return drainPending;
+    },
+    stderr: () => {},
+  });
+
+  signals.emit("SIGTERM");
+  await Promise.resolve();
+  assert.equal(signals.listenerCount("SIGINT"), 1);
+  assert.equal(signals.listenerCount("SIGTERM"), 1);
+  signals.emit("SIGINT");
+  assert.equal(signals.listenerCount("SIGINT"), 1);
+  assert.equal(signals.listenerCount("SIGTERM"), 1);
+  finishDrain({ ok: true, timed_out: false, remaining_session_ids: [] });
+  const result = await owner.done();
+
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.timeout_ms, 123);
+  assert.equal(calls[0].options.reason, "signal_sigterm");
+  assert.equal(signals.listenerCount("SIGINT"), 0);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+  assert.equal(processLike.exitCode, 0);
+});
+
+test("serve signal ownership reports an incomplete bounded drain", async () => {
+  const signals = new EventEmitter();
+  const errors = [];
+  const processLike = { exitCode: undefined };
+  const owner = installServeSignalHandlers({
+    server: {},
+    signalTarget: signals,
+    processLike,
+    drain: async () => ({
+      ok: false,
+      timed_out: true,
+      remaining_session_ids: ["bsn_left"],
+    }),
+    stderr: (value) => errors.push(value),
+  });
+
+  signals.emit("SIGINT");
+  await owner.done();
+
+  assert.equal(processLike.exitCode, 1);
+  assert.match(errors.join(""), /timed out|incomplete/i);
+  assert.doesNotMatch(errors.join(""), /bsn_left/, "session identifiers stay out of shutdown logs");
 });
 
 test("serve honors --port and --host", async () => {

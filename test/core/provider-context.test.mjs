@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createOperationRuntimeContext,
   createProviderContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
+  getOperationRuntimeContext,
   getProviderContext,
   getStartRuntimeContext,
   getStopRuntimeContext,
@@ -23,13 +25,17 @@ test("provider context ignores ordinary caller identity and does not mutate inpu
 test("start and stop runtime records are frozen and preserve valid siblings", () => {
   const controller = new AbortController();
   const withProvider = createProviderContext({}, "local");
-  const withStart = createStartRuntimeContext(withProvider, { session_id: "bsn_expected" });
+  const withOperation = createOperationRuntimeContext(withProvider, {
+    signal: controller.signal,
+  });
+  const withStart = createStartRuntimeContext(withOperation, { session_id: "bsn_expected" });
   const complete = createStopRuntimeContext(withStart, {
     signal: controller.signal,
     deadline_at: 1234,
   });
 
   assert.equal(getProviderContext(complete), "local");
+  assert.deepEqual(getOperationRuntimeContext(complete), { signal: controller.signal });
   assert.deepEqual(getStartRuntimeContext(complete), { session_id: "bsn_expected" });
   assert.deepEqual(getStopRuntimeContext(complete), {
     signal: controller.signal,
@@ -37,9 +43,11 @@ test("start and stop runtime records are frozen and preserve valid siblings", ()
   });
   assert.equal(Object.isFrozen(getStartRuntimeContext(complete)), true);
   assert.equal(Object.isFrozen(getStopRuntimeContext(complete)), true);
+  assert.equal(Object.isFrozen(getOperationRuntimeContext(complete)), true);
 
   const rebound = createProviderContext(complete, "steel");
   assert.equal(getProviderContext(rebound), "steel");
+  assert.equal(getOperationRuntimeContext(rebound).signal, controller.signal);
   assert.equal(getStartRuntimeContext(rebound).session_id, "bsn_expected");
   assert.equal(getStopRuntimeContext(rebound).signal, controller.signal);
 });
@@ -53,6 +61,7 @@ test("ordinary start and stop properties cannot impersonate internal runtime rec
 
   assert.equal(getStartRuntimeContext(hostile), null);
   assert.equal(getStopRuntimeContext(hostile), null);
+  assert.equal(getOperationRuntimeContext(hostile), null);
 });
 
 test("context creators reject malformed internal records", () => {
@@ -60,6 +69,7 @@ test("context creators reject malformed internal records", () => {
 
   assert.throws(() => createProviderContext({}, " "), TypeError);
   assert.throws(() => createStartRuntimeContext({}, { session_id: "" }), TypeError);
+  assert.throws(() => createOperationRuntimeContext({}, { signal: {} }), TypeError);
   assert.throws(
     () => createStopRuntimeContext({}, { signal: controller.signal, deadline_at: Infinity }),
     TypeError,

@@ -14,10 +14,11 @@ const DEFAULT_CONNECT_BASE = "wss://connect.steel.dev";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 export class SteelClientError extends Error {
-  constructor(message, { status } = {}) {
+  constructor(message, { status, cleanup_uncertain = false } = {}) {
     super(message);
     this.name = "SteelClientError";
     this.status = status ?? null;
+    this.cleanup_uncertain = cleanup_uncertain === true;
   }
 }
 
@@ -44,21 +45,30 @@ export function createSteelClient(options = {}) {
       return url.toString();
     },
 
-    async createSession(body = {}) {
-      const res = await request(fetchImpl, `${apiBase}/sessions`, {
+    async createSession(body = {}, options = {}) {
+      const { res, data } = await request(fetchImpl, `${apiBase}/sessions`, {
         method: "POST",
         headers: { "content-type": "application/json", "steel-api-key": apiKey },
         body: JSON.stringify(pruneUndefined(body)),
-      }, requestTimeoutMs);
+      }, requestTimeoutMs, {
+        signal: options.signal,
+        cleanupUncertainOnTransportFailure: true,
+        consume: async (response) => ({
+          res: response,
+          data: response.ok ? await safeJson(response) : null,
+        }),
+      });
       if (!res.ok) {
         throw new SteelClientError(`Steel create-session failed (HTTP ${res.status}).`, {
           status: res.status,
+          cleanup_uncertain: res.status >= 500,
         });
       }
-      const data = await safeJson(res);
       const id = data?.id ?? data?.sessionId ?? data?.session_id ?? null;
       if (!id) {
-        throw new SteelClientError("Steel create-session response missing a session id.");
+        throw new SteelClientError("Steel create-session response missing a session id.", {
+          cleanup_uncertain: true,
+        });
       }
       return { id };
     },
@@ -95,7 +105,13 @@ async function safeJson(res) {
   }
 }
 
-async function request(fetchImpl, url, init, timeoutMs, { signal } = {}) {
+async function request(
+  fetchImpl,
+  url,
+  init,
+  timeoutMs,
+  { signal, consume, cleanupUncertainOnTransportFailure = false } = {},
+) {
   if (signal?.aborted) {
     throw new SteelClientError("Steel request aborted.");
   }
@@ -115,16 +131,23 @@ async function request(fetchImpl, url, init, timeoutMs, { signal } = {}) {
   }, timeoutMs);
   timer.unref?.();
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    return consume ? await consume(response) : response;
   } catch (error) {
     if (externallyAborted) {
-      throw new SteelClientError("Steel request aborted.");
+      throw new SteelClientError("Steel request aborted.", {
+        cleanup_uncertain: cleanupUncertainOnTransportFailure,
+      });
     }
     if (timedOut) {
-      throw new SteelClientError(`Steel request timed out after ${timeoutMs}ms.`);
+      throw new SteelClientError(`Steel request timed out after ${timeoutMs}ms.`, {
+        cleanup_uncertain: cleanupUncertainOnTransportFailure,
+      });
     }
     if (error instanceof SteelClientError) throw error;
-    throw new SteelClientError("Steel request failed.");
+    throw new SteelClientError("Steel request failed.", {
+      cleanup_uncertain: cleanupUncertainOnTransportFailure,
+    });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);

@@ -6,7 +6,7 @@
 # a broken frontend fails the job, with the screenshot + observed facts in the log.
 #
 # Prereq in your repo: add Browsey as a dev dependency once —
-#   npm install --save-dev github:yusuf-jkhan1/browsey
+#   npm install --save-dev github:yusuf-jkhan1/browsey#v1.0.0
 # and commit at least one suite (e.g. verify/smoke.suite.json).
 
 name: frontend-verification
@@ -31,13 +31,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # agent-browser is the browser driver Browsey shells out to.
-      # `--with-deps` also installs the Linux system libraries headless Chrome
-      # needs (uses apt; on some runners prefix with `sudo`).
-      - name: Install agent-browser + headless Chrome
-        run: |
-          npm i -g agent-browser
-          agent-browser install --with-deps
+      # Browsey pins agent-browser as a package dependency. `--with-deps` also
+      # installs the Linux libraries headless Chrome needs.
+      - name: Install headless Chrome
+        run: npx agent-browser install --with-deps
 
       # Fail fast if the browser or CLI isn't ready.
       - name: Doctor

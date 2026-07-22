@@ -8,8 +8,8 @@
 // loopback-only dev escape hatch).
 //
 // For terminal cases (--help, a usage/config error) it returns an EXIT code.
-// For the running case it starts listening and returns `{ server }` — the
-// server keeps the event loop alive, so the process stays up. Tests inject
+// For the running case it starts listening and returns `{ server, drain }` —
+// the server keeps the event loop alive, so the process stays up. Tests inject
 // `deps.createServer`/`deps.createClient` and NEVER bind a real port; the owner
 // runs the real service.
 //
@@ -17,20 +17,24 @@
 // stderr.
 
 import process from "node:process";
+import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { createOpenAICompatibleBrain } from "../brain/openai-compatible.mjs";
-import { createHttpServer } from "../http/server.mjs";
+import { drainHttpServer, createHttpServer } from "../http/server.mjs";
+import { DEFAULT_DRAIN_TIMEOUT_MS } from "../http/session-lifecycle.mjs";
 import { createProviderClient } from "./provider-client.mjs";
 
 const USAGE = `Usage:
   browsey serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
 
 Starts the Browsey HTTP service: a single BrowseyClient exposed over JSON routes
-(GET /health, GET /capabilities, POST /sessions, POST /sessions/:id/command,
+(GET /health, GET /capabilities, GET /sessions, GET /sessions/:id,
+POST /sessions, POST /sessions/:id/command,
 POST /sessions/:id/action, POST /sessions/:id/page_map,
 POST /sessions/:id/prompt, DELETE /sessions/:id).
-Responses are the raw, already-redacted Browsey receipts.
+Operation responses are the raw, already-redacted Browsey receipts; session
+status routes expose only lifecycle and lease metadata.
 
 Options:
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
@@ -75,6 +79,13 @@ export async function runServeCli(argv = [], deps = {}) {
     stdout(USAGE);
     return EXIT.OK;
   }
+  if (args.insecure && !isLoopbackHost(args.host)) {
+    stderr(
+      "browsey serve: --insecure may only bind a loopback host " +
+        "(127.0.0.1, ::1, or localhost).\n",
+    );
+    return EXIT.USAGE;
+  }
 
   const apiKey = env.BROWSEY_API_KEY || undefined;
   // Provider-neutral brain wiring: a brain is wired only when BOTH a credential
@@ -115,7 +126,66 @@ export async function runServeCli(argv = [], deps = {}) {
       `(provider: ${args.provider}, auth: ${apiKey ? "bearer" : "INSECURE — no key"}, ` +
       `brain: ${brain ? `openai-compatible (${brainModel})` : "none"})\n`,
   );
-  return { server };
+  return {
+    server,
+    drain: (options) => drainHttpServer(server, options),
+  };
+}
+
+/**
+ * Own SIGINT/SIGTERM for a listening Browsey server and converge both signals
+ * on the same bounded, idempotent drain. The injected target/process/drain
+ * arguments keep the ownership contract independently testable.
+ */
+export function installServeSignalHandlers({
+  server,
+  signalTarget = process,
+  processLike = process,
+  timeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
+  drain = drainHttpServer,
+  stderr = (value) => process.stderr.write(value),
+} = {}) {
+  let shutdownPromise = null;
+  const onSigint = () => { void shutdown("SIGINT"); };
+  const onSigterm = () => { void shutdown("SIGTERM"); };
+
+  const removeHandlers = () => {
+    const remove = signalTarget.off?.bind(signalTarget) ?? signalTarget.removeListener.bind(signalTarget);
+    remove("SIGINT", onSigint);
+    remove("SIGTERM", onSigterm);
+  };
+  const shutdown = (signal = "SIGTERM") => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = Promise.resolve()
+      .then(() => drain(server, {
+        timeout_ms: timeoutMs,
+        reason: `signal_${String(signal).toLowerCase()}`,
+      }))
+      .then((result) => {
+        if (result?.ok === true) {
+          processLike.exitCode = 0;
+        } else {
+          processLike.exitCode = 1;
+          stderr("browsey serve: shutdown timed out or was incomplete.\n");
+        }
+        return result;
+      })
+      .catch(() => {
+        processLike.exitCode = 1;
+        stderr("browsey serve: shutdown failed.\n");
+        return { ok: false, timed_out: false, remaining_session_ids: [] };
+      })
+      .finally(removeHandlers);
+    return shutdownPromise;
+  };
+  signalTarget.on("SIGINT", onSigint);
+  signalTarget.on("SIGTERM", onSigterm);
+
+  return Object.freeze({
+    shutdown,
+    done: () => shutdownPromise ?? Promise.resolve(null),
+    dispose: removeHandlers,
+  });
 }
 
 function listen(server, port, host) {
@@ -215,6 +285,15 @@ function parsePort(value) {
   return { ok: true, port };
 }
 
+function isLoopbackHost(host) {
+  const normalized = host.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  if (normalized === "localhost") return true;
+  const family = isIP(normalized);
+  if (family === 4) return normalized.split(".")[0] === "127";
+  if (family === 6) return normalized === "::1" || normalized === "0:0:0:0:0:0:0:1";
+  return false;
+}
+
 function errorMessage(error) {
   return error?.message ?? String(error);
 }
@@ -233,9 +312,12 @@ function isMainModule() {
 async function main() {
   const result = await runServeCli(process.argv.slice(2), {});
   // A number means a terminal case (help / usage / config error); exit with it.
-  // Otherwise the server is listening and holds the event loop open — leave the
-  // process running until it is signalled (SIGINT/SIGTERM terminate by default).
-  if (typeof result === "number") process.exit(result);
+  // Otherwise the server is listening and owns graceful SIGINT/SIGTERM cleanup.
+  if (typeof result === "number") {
+    process.exit(result);
+    return;
+  }
+  installServeSignalHandlers({ server: result.server });
 }
 
 if (isMainModule()) {

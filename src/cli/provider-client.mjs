@@ -12,17 +12,17 @@ import { createBrowsey } from "../browsey.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { createSteelAdapter } from "../providers/steel/index.mjs";
 
-export function createProviderClient({ headed, provider } = {}) {
+export function createProviderClient({ headed, provider, env = process.env } = {}) {
   if (provider === "steel") {
-    const apiKey = process.env.STEEL_API_KEY;
+    const apiKey = env.STEEL_API_KEY;
     if (!apiKey) {
       throw new Error("Provider 'steel' requires STEEL_API_KEY in the environment.");
     }
-    const useProxy = isEnvTrue(process.env.STEEL_USE_PROXY);
-    const solveCaptcha = isEnvTrue(process.env.STEEL_SOLVE_CAPTCHA);
+    const useProxy = isEnvTrue(env.STEEL_USE_PROXY);
+    const solveCaptcha = isEnvTrue(env.STEEL_SOLVE_CAPTCHA);
     return createBrowsey({ adapter: createSteelAdapter({ apiKey, useProxy, solveCaptcha }) });
   }
-  return createBrowsey({ adapter: createLocalAdapter({ headed }) });
+  return createBrowsey({ adapter: createLocalAdapter({ headed, env }) });
 }
 
 export function isEnvTrue(value) {

@@ -1,64 +1,102 @@
 # Browsey
 
-Agent-facing browser automation and frontend verification, built over a
-swappable provider adapter. The same suite/command model runs against:
+Browsey gives an agent one stable tool for browser work: start a session, see
+the page, act, collect evidence, and stop cleanly. It can also turn important
+frontend flows as repeatable verification suites. Provider details stay
+behind the same Browsey contract.
 
-- **local** — local headless Chromium, driven through the `agent-browser` CLI
-  (default for `verify` and `inspect`).
-- **firecrawl** — Firecrawl's hosted browser.
-- **steel** — a hosted Steel remote browser session.
+Working providers:
+
+- **local** — local headless Chromium (the default; can reach `localhost`).
+- **steel** — hosted Chromium for public-web automation (requires an API key).
+
+A Firecrawl adapter also ships for library consumers, but it is not part of the
+current sessionful CLI surface.
 
 ## Give this to your agent
 
 Copy and paste this into a chat from the project you want to set up:
 
 ```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/main/AGENTS-SETUP.md
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/AGENTS-SETUP.md
 ```
-
-## Prerequisites
-
-- **Node.js >= 18**
-- The **`agent-browser` CLI on your PATH** (used by the local provider):
-
-  ```sh
-  npm i -g agent-browser
-  ```
-
-- A Chromium/Chrome runtime that `agent-browser` can launch:
-
-  ```sh
-  agent-browser install
-  ```
-
-  On Linux ARM64, where Chrome for Testing is not available through
-  `agent-browser install`, install Playwright's ARM64 Chromium instead:
-
-  ```sh
-  npx playwright-core install chromium
-  ```
-
-  Browsey auto-detects the installed Playwright Chromium. An explicit
-  `AGENT_BROWSER_EXECUTABLE_PATH=/path/to/chromium` takes precedence.
-
-Run `browsey doctor` to confirm the CLI is present and prove that an isolated
-browser session can actually launch and close.
 
 ## Install
 
+Browsey currently supports macOS and Linux with Node.js 18 or newer. Its
+browser-control CLI is installed as a package dependency; no global
+`agent-browser` install is required.
+
 ```sh
-npm install github:yusuf-jkhan1/browsey
+npm install github:yusuf-jkhan1/browsey#v1.0.0
+npx agent-browser install
+npx browsey doctor
 ```
 
-Pin a ref if you want a fixed version, e.g. `github:yusuf-jkhan1/browsey#<tag-or-sha>`.
+The V1 tag is immutable. For a later build, replace it with another release tag
+or an exact commit SHA; do not install a floating branch in an agent runtime.
+
+The local provider needs a Chromium/Chrome runtime. The usual install is:
+
+```sh
+npx agent-browser install
+```
+
+On Linux ARM64, where Chrome for Testing may not be available through that
+installer, use Playwright Chromium:
+
+```sh
+npx playwright-core install chromium
+```
+
+Browsey auto-detects the installed Playwright Chromium. An explicit
+`AGENT_BROWSER_EXECUTABLE_PATH=/path/to/chromium` takes precedence.
+
+For a shared local agent environment, clone the repository and run
+`npm run install-local`. That installs the `browsey` command, its exact
+dependencies, and the Browsey skill into the available Claude/Codex catalogs.
 
 ## Usage
 
+First prove the complete local path:
+
 ```sh
-browsey verify path/to/x.suite.json     # run a verification suite
+browsey doctor
+browsey self-test
+```
+
+Then use a persistent browser session:
+
+```sh
+browsey session start https://example.com --json
+browsey page <session-id> --json
+browsey screenshot <session-id> --json
+browsey session status <session-id> --json
+browsey session stop <session-id> --json
+```
+
+Routine mutations use the typed action rail. Read sensitive JSON from stdin so
+values do not appear in the process list:
+
+```sh
+printf '%s' '{"action":{"type":"fill","target":{"role":"textbox","name":"Email"},"value":"person@example.com"}}' \
+  | browsey action <session-id> --input - --json
+```
+
+A click must say how Browsey should prove the effect:
+
+```sh
+printf '%s' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
+  | browsey action <session-id> --input - --json
+```
+
+Other entry points:
+
+```sh
+browsey verify path/to/x.suite.json     # repeatable frontend verification
 browsey inspect https://example.com     # one-shot page inspection
-browsey serve                           # HTTP service over the browser primitives
-browsey doctor                          # check node + agent-browser
+browsey serve                           # authenticated HTTP API
+browsey --help
 ```
 
 `verify` exit codes: **0** pass · **1** a step/assertion failed · **2** usage,
@@ -69,10 +107,23 @@ Flags:
 - `verify <suite.json> [--headed] [--json] [--provider <name>]`
 - `inspect <url> [--json] [--screenshot] [--settle <ms>]`
 
+Persistent local runtimes start automatically over an owner-only Unix socket.
+Sessions have idle and maximum-lifetime leases as a crash backstop, but callers
+should still run `session stop` in cleanup.
+
 ### Remote provider (Steel)
 
 ```sh
 STEEL_API_KEY=... browsey verify path/to/x.suite.json --provider steel
+```
+
+The same direct session loop works remotely:
+
+```sh
+STEEL_API_KEY=... browsey session start https://example.com --provider steel --json
+browsey page <session-id> --json
+browsey screenshot <session-id> --json
+browsey session stop <session-id> --json
 ```
 
 Optional: `STEEL_USE_PROXY=1`, `STEEL_SOLVE_CAPTCHA=1`. Steel is a **remote**
@@ -142,8 +193,10 @@ Suites verify; the typed **action rail** drives routine mutations and proves
 their outcome. The lower-level command rail remains available for explicit
 escape-hatch work. Beyond `verify`, Browsey exposes both rails so a product can
 use it as a runtime browser-automation tool (in place of a hosted browser
-tool). Two ways in:
+tool). Three ways in:
 
+- **CLI** — `session`, `page`, `action`, `command`, and `screenshot` commands
+  provide the complete direct-agent loop without a separately managed service.
 - **Library** — `import { BrowseyClient } from "browsey"`: `start_session`,
   `run_action`, `run_command`, `page_map`, `run_prompt`, `stop_session`.
 - **HTTP service** — `browsey serve` exposes those same primitives over HTTP for

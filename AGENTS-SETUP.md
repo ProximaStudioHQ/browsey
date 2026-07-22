@@ -8,27 +8,30 @@ a small suite library checked into this repo.
 ## 1. Install
 
 ```sh
-npm install github:yusuf-jkhan1/browsey
-npm i -g agent-browser
+npm install github:yusuf-jkhan1/browsey#v1.0.0
+npx agent-browser install
 npx browsey doctor
+npx browsey self-test
 ```
 
-`doctor` confirms Node and the `agent-browser` CLI are both reachable. Fix
-whatever it reports before continuing.
+Browsey ships its exact `agent-browser` dependency; do not install a separate
+global copy. `doctor` checks the installation and launches an isolated browser.
+`self-test` then proves the persistent session, page map, typed action,
+screenshot evidence, and cleanup path. Fix either failure before continuing.
 
 ## 2. Learn the app
 
-Detect this project's framework, its dev-server start command, and the port
-it serves on. Check whether the app sits behind auth (a login page, a
-protected route) — you'll need that in step 3.
+Find the URL of the project's already-running app. Check whether it sits behind
+auth (a login page or protected route) — you'll need that in step 3.
 
 **The app must already be running** at the target URL before you verify
-anything — Browsey does not start your dev server. Start it yourself (or ask
-the human to) and leave it running for the rest of this setup.
+anything — Browsey does not start or guess at dev servers and ports. If no
+target is running, stop and ask the human to launch the project's normal
+runtime and provide its URL.
 
 ## 3. Set up auth, if the app needs it
 
-Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/main/skills/browsey/references/auth.md)
+Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/skills/browsey/references/auth.md)
 (also shipped at `node_modules/browsey/skills/browsey/references/auth.md`
 after step 1) for the general principle: figure out the login path for this
 app's auth provider ONCE, then compile it into a reusable artifact — either a
@@ -77,8 +80,8 @@ changing anything, then fix and re-run.
 
 The same suites double as a CI gate — no rewrite. A copy-paste starting point
 for GitHub Actions lives at
-[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/main/examples/github-actions-verify.yml):
-it installs agent-browser + headless Chrome, starts your app, and runs
+[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/examples/github-actions-verify.yml):
+it installs Browsey + headless Chrome, starts your app, and runs
 `browsey verify` so the exit code gates the build. Credentials flow from GitHub
 Actions secrets → env → `${VAR}` in the suite (a missing secret fails the run
 loudly instead of logging in blank).
@@ -100,5 +103,5 @@ loudly instead of logging in blank).
   takes longer, chain multiple `wait-for-*` steps instead of one long wait.
 
 For the full suite schema, assertion vocabulary, and CLI flags, see
-[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/main/skills/browsey/SKILL.md)
-and the [README](https://github.com/yusuf-jkhan1/browsey/blob/main/README.md).
+[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/skills/browsey/SKILL.md)
+and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/README.md).

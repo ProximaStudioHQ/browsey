@@ -249,6 +249,15 @@ function formatSummary(result) {
   if (result.summary?.driver_error) {
     lines.push(`  driver error: ${result.summary.driver_error}`);
   }
+  if (result.cleanup?.ok === false) {
+    const attempts = result.cleanup.attempts === 1
+      ? "1 attempt"
+      : `${result.cleanup.attempts} attempts`;
+    lines.push(`  cleanup failed [${result.cleanup.label ?? "provider_failed"}] after ${attempts}`);
+    if (result.cleanup.error) lines.push(`      error: ${result.cleanup.error}`);
+    if (result.cleanup.trace_id) lines.push(`      trace: ${result.cleanup.trace_id}`);
+    if (result.cleanup.retry_hint) lines.push(`      retry: ${result.cleanup.retry_hint}`);
+  }
 
   lines.push("");
   lines.push(`Overall: ${result.ok ? "PASS" : "FAIL"}`);

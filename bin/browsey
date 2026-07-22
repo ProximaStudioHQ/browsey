@@ -12,19 +12,50 @@ while [[ -h "$SOURCE" ]]; do
 done
 SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
 STACK_ROOT="$(dirname "$SCRIPT_DIR")"
+AGENT_BROWSER_BIN_DIR="$STACK_ROOT/node_modules/.bin"
+
+# A normal `npm install browsey` may hoist Browsey's dependencies beside the
+# package, with their launchers in the parent node_modules/.bin. Add only that
+# package-manager-owned sibling bin (not cwd/project bins or another fallback)
+# when the resolved Browsey package itself lives directly under node_modules.
+PACKAGE_PARENT="$(dirname "$STACK_ROOT")"
+if [[ "$(basename "$PACKAGE_PARENT")" == "node_modules" ]] &&
+   [[ -f "$PACKAGE_PARENT/agent-browser/package.json" ]] &&
+   [[ -x "$PACKAGE_PARENT/.bin/agent-browser" ]]; then
+  AGENT_BROWSER_BIN_DIR="$AGENT_BROWSER_BIN_DIR:$PACKAGE_PARENT/.bin"
+fi
+
+export PATH="$AGENT_BROWSER_BIN_DIR:$PATH"
+export BROWSEY_CLI_PATH="$SOURCE"
 
 usage() {
   cat <<'EOF'
 Usage:
   browsey verify <suite.json> [--headed] [--json] [--provider <name>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
+  browsey session start [url] [--provider <name>] [--json]
+  browsey session status <session-id> [--json]
+  browsey session list [--json]
+  browsey session stop <session-id> [--json]
+  browsey page <session-id> [--json]
+  browsey action <session-id> --input <json|-> [--json]
+  browsey command <session-id> [--json] -- <browser argv...>
+  browsey screenshot <session-id> [--json]
+  browsey self-test [--json]
   browsey serve [--provider <name>] [--port <n>] [--host <addr>] [--insecure]
   browsey doctor
+  browsey --version
   browsey --help
 
 Commands:
   verify    Run a *.suite.json verification suite (exit 0 pass / 1 fail / 2 usage).
   inspect   One-shot page inspection: open a URL and report what is on the page.
+  session   Start, inspect, list, or stop persistent Browsey sessions.
+  page      Read a compact page map from a persistent session.
+  action    Run one typed action and prove its outcome.
+  command   Run one bounded low-level browser control command.
+  screenshot Capture screenshot evidence from a persistent session.
+  self-test Prove Browsey's session, action, evidence, and cleanup path.
   serve     Start the Browsey HTTP service (needs BROWSEY_API_KEY, or --insecure).
   doctor    Check the CLI and prove that a browser can launch.
 EOF
@@ -44,11 +75,24 @@ case "$command" in
   inspect)
     exec node "$STACK_ROOT/src/cli/inspect.mjs" "$@"
     ;;
+  session|page|action|command|screenshot)
+    exec node "$STACK_ROOT/src/cli/runtime.mjs" "$command" "$@"
+    ;;
+  self-test)
+    exec node "$STACK_ROOT/src/cli/self-test.mjs" "$@"
+    ;;
   serve)
     exec node "$STACK_ROOT/src/cli/serve.mjs" "$@"
     ;;
   doctor)
-    doctor
+    if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+      usage
+    else
+      doctor
+    fi
+    ;;
+  -v|--version|version)
+    exec node "$STACK_ROOT/src/cli/version.mjs"
     ;;
   -h|--help|help|"")
     usage

@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { runRuntimeCli } from "../../src/cli/runtime.mjs";
+
+function harness(overrides = {}) {
+  const output = [];
+  const errors = [];
+  const requests = [];
+  const written = [];
+  const removed = [];
+  const deps = {
+    stdout: (value) => output.push(value),
+    stderr: (value) => errors.push(value),
+    ensureRuntime: async (provider) => ({ provider, socket_path: `/run/${provider}.sock` }),
+    requestRuntime: async (request) => {
+      requests.push(request);
+      if (request.method === "POST" && request.path === "/sessions") {
+        return {
+          ok: true,
+          operation: "start_session",
+          session_id: "bsn_test",
+          provider: "local",
+          current_url: request.body.url,
+        };
+      }
+      if (request.method === "DELETE") {
+        return { ok: true, operation: "stop_session", session_id: "bsn_test", status: "stopped" };
+      }
+      return { ok: true, operation: "page_map", session_id: "bsn_test", current_url: "https://example.com" };
+    },
+    writeSessionRoute: async (id, route) => written.push({ id, route }),
+    readSessionRoute: async () => ({ provider: "local", socket_path: "/run/local.sock" }),
+    listSessionRoutes: async () => [{ session_id: "bsn_test", provider: "local", runtime: "tracked" }],
+    removeSessionRoute: async (id) => removed.push(id),
+    readStdin: async () => "",
+    ...overrides,
+  };
+  return {
+    deps,
+    requests,
+    written,
+    removed,
+    out: () => output.join(""),
+    err: () => errors.join(""),
+  };
+}
+
+test("session start ensures a provider runtime, starts a session, and persists safe routing", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(
+    ["session", "start", "https://example.com", "--provider", "local", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions",
+    body: { url: "https://example.com" },
+  });
+  assert.deepEqual(h.written, [{
+    id: "bsn_test",
+    route: { provider: "local", socket_path: "/run/local.sock" },
+  }]);
+  assert.equal(JSON.parse(h.out()).session_id, "bsn_test");
+});
+
+test("session start persists routing for a retained failed-start cleanup handle", async () => {
+  const h = harness({
+    requestRuntime: async (request) => {
+      h.requests.push(request);
+      return {
+        ok: false,
+        operation: "start_session",
+        session_id: "bsn_cleanup_owned",
+        provider: "steel",
+        label: "cleanup_failed",
+        retry_hint: "Retry stop_session with this session ID to finish cleanup.",
+        error: {
+          label: "cleanup_failed",
+          message: "Browser session startup failed and cleanup was not confirmed.",
+        },
+      };
+    },
+  });
+
+  const code = await runRuntimeCli(
+    ["session", "start", "--provider", "steel", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 1);
+  assert.deepEqual(h.written, [{
+    id: "bsn_cleanup_owned",
+    route: { provider: "steel", socket_path: "/run/steel.sock" },
+  }]);
+  const result = JSON.parse(h.out());
+  assert.equal(result.label, "cleanup_failed");
+  assert.equal(result.session_id, "bsn_cleanup_owned");
+});
+
+test("session start tears down a created session when route persistence fails", async () => {
+  const h = harness({
+    writeSessionRoute: async () => { throw new Error("synthetic route write failure"); },
+  });
+  const code = await runRuntimeCli(
+    ["session", "start", "https://example.com", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 1);
+  assert.deepEqual(h.requests.map(({ method, path }) => ({ method, path })), [
+    { method: "POST", path: "/sessions" },
+    { method: "DELETE", path: "/sessions/bsn_test" },
+  ]);
+  const result = JSON.parse(h.out());
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "route_persistence_failed");
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(result.session_id, "bsn_test");
+  assert.equal(h.err(), "");
+});
+
+test("session start surfaces unconfirmed cleanup after route persistence fails", async () => {
+  let stopAttempts = 0;
+  const h = harness({
+    writeSessionRoute: async () => { throw new Error("synthetic route write failure"); },
+    requestRuntime: async (request) => {
+      h.requests.push(request);
+      if (request.method === "POST") {
+        return { ok: true, session_id: "bsn_test", provider: "local" };
+      }
+      stopAttempts += 1;
+      return {
+        ok: false,
+        label: "provider_failed",
+        trace_id: `trc_stop_${stopAttempts}`,
+        error: { code: "provider_failed", message: "Could not stop session." },
+      };
+    },
+  });
+  const code = await runRuntimeCli(["session", "start", "--json"], h.deps);
+
+  assert.equal(code, 1);
+  assert.equal(stopAttempts, 2);
+  const result = JSON.parse(h.out());
+  assert.equal(result.cleanup.ok, false);
+  assert.equal(result.cleanup.label, "provider_failed");
+  assert.equal(result.cleanup.trace_id, "trc_stop_2");
+});
+
+test("page resolves the session route and calls the page-map endpoint", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(["page", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions/bsn_test/page_map",
+    body: {},
+  });
+});
+
+test("session status reads lifecycle state without driving the page", async () => {
+  const h = harness({
+    requestRuntime: async (request) => {
+      h.requests.push(request);
+      return {
+        session_id: "bsn_test",
+        provider: "local",
+        lifecycle_state: "active",
+        created_at: "2026-07-22T00:00:00.000Z",
+        last_activity_at: "2026-07-22T00:00:01.000Z",
+        idle_expires_at: "2026-07-22T00:05:01.000Z",
+        hard_expires_at: "2026-07-22T00:30:00.000Z",
+      };
+    },
+  });
+  const code = await runRuntimeCli(["session", "status", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 0);
+  assert.equal(h.requests[0].method, "GET");
+  assert.equal(h.requests[0].path, "/sessions/bsn_test");
+  assert.equal(Object.hasOwn(h.requests[0], "body"), false);
+});
+
+test("action accepts an envelope from stdin without echoing it to diagnostics", async () => {
+  const input = {
+    action: {
+      type: "fill",
+      target: { role: "textbox", name: "Password" },
+      value: "SYNTHETIC_SECRET",
+    },
+  };
+  const h = harness({ readStdin: async () => JSON.stringify(input) });
+  const code = await runRuntimeCli(
+    ["action", "bsn_test", "--input", "-", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, input);
+  assert.doesNotMatch(h.out() + h.err(), /SYNTHETIC_SECRET/);
+});
+
+test("command preserves argv after the separator", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(
+    ["command", "bsn_test", "--json", "--", "scroll", "down", "500"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, { command: ["scroll", "down", "500"] });
+  assert.equal(h.requests[0].path, "/sessions/bsn_test/command");
+});
+
+test("session stop removes routing only after a confirmed terminal outcome", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(["session", "stop", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.removed, ["bsn_test"]);
+});
+
+test("session stop emits one structured JSON failure when route cleanup fails", async () => {
+  const h = harness({
+    removeSessionRoute: async () => {
+      throw new Error("synthetic unlink failure");
+    },
+  });
+  const code = await runRuntimeCli(["session", "stop", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 1);
+  const result = JSON.parse(h.out());
+  assert.equal(result.ok, false);
+  assert.equal(result.label, "task_failed");
+  assert.equal(result.error.code, "route_cleanup_failed");
+  assert.match(result.retry_hint, /session list/i);
+  assert.equal(h.out().trim().split("\n{").length, 1, "exactly one JSON document");
+});
+
+test("session list returns only the bounded routing summaries", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(["session", "list", "--json"], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(h.out()), {
+    ok: true,
+    sessions: [{ session_id: "bsn_test", provider: "local", runtime: "tracked" }],
+  });
+});
+
+test("a missing route is a structured expired-session domain failure", async () => {
+  const h = harness({ readSessionRoute: async () => null });
+  const code = await runRuntimeCli(["page", "bsn_missing", "--json"], h.deps);
+
+  assert.equal(code, 1);
+  assert.match(JSON.parse(h.out()).error.message, /not tracked/i);
+  assert.equal(JSON.parse(h.out()).label, "session_expired");
+  assert.equal(JSON.parse(h.out()).error.code, "session_not_found");
+  assert.equal(h.err(), "");
+  assert.equal(h.requests.length, 0);
+});
+
+test("JSON mode returns structured transport failures on stdout", async () => {
+  const h = harness({
+    requestRuntime: async () => {
+      const error = new Error("runtime socket unavailable");
+      error.code = "ECONNREFUSED";
+      throw error;
+    },
+  });
+  const code = await runRuntimeCli(["page", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(h.out()), {
+    ok: false,
+    label: "task_failed",
+    trace_id: null,
+    retry_hint: null,
+    error: { code: "ECONNREFUSED", message: "runtime socket unavailable" },
+  });
+  assert.equal(h.err(), "");
+});
+
+test("runtime 404 reconciles a stale local route", async () => {
+  const h = harness({
+    requestRuntime: async () => {
+      const error = new Error("Session is not tracked by this Browsey server.");
+      error.code = "session_not_found";
+      error.status_code = 404;
+      throw error;
+    },
+  });
+  const code = await runRuntimeCli(["session", "status", "bsn_test", "--json"], h.deps);
+
+  assert.equal(code, 1);
+  assert.deepEqual(h.removed, ["bsn_test"]);
+  const result = JSON.parse(h.out());
+  assert.equal(result.label, "session_expired");
+  assert.equal(result.error.code, "session_not_found");
+});
+
+test("JSON mode returns structured argument failures on stdout", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(["session", "wat", "--json"], h.deps);
+
+  assert.equal(code, 2);
+  assert.equal(JSON.parse(h.out()).label, "validation_failed");
+  assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+  assert.equal(h.err(), "");
+});
+
+test("session list rejects stray positional arguments", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(["session", "list", "garbage", "--json"], h.deps);
+
+  assert.equal(code, 2);
+  assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+  assert.equal(h.requests.length, 0);
+});
+
+test("command arguments after the separator do not trigger CLI help", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(
+    ["command", "bsn_test", "--json", "--", "get", "--help"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, { command: ["get", "--help"] });
+});

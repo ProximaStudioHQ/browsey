@@ -4,6 +4,7 @@ import test from "node:test";
 import { createBrowsey } from "../../../src/browsey.mjs";
 import { LABEL } from "../../../src/core/labels.mjs";
 import {
+  createOperationRuntimeContext,
   createProviderContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
@@ -320,7 +321,7 @@ test("failed command execution records a failed provider-call trace", async () =
   const start = await adapter.start_session({}, { idFactory: ids() });
 
   const receipt = await adapter.run_command(
-    { session_id: start.session_id, command: ["snapshot"] },
+    { session_id: start.session_id, command: ["click", "@e1"] },
     {
       trace_id: "trc_failed_provider_call",
       action_id: "act_failed_provider_call",
@@ -352,6 +353,153 @@ test("start_session uses the client-owned Browsey ID and rebinds configured cont
   assert.equal(receipt.session.session_id, "bsn_client_owned");
   assert.equal(receipt.session.provider, "firecrawl");
   assert.deepEqual(receipt.session.capabilities, adapter.capabilities());
+});
+
+test("Firecrawl forwards operation cancellation to create and cleans acquired starts once", async () => {
+  const controller = new AbortController();
+  const calls = { create: [], delete: [] };
+  const adapter = createFirecrawlAdapter({
+    client: {
+      async createBrowserSession(input) {
+        calls.create.push(input);
+        controller.abort();
+        return { id: "fc_cancelled" };
+      },
+      async executeBrowserSession() {
+        throw new Error("execute should not run");
+      },
+      async deleteBrowserSession(id, input) {
+        calls.delete.push({ id, input });
+        return {};
+      },
+    },
+  });
+  const context = createOperationRuntimeContext(
+    createStartRuntimeContext({ idFactory: ids() }, { session_id: "bsn_cancelled" }),
+    { signal: controller.signal },
+  );
+
+  const receipt = await adapter.start_session({}, context);
+
+  assert.equal(receipt.ok, false);
+  assert.equal(calls.create[0].signal, controller.signal);
+  assert.deepEqual(calls.delete.map((call) => call.id), ["fc_cancelled"]);
+  assert.equal(calls.delete[0].input.signal, undefined);
+});
+
+test("Firecrawl retains failed-start cleanup ownership for retry without leaking provider errors", async () => {
+  const controller = new AbortController();
+  let deleteCalls = 0;
+  const adapter = createFirecrawlAdapter({
+    client: {
+      async createBrowserSession() {
+        controller.abort();
+        return { id: "fc_cleanup_owned" };
+      },
+      async executeBrowserSession() {
+        throw new Error("execute should not run");
+      },
+      async deleteBrowserSession(id) {
+        deleteCalls += 1;
+        assert.equal(id, "fc_cleanup_owned");
+        if (deleteCalls === 1) throw new Error("PRIVATE_DELETE_TOKEN");
+        return {};
+      },
+    },
+  });
+  const context = createOperationRuntimeContext(
+    createStartRuntimeContext({ idFactory: ids() }, { session_id: "bsn_cleanup_owned" }),
+    { signal: controller.signal },
+  );
+
+  const started = await adapter.start_session({}, context);
+
+  assert.equal(started.ok, false);
+  assert.equal(started.label, LABEL.CLEANUP_FAILED);
+  assert.equal(started.session_id, "bsn_cleanup_owned");
+  assert.equal(JSON.stringify(started).includes("PRIVATE_DELETE_TOKEN"), false);
+
+  const gated = await adapter.run_command({
+    session_id: started.session_id,
+    command: ["snapshot"],
+  });
+  assert.equal(gated.label, LABEL.SESSION_EXPIRED);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id });
+  assert.equal(stopped.ok, true);
+  assert.equal(deleteCalls, 2, "stop retries the retained provider delete handle");
+});
+
+test("strict final tracing cannot hide a Firecrawl failed-start cleanup handle", async () => {
+  const controller = new AbortController();
+  let deleteCalls = 0;
+  const browsey = createBrowsey({
+    adapter: createFirecrawlAdapter({
+      client: {
+        async createBrowserSession() {
+          controller.abort();
+          return { id: "fc_strict_cleanup" };
+        },
+        async executeBrowserSession() {
+          throw new Error("execute should not run");
+        },
+        async deleteBrowserSession(id) {
+          deleteCalls += 1;
+          assert.equal(id, "fc_strict_cleanup");
+          if (deleteCalls === 1) throw new Error("PRIVATE_STRICT_DELETE_TOKEN");
+          return {};
+        },
+      },
+    }),
+  });
+
+  const started = await browsey.start_session({}, {
+    ...strictAlwaysRejectingTraceContext(),
+    signal: controller.signal,
+  });
+
+  assert.equal(started.ok, false);
+  assert.equal(started.label, LABEL.CLEANUP_FAILED);
+  assert.equal(JSON.stringify(started).includes("PRIVATE_STRICT_DELETE_TOKEN"), false);
+  const stopped = await browsey.stop_session(
+    { session_id: started.session_id },
+    { trace: false },
+  );
+  assert.equal(stopped.ok, true);
+  assert.equal(deleteCalls, 2);
+});
+
+test("Firecrawl forwards operation cancellation to browser execution", async () => {
+  const controller = new AbortController();
+  let executeInput;
+  const adapter = createFirecrawlAdapter({
+    client: {
+      async createBrowserSession() {
+        return { id: "fc_active" };
+      },
+      async executeBrowserSession(_id, input) {
+        executeInput = input;
+        return { success: true, stdout: "", stderr: "", exitCode: 0 };
+      },
+      async deleteBrowserSession() {
+        return {};
+      },
+    },
+  });
+  const started = await adapter.start_session({}, createStartRuntimeContext(
+    { idFactory: ids() },
+    { session_id: "bsn_active" },
+  ));
+  const context = createOperationRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+  });
+
+  await adapter.run_command({
+    session_id: started.session_id,
+    command: ["click", "@e1"],
+  }, context);
+
+  assert.equal(executeInput.signal, controller.signal);
 });
 
 test("strict start-trace rejection returns owned lifecycle for cleanup", async () => {
@@ -821,6 +969,37 @@ test("run_command passes the raw agent-browser command string through to execute
   assertNoProviderSecrets(receipt);
 });
 
+test("public value-bearing command receipts never echo submitted values", async () => {
+  const secret = "ARBITRARY-PASSWORD-9xQ";
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    createJsonResponse(200, {
+      stdout: `provider echoed ${secret}`,
+      stderr: `provider rejected ${secret}`,
+      result: { submitted: secret },
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["fill", "@e1", secret],
+  });
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(receipt.output, {
+    stdout: `[command-output:${`provider echoed ${secret}`.length}]`,
+    stderr: `[command-error-output:${`provider rejected ${secret}`.length}]`,
+    result: null,
+    exit_code: 0,
+    killed: false,
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+});
+
 test("run_command open updates current_url to the parsed URL argument", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
@@ -843,7 +1022,7 @@ test("run_command open updates current_url to the parsed URL argument", async ()
   assertNoProviderSecrets(receipt);
 });
 
-test("run_command open leaves current_url unchanged when the URL cannot be parsed", async () => {
+test("run_command rejects a missing open URL before provider execution", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
     createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
@@ -856,8 +1035,10 @@ test("run_command open leaves current_url unchanged when the URL cannot be parse
     command: ["open"],
   });
 
-  assert.equal(receipt.ok, true);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.COMMAND_REJECTED);
   assert.equal(receipt.current_url, null);
+  assert.equal(fetch.calls.length, 1);
   assertNoProviderSecrets(receipt);
 });
 
@@ -1489,8 +1670,8 @@ test("run_command treats Firecrawl success false as failure without changing cur
   assert.equal(receipt.label, LABEL.ACTION_FAILED);
   assert.equal(receipt.current_url, null);
   assert.deepEqual(receipt.output, {
-    stdout: "failed in [redacted-provider-value]",
-    stderr: "cdp was [redacted-provider-value]",
+    stdout: "[command-output:35]",
+    stderr: "[command-error-output:33]",
     result: null,
     exit_code: 0,
     killed: false,
@@ -1533,11 +1714,11 @@ test("run_command returns session_expired for unknown or stopped sessions withou
 
   const stopped = await adapter.run_command({
     session_id: start.session_id,
-    command: ["snapshot"],
+    command: ["click", "@e1"],
   });
   const unknown = await adapter.run_command({
     session_id: "bsn_missing",
-    command: ["snapshot"],
+    command: ["click", "@e1"],
   });
 
   assert.equal(fetch.calls.length, 2);

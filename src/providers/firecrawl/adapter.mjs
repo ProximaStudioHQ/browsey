@@ -14,6 +14,7 @@ import { createSessionId } from "../../core/ids.mjs";
 import { redactPublicUrl } from "../../core/evidence.mjs";
 import {
   createProviderContext,
+  getOperationRuntimeContext,
   getStartRuntimeContext,
   getStopRuntimeContext,
 } from "../../core/provider-context.mjs";
@@ -23,7 +24,10 @@ import {
   summarizeCommandForTrace,
 } from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
-import { denyFilterCommand } from "../../core/commands.mjs";
+import {
+  denyFilterCommand,
+  summarizePublicCommandOutput,
+} from "../../core/commands.mjs";
 import { createFirecrawlClient } from "./client.mjs";
 import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
 import {
@@ -104,16 +108,44 @@ export class FirecrawlAdapter {
     });
 
     let providerSession;
+    let ownedSession;
     try {
-      const raw = await this.#client.createBrowserSession(input);
+      assertOperationActive(context);
+      const raw = await this.#client.createBrowserSession({
+        ...input,
+        ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
+      });
       providerSession = normalizeStartedSession(raw);
+      const sessionId = getStartRuntimeContext(context)?.session_id ??
+        createSessionId(context.idFactory);
+      ownedSession = {
+        ...providerSession,
+        session_id: sessionId,
+        current_url: null,
+        lifecycle: LIFECYCLE.ACTIVE,
+      };
+      // Ownership is committed before checking cancellation. A provider may
+      // finish acquisition at the same instant the caller disconnects.
+      this.#sessions.set(sessionId, ownedSession);
+      assertOperationActive(context);
     } catch (error) {
+      const cleanupConfirmed = ownedSession
+        ? await this.#cleanupFailedStart(ownedSession, input.timeout_ms, context)
+        : true;
+      if (!cleanupConfirmed) {
+        await recordProviderErrorAncillary(context, "start_session", providerSummary, error);
+        return startCleanupFailedReceipt(ownedSession, normalizeFirecrawlError(error).label, context);
+      }
       await recordProviderError(context, "start_session", providerSummary, error);
-      return providerErrorReceipt("start_session", error, {}, context);
+      return providerErrorReceipt(
+        "start_session",
+        error,
+        ownedSession ? { session_id: ownedSession.session_id } : {},
+        context,
+      );
     }
 
-    const sessionId = getStartRuntimeContext(context)?.session_id ??
-      createSessionId(context.idFactory);
+    const sessionId = ownedSession.session_id;
     const publicSession = createSession({
       session_id: sessionId,
       provider: this.name,
@@ -122,13 +154,6 @@ export class FirecrawlAdapter {
         providerSession.interactiveLiveViewUrl ?? providerSession.liveViewUrl ?? null,
       ),
       capabilities: this.capabilities(),
-    });
-
-    this.#sessions.set(sessionId, {
-      ...providerSession,
-      session_id: sessionId,
-      current_url: null,
-      lifecycle: LIFECYCLE.ACTIVE,
     });
 
     try {
@@ -151,6 +176,34 @@ export class FirecrawlAdapter {
       },
       context,
     );
+  }
+
+  async #cleanupFailedStart(session, timeoutMs, context) {
+    try {
+      await this.#client.deleteBrowserSession(session.id, { timeout_ms: timeoutMs });
+      session.lifecycle = LIFECYCLE.STOPPED;
+      this.#sessions.delete(session.session_id);
+      return true;
+    } catch (error) {
+      const normalized = normalizeSessionProviderError(session, error);
+      if (normalized.label === LABEL.SESSION_EXPIRED) {
+        this.#sessions.delete(session.session_id);
+        return true;
+      }
+      session.lifecycle = LIFECYCLE.CLEANUP_FAILED;
+      await recordProviderErrorAncillary(
+        context,
+        "start_session_cleanup",
+        createProviderSummary({
+          provider_operation: "browser.delete",
+          method: "DELETE",
+          session_id: session.session_id,
+          request: timeoutRequestSummary({ timeout_ms: timeoutMs }),
+        }),
+        error,
+      );
+      return false;
+    }
   }
 
   async stop_session(input = {}, context = {}) {
@@ -226,7 +279,8 @@ export class FirecrawlAdapter {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
-    const denied = denyFilterCommand(input.command);
+    const internalAction = getInternalActionContext(context);
+    const denied = internalAction ? { ok: true } : denyFilterCommand(input.command);
     if (!denied.ok) {
       return createCommandRejectedReceipt(
         "run_command",
@@ -237,7 +291,6 @@ export class FirecrawlAdapter {
     }
 
     const command = buildExecuteCode(input.command);
-    const internalAction = getInternalActionContext(context);
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.execute",
@@ -270,11 +323,14 @@ export class FirecrawlAdapter {
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: command.code,
         timeout_ms: input.timeout_ms,
+        ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
       });
       const output = normalizeExecuteOutput(raw, session);
       let receiptOutput = command.evidence_kind === "screenshot"
         ? summarizeScreenshotExecuteOutput(output)
-        : output;
+        : internalAction
+          ? output
+          : summarizePublicCommandOutput(input.command, output);
       if (internalAction?.mode === "dispatch") {
         receiptOutput = scrubInternalActionValue(receiptOutput, context);
       }
@@ -424,6 +480,7 @@ export class FirecrawlAdapter {
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: PAGE_MAP_SNAPSHOT_COMMAND,
         timeout_ms: options.timeout_ms,
+        ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
       });
       const output = normalizeExecuteOutput(raw, session);
       const failed =
@@ -557,6 +614,7 @@ async function observePostconditionState(client, session, input, context) {
     const raw = await client.executeBrowserSession(session.id, {
       code: PAGE_MAP_SNAPSHOT_COMMAND,
       timeout_ms: input.timeout_ms,
+      ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
     });
     const output = normalizeExecuteOutput(raw, session);
     const failed =
@@ -640,6 +698,7 @@ async function observeActionState(client, session, input, context) {
     const raw = await client.executeBrowserSession(session.id, {
       code: ACTION_OBSERVATION_SNAPSHOT_COMMAND,
       timeout_ms: input.timeout_ms,
+      ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
     });
     const output = normalizeExecuteOutput(raw, session);
     const failed =
@@ -718,6 +777,18 @@ async function recordPostconditionTrace(context, operation, postcondition, resul
 
 function needsPostconditionObservation(kind) {
   return !["none", "url_contains", "url_changed"].includes(kind);
+}
+
+function operationSignal(context) {
+  return getOperationRuntimeContext(context)?.signal ?? null;
+}
+
+function assertOperationActive(context) {
+  if (operationSignal(context)?.aborted) {
+    const error = new Error("Browsey operation was aborted.");
+    error.name = "AbortError";
+    throw error;
+  }
 }
 
 function postconditionFailedReceipt(operation, session, output, postcondition, context) {
@@ -804,6 +875,14 @@ async function recordProviderError(context, operation, summary, error) {
     ok: false,
     label: normalized.label,
   });
+}
+
+async function recordProviderErrorAncillary(context, operation, summary, error) {
+  try {
+    await recordProviderError(context, operation, summary, error);
+  } catch {
+    // Cleanup ownership and its retry handle outrank strict trace persistence.
+  }
 }
 
 async function safeRecordProviderTrace(context, fields) {
@@ -893,6 +972,21 @@ function timeoutReceipt(operation, sessionId, context) {
       session_id: sessionId,
       provider: PROVIDER,
       retry_hint: "Retry cleanup for this browser session.",
+    },
+    context,
+  );
+}
+
+function startCleanupFailedReceipt(session, startLabel, context) {
+  return createErrorReceipt(
+    "start_session",
+    LABEL.CLEANUP_FAILED,
+    "Browser session startup failed and cleanup was not confirmed.",
+    {
+      session_id: session.session_id,
+      provider: PROVIDER,
+      details: { start_label: startLabel },
+      retry_hint: "Retry stop_session with this session ID to finish cleanup.",
     },
     context,
   );

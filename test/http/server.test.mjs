@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { createBrowsey } from "../../src/browsey.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
-import { createHttpServer } from "../../src/http/server.mjs";
+import { createHttpServer, drainHttpServer } from "../../src/http/server.mjs";
 
 const API_KEY = "test-secret-key";
 
@@ -122,6 +122,33 @@ function request(server, { method = "GET", path = "/", headers = {}, body } = {}
   });
 }
 
+function openRequest(server, { method, path, headers = {}, body }) {
+  const { port } = server.address();
+  const payload = JSON.stringify(body ?? {});
+  const req = http.request({
+    host: "127.0.0.1",
+    port,
+    method,
+    path,
+    headers: {
+      ...headers,
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(payload),
+    },
+  });
+  req.on("error", () => {});
+  req.end(payload);
+  return req;
+}
+
+async function waitFor(check, message = "condition was not reached") {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(message);
+}
+
 const auth = (token = API_KEY) => ({ authorization: `Bearer ${token}` });
 
 // --- construction guards ----------------------------------------------------
@@ -192,6 +219,37 @@ test("GET /health returns ok + version", async () => {
   }
 });
 
+test("GET /health additively identifies a configured managed-runtime provider", async () => {
+  const server = await listen(createHttpServer({
+    client: createFakeClient(),
+    apiKey: API_KEY,
+    runtimeProvider: "local",
+    runtimeBuildIdentity: "sha256:test-build",
+    runtimeConfigurationIdentity: "sha256:test-configuration",
+    runtimeOwnerToken: "runtime-owner-test",
+    log: () => {},
+  }));
+  try {
+    const res = await request(server, { method: "GET", path: "/health", headers: auth() });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(typeof res.json.version, "string");
+    assert.equal(res.json.provider, "local");
+    assert.equal(res.json.build_identity, "sha256:test-build");
+    assert.equal(res.json.configuration_identity, "sha256:test-configuration");
+    assert.equal(res.json.owner_token, "runtime-owner-test");
+    assert.equal(res.json.active_session_count, 0);
+    assert.equal(res.json.active_operation_count, 0);
+
+    await request(server, { method: "POST", path: "/sessions", headers: auth(), body: {} });
+    const active = await request(server, { method: "GET", path: "/health", headers: auth() });
+    assert.equal(active.json.active_session_count, 1);
+    await request(server, { method: "DELETE", path: "/sessions/bsn_fake", headers: auth() });
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("GET /capabilities returns the client's capabilities", async () => {
   const server = await listen(createHttpServer({ client: createFakeClient(), apiKey: API_KEY, log: () => {} }));
   try {
@@ -239,6 +297,227 @@ test("start_session -> command -> stop happy path (path :id becomes session_id)"
     assert.equal(stopCall.input.session_id, sid);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("drainHttpServer stops only successfully started sessions and closes the listener", async () => {
+  let next = 0;
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      next += 1;
+      return next === 1
+        ? { ok: false, operation: "start_session", provider: "fake", session_id: "bsn_failed" }
+        : { ok: true, operation: "start_session", provider: "fake", session_id: "bsn_owned" };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+
+  await request(server, { method: "POST", path: "/sessions", headers: auth(), body: {} });
+  await request(server, { method: "POST", path: "/sessions", headers: auth(), body: {} });
+  const result = await drainHttpServer(server, { timeout_ms: 200, reason: "test_shutdown" });
+
+  assert.equal(result.ok, true);
+  assert.equal(server.listening, false);
+  const stops = client.calls.filter((call) => call.op === "stop_session");
+  assert.deepEqual(stops.map((call) => call.input.session_id), ["bsn_owned"]);
+  assert.equal(stops[0].input.reason, "test_shutdown");
+});
+
+test("client disconnect aborts its in-flight browser operation", async () => {
+  let commandSignal;
+  let commandSettled = false;
+  const client = createFakeClient({
+    async run_command(input, ctx) {
+      this.calls.push({ op: "run_command", input, ctx });
+      commandSignal = ctx.signal;
+      await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+      commandSettled = true;
+      return { ok: false, operation: "run_command", session_id: input.session_id };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+  await request(server, { method: "POST", path: "/sessions", headers: auth(), body: {} });
+
+  const req = openRequest(server, {
+    method: "POST",
+    path: "/sessions/bsn_fake/command",
+    headers: auth(),
+    body: { command: ["click", "@e1"] },
+  });
+  await waitFor(() => commandSignal);
+  req.destroy();
+  await waitFor(() => commandSettled);
+
+  assert.equal(commandSignal.aborted, true);
+  await drainHttpServer(server, { timeout_ms: 200 });
+});
+
+test("drain aborts a pending start before closing the listener", async () => {
+  let startSignal;
+  let startSettled = false;
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      startSignal = ctx.signal;
+      await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+      startSettled = true;
+      return { ok: false, operation: "start_session", provider: "fake" };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+
+  const pending = request(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await waitFor(() => startSignal);
+  const result = await drainHttpServer(server, { timeout_ms: 200 });
+  await pending;
+
+  assert.equal(startSignal.aborted, true);
+  assert.equal(startSettled, true);
+  assert.equal(result.ok, true);
+});
+
+test("a start that succeeds after drain cancellation is adopted and stopped once", async () => {
+  let startSignal;
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      startSignal = ctx.signal;
+      await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_late",
+      };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+
+  const pending = request(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await waitFor(() => startSignal);
+  const result = await drainHttpServer(server, { timeout_ms: 200 });
+  await pending;
+
+  const stops = client.calls.filter((call) => call.op === "stop_session");
+  assert.equal(result.ok, true);
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].input.session_id, "bsn_late");
+  assert.equal(stops[0].input.reason, "server_draining");
+});
+
+test("an explicit DELETE untracks the session so drain never stops it twice", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+
+  const started = await request(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await request(server, {
+    method: "DELETE",
+    path: `/sessions/${started.json.session_id}`,
+    headers: auth(),
+  });
+  const result = await drainHttpServer(server, { timeout_ms: 200 });
+
+  assert.equal(result.ok, true);
+  assert.equal(client.calls.filter((call) => call.op === "stop_session").length, 1);
+});
+
+test("authenticated session status and list are registry reads, not page observations", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+  try {
+    const started = await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {},
+    });
+    const status = await request(server, {
+      method: "GET",
+      path: `/sessions/${started.json.session_id}`,
+      headers: auth(),
+    });
+    const list = await request(server, {
+      method: "GET",
+      path: "/sessions",
+      headers: auth(),
+    });
+
+    assert.equal(status.status, 200);
+    assert.equal(status.json.session_id, started.json.session_id);
+    assert.equal(status.json.provider, "fake");
+    assert.equal(status.json.lifecycle_state, "active");
+    assert.equal(typeof status.json.created_at, "string");
+    assert.deepEqual(list.json, { ok: true, sessions: [status.json] });
+    assert.equal(client.calls.filter((call) => call.op === "page_map").length, 0);
+  } finally {
+    await drainHttpServer(server, { timeout_ms: 200 });
+  }
+});
+
+test("GET /sessions/:id returns a structured 404 for an unknown session", async () => {
+  const server = await listen(createHttpServer({
+    client: createFakeClient(),
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+  try {
+    const response = await request(server, {
+      method: "GET",
+      path: "/sessions/bsn_missing",
+      headers: auth(),
+    });
+    assert.equal(response.status, 404);
+    assert.equal(response.json.ok, false);
+    assert.equal(response.json.error.code, "session_not_found");
+  } finally {
+    await drainHttpServer(server, { timeout_ms: 200 });
   }
 });
 
@@ -432,7 +711,7 @@ test("404 on an unknown route", async () => {
 test("405 on a known path with the wrong method", async () => {
   const server = await listen(createHttpServer({ client: createFakeClient(), apiKey: API_KEY, log: () => {} }));
   try {
-    const res = await request(server, { method: "GET", path: "/sessions", headers: auth() });
+    const res = await request(server, { method: "PATCH", path: "/sessions", headers: auth() });
     assert.equal(res.status, 405);
     assert.equal(res.json.error.code, "method_not_allowed");
   } finally {

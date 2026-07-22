@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,12 +10,6 @@ import { readProfile } from "../../../src/core/profiles.mjs";
 
 // Opt-in: launches a REAL local agent-browser Chromium. Skipped in fast checks.
 const RUN_LIVE = process.env.BROWSEY_LOCAL_E2E === "1";
-// Cookies need a real host and localStorage a non-opaque origin; a `data:` page
-// has an opaque origin where NEITHER applies, so the live round-trip uses a real
-// https origin (same choice as live-smoke.test.mjs).
-const TARGET = process.env.BROWSEY_LOCAL_E2E_URL || "https://example.com/";
-const HOST = new URL(TARGET).hostname;
-
 function ids() {
   let n = 0;
   return () => `live-${++n}`;
@@ -30,31 +25,28 @@ test(
     const COOKIE_VALUE = `ck_roundtrip_${stamp}`;
     const LS_NAME = "browsey_live_ls";
     const LS_VALUE = `ls_roundtrip_${stamp}`;
+    const fixture = await startFixture({
+      cookieName: COOKIE_NAME,
+      cookieValue: COOKIE_VALUE,
+      storageName: LS_NAME,
+      storageValue: LS_VALUE,
+    });
+    let adapterA = null;
+    let adapterB = null;
+    let aId = null;
+    let bId = null;
 
     try {
-      // --- Session A: set values, capture on stop, persist profile ----------
-      const adapterA = createLocalAdapter();
+      // --- Session A: the app sets ordinary browser state; stop captures it --
+      adapterA = createLocalAdapter();
       const ctxA = { artifact_root: root, idFactory: ids() };
-      const a = await adapterA.start_session({ url: TARGET, profile_key: "live" }, ctxA);
+      const a = await adapterA.start_session({ url: fixture.seedUrl, profile_key: "live" }, ctxA);
       assert.equal(a.ok, true, `A start_session: ${JSON.stringify(a.error ?? a.label)}`);
-      const aId = a.session?.session_id ?? a.session_id;
-
-      const setCk = await adapterA.run_command(
-        {
-          session_id: aId,
-          command: ["cookies", "set", COOKIE_NAME, COOKIE_VALUE, "--domain", HOST, "--path", "/", "--sameSite", "Lax"],
-        },
-        ctxA,
-      );
-      assert.equal(setCk.ok, true, `A cookies set: ${JSON.stringify(setCk.error ?? setCk.label)}`);
-      const setLs = await adapterA.run_command(
-        { session_id: aId, command: ["storage", "local", "set", LS_NAME, LS_VALUE] },
-        ctxA,
-      );
-      assert.equal(setLs.ok, true, `A storage local set: ${JSON.stringify(setLs.error ?? setLs.label)}`);
+      aId = a.session?.session_id ?? a.session_id;
 
       const stopA = await adapterA.stop_session({ session_id: aId }, ctxA);
       assert.equal(stopA.ok, true, "A stop_session");
+      aId = null;
 
       // Capture proof: the profile persisted (=> ok && non-degenerate) and holds
       // the exact values we set on the live page.
@@ -75,30 +67,64 @@ test(
       );
 
       // --- Session B: reseed the persisted profile, read values back --------
-      const adapterB = createLocalAdapter();
+      adapterB = createLocalAdapter();
       const ctxB = { artifact_root: root, idFactory: ids() };
-      const b = await adapterB.start_session({ url: TARGET, profile_key: "live" }, ctxB);
+      const b = await adapterB.start_session({ url: fixture.readUrl, profile_key: "live" }, ctxB);
       assert.equal(b.ok, true, `B start_session: ${JSON.stringify(b.error ?? b.label)}`);
-      const bId = b.session?.session_id ?? b.session_id;
+      bId = b.session?.session_id ?? b.session_id;
 
-      const readCk = await adapterB.run_command({ session_id: bId, command: ["--json", "cookies", "get"] }, ctxB);
-      assert.equal(readCk.ok, true, `B cookies get: ${JSON.stringify(readCk.error ?? readCk.label)}`);
-      const readLs = await adapterB.run_command(
-        { session_id: bId, command: ["--json", "storage", "local", "get"] },
-        ctxB,
-      );
-      assert.equal(readLs.ok, true, `B storage local get: ${JSON.stringify(readLs.error ?? readLs.label)}`);
-
-      const ckBack = JSON.parse(readCk.output.stdout).data.cookies.find((c) => c.name === COOKIE_NAME);
-      const lsBack = JSON.parse(readLs.output.stdout).data.data[LS_NAME];
-      assert.ok(ckBack, `reseeded cookie read back on a fresh session: ${readCk.output.stdout}`);
-      assert.equal(ckBack.value, COOKIE_VALUE, "reseeded cookie value round-trips");
-      assert.equal(lsBack, LS_VALUE, "reseeded localStorage value round-trips");
-      t.diagnostic(`RESEED-READBACK cookie ${COOKIE_NAME}=${ckBack.value} localStorage ${LS_NAME}=${lsBack}`);
+      // Reseed happens after the initial open. Reload lets the fixture render
+      // what the application sees, without exposing cookie/storage admin verbs
+      // on Browsey's public command rail.
+      const reload = await adapterB.run_command({ session_id: bId, command: ["reload"] }, ctxB);
+      assert.equal(reload.ok, true, `B reload: ${JSON.stringify(reload.error ?? reload.label)}`);
+      const map = await adapterB.page_map({ session_id: bId }, ctxB);
+      assert.equal(map.ok, true, `B page_map: ${JSON.stringify(map.error ?? map.label)}`);
+      const visible = JSON.stringify(map.page_map);
+      assert.match(visible, new RegExp(COOKIE_VALUE), "reseeded cookie is visible to the app");
+      assert.match(visible, new RegExp(LS_VALUE), "reseeded localStorage is visible to the app");
+      t.diagnostic(`RESEED-READBACK cookie=${COOKIE_VALUE} localStorage=${LS_VALUE}`);
 
       await adapterB.stop_session({ session_id: bId }, ctxB);
+      bId = null;
     } finally {
+      if (aId) await adapterA.stop_session({ session_id: aId }, { artifact_root: root }).catch(() => {});
+      if (bId) await adapterB.stop_session({ session_id: bId }, { artifact_root: root }).catch(() => {});
+      await fixture.close();
       await rm(root, { recursive: true, force: true });
     }
   },
 );
+
+async function startFixture({ cookieName, cookieValue, storageName, storageValue }) {
+  const server = createServer((request, response) => {
+    const seed = request.url?.startsWith("/seed");
+    if (seed) {
+      response.setHeader("set-cookie", `${cookieName}=${cookieValue}; Path=/; SameSite=Lax`);
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(`<!doctype html><html><body>
+      <h1>${seed ? "Seeded" : "Profile readback"}</h1>
+      <p id="state"></p>
+      <script>
+        ${seed ? `localStorage.setItem(${JSON.stringify(storageName)}, ${JSON.stringify(storageValue)});` : ""}
+        document.getElementById("state").textContent =
+          "Cookie " + document.cookie + " Storage " + localStorage.getItem(${JSON.stringify(storageName)});
+      </script>
+    </body></html>`);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert(address && typeof address === "object");
+  const base = `http://127.0.0.1:${address.port}`;
+  return {
+    seedUrl: `${base}/seed`,
+    readUrl: `${base}/read`,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    }),
+  };
+}

@@ -1,4 +1,5 @@
 const PROVIDER_CONTEXT = Symbol("browsey.provider-context");
+const OPERATION_RUNTIME_CONTEXT = Symbol("browsey.operation-runtime-context");
 const START_RUNTIME_CONTEXT = Symbol("browsey.start-runtime-context");
 const STOP_RUNTIME_CONTEXT = Symbol("browsey.stop-runtime-context");
 
@@ -14,6 +15,33 @@ export function createProviderContext(context = {}, provider) {
 export function getProviderContext(context = {}) {
   const provider = readInternalRecord(context, PROVIDER_CONTEXT);
   return normalizeNonEmptyString(provider);
+}
+
+export function createOperationRuntimeContext(context = {}, { signal } = {}) {
+  if (!isAbortSignalLike(signal)) {
+    throw new TypeError("Browsey operation runtime is invalid.");
+  }
+
+  return writeInternalRecord(
+    context,
+    OPERATION_RUNTIME_CONTEXT,
+    Object.freeze({ signal }),
+  );
+}
+
+export function getOperationRuntimeContext(context = {}) {
+  const runtime = readInternalRecord(context, OPERATION_RUNTIME_CONTEXT);
+  if (!isExactObject(runtime, ["signal"]) || !isAbortSignalLike(runtime.signal)) {
+    return null;
+  }
+  return runtime;
+}
+
+export function withoutOperationRuntimeContext(context = {}) {
+  if (!isObjectLike(context)) return {};
+  const copy = { ...context };
+  delete copy[OPERATION_RUNTIME_CONTEXT];
+  return copy;
 }
 
 export function createStartRuntimeContext(context = {}, { session_id } = {}) {

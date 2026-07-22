@@ -1,14 +1,16 @@
 // Browsey HTTP service — a hand-rolled JSON router over a single BrowseyClient.
 //
-// `createHttpServer({ client, apiKey, brain?, insecure?, log? })` returns a
+// `createHttpServer({ client, apiKey, brain?, insecure?, log?, ...leases })` returns a
 // `node:http` server (no express/fastify — the repo keeps its dependency surface
-// minimal). Responses ARE the client's receipts, which are already boundary-
-// redacted by `enforceProviderReceiptBoundary`; this layer adds transport, auth,
-// and routing only.
+// minimal). Operation responses ARE the client's receipts, which are already
+// boundary-redacted by `enforceProviderReceiptBoundary`; lifecycle status comes
+// from the server's provider-neutral registry.
 //
 // Routes (all JSON):
 //   GET    /health                     -> { ok:true, version }
 //   GET    /capabilities               -> client.capabilities()
+//   GET    /sessions                   -> tracked session lifecycle snapshots
+//   GET    /sessions/:id               -> one tracked lifecycle snapshot
 //   POST   /sessions                   -> start_session (body is the input)
 //   POST   /sessions/:id/command       -> run_command  (body { command:[...] })
 //   POST   /sessions/:id/action        -> run_action   (body { action, postcondition? })
@@ -32,9 +34,30 @@ import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const VERSION = readPackageVersion();
+import {
+  createSessionLifecycle,
+  DEFAULT_DRAIN_TIMEOUT_MS,
+} from "./session-lifecycle.mjs";
 
-export function createHttpServer({ client, apiKey, brain, insecure = false, log } = {}) {
+const VERSION = readPackageVersion();
+const SERVER_LIFECYCLES = new WeakMap();
+
+export function createHttpServer({
+  client,
+  apiKey,
+  brain,
+  insecure = false,
+  log,
+  idleLeaseMs,
+  hardLeaseMs,
+  reapIntervalMs,
+  stopTimeoutMs,
+  drainTimeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
+  runtimeProvider,
+  runtimeBuildIdentity,
+  runtimeConfigurationIdentity,
+  runtimeOwnerToken,
+} = {}) {
   if (!client || typeof client.capabilities !== "function") {
     throw new Error("createHttpServer requires a { client } (a BrowseyClient).");
   }
@@ -49,9 +72,39 @@ export function createHttpServer({ client, apiKey, brain, insecure = false, log 
   // keyless-insecure mode, where there is nothing to compare against.
   const requireAuth = Boolean(apiKey);
   const logLine = typeof log === "function" ? log : (line) => process.stderr.write(`${line}\n`);
+  const health = {
+    ok: true,
+    version: VERSION,
+    ...(runtimeProvider === undefined ? {} : { provider: runtimeProvider }),
+    ...(runtimeBuildIdentity === undefined ? {} : { build_identity: runtimeBuildIdentity }),
+    ...(runtimeConfigurationIdentity === undefined
+      ? {}
+      : { configuration_identity: runtimeConfigurationIdentity }),
+    ...(runtimeOwnerToken === undefined ? {} : { owner_token: runtimeOwnerToken }),
+  };
+  const lifecycle = createSessionLifecycle({
+    client,
+    ...(idleLeaseMs === undefined ? {} : { idleLeaseMs }),
+    ...(hardLeaseMs === undefined ? {} : { hardLeaseMs }),
+    ...(reapIntervalMs === undefined ? {} : { reapIntervalMs }),
+    ...(stopTimeoutMs === undefined ? {} : { stopTimeoutMs }),
+  });
 
   const server = http.createServer((req, res) => {
-    handleRequest({ req, res, client, brain, apiKey, requireAuth, logLine }).catch((error) => {
+    const caller = requestAbortSignal(req, res);
+    lifecycle.runRequest((signal) =>
+      handleRequest({
+        req,
+        res,
+        client,
+        brain,
+        apiKey,
+        requireAuth,
+        logLine,
+        lifecycle,
+        signal,
+        health,
+      }), { signal: caller.signal }).catch((error) => {
       // Handlers are written not to throw; this is a last-resort guard so a
       // programming error becomes a clean 500 rather than a hung socket. The
       // error message is intentionally generic and never logged (it could echo
@@ -61,12 +114,54 @@ export function createHttpServer({ client, apiKey, brain, insecure = false, log 
       } else {
         res.end();
       }
-    });
+    }).finally(caller.clear);
+  });
+  SERVER_LIFECYCLES.set(server, {
+    lifecycle,
+    drainTimeoutMs,
+    drainPromise: null,
   });
   return server;
 }
 
-async function handleRequest({ req, res, client, brain, apiKey, requireAuth, logLine }) {
+/**
+ * Stop accepting requests, wait briefly for in-flight work, and release every
+ * session successfully created by this server through `client.stop_session`.
+ *
+ * The hook is provider-neutral, bounded, and idempotent. Other transports
+ * (including the planned local Unix-socket runtime) can reuse the underlying
+ * session lifecycle rather than inventing provider-specific shutdown logic.
+ */
+export function drainHttpServer(server, options = {}) {
+  const state = SERVER_LIFECYCLES.get(server);
+  if (!state) {
+    throw new TypeError("drainHttpServer requires a server created by createHttpServer.");
+  }
+  if (state.drainPromise) return state.drainPromise;
+
+  const timeoutMs = options.timeout_ms ?? state.drainTimeoutMs;
+  const reason = options.reason ?? "server_shutdown";
+  state.drainPromise = drainServerAndSessions({
+    server,
+    lifecycle: state.lifecycle,
+    timeoutMs,
+    reason,
+  });
+  return state.drainPromise;
+}
+
+async function handleRequest({
+  req,
+  res,
+  client,
+  brain,
+  apiKey,
+  requireAuth,
+  logLine,
+  lifecycle,
+  signal,
+  health,
+}) {
   const start = Date.now();
   const method = req.method ?? "GET";
   const pathname = safePathname(req.url);
@@ -86,7 +181,15 @@ async function handleRequest({ req, res, client, brain, apiKey, requireAuth, log
     if (!params) continue;
     pathMatched = true;
     if (route.method !== method) continue;
-    const { status, body } = await route.handler({ req, params, client, brain });
+    const { status, body } = await route.handler({
+      req,
+      params,
+      client,
+      brain,
+      lifecycle,
+      signal,
+      health,
+    });
     sendJson(res, status, body);
     finish(status);
     return;
@@ -106,6 +209,8 @@ async function handleRequest({ req, res, client, brain, apiKey, requireAuth, log
 const ROUTES = [
   { method: "GET", segments: ["health"], handler: handleHealth },
   { method: "GET", segments: ["capabilities"], handler: handleCapabilities },
+  { method: "GET", segments: ["sessions"], handler: handleListSessions },
+  { method: "GET", segments: ["sessions", ":id"], handler: handleSessionStatus },
   { method: "POST", segments: ["sessions"], handler: handleStartSession },
   { method: "POST", segments: ["sessions", ":id", "command"], handler: handleCommand },
   { method: "POST", segments: ["sessions", ":id", "action"], handler: handleAction },
@@ -114,60 +219,137 @@ const ROUTES = [
   { method: "DELETE", segments: ["sessions", ":id"], handler: handleStopSession },
 ];
 
-async function handleHealth() {
-  return { status: 200, body: { ok: true, version: VERSION } };
+async function handleHealth({ health, lifecycle }) {
+  if (health.provider === undefined) return { status: 200, body: health };
+  const status = lifecycle.runtimeHealthStatus();
+  return {
+    status: 200,
+    body: {
+      ...health,
+      active_session_count: status.active_session_count,
+      // The health request itself is included by the lifecycle wrapper.
+      active_operation_count: Math.max(0, status.active_request_count - 1),
+    },
+  };
 }
 
 async function handleCapabilities({ client }) {
   return { status: 200, body: client.capabilities() };
 }
 
-async function handleStartSession({ req, client }) {
-  const parsed = await parseJsonBody(req);
-  if (!parsed.ok) return parsed.error;
-  return { status: 200, body: await client.start_session(parsed.value, {}) };
+async function handleListSessions({ lifecycle }) {
+  return { status: 200, body: { ok: true, sessions: lifecycle.listSessionStatuses() } };
 }
 
-async function handleCommand({ req, params, client }) {
+async function handleSessionStatus({ params, lifecycle }) {
+  const status = lifecycle.getSessionStatus(params.id);
+  if (!status) {
+    return {
+      status: 404,
+      body: errorBody("session_not_found", "Session is not tracked by this Browsey server."),
+    };
+  }
+  return { status: 200, body: status };
+}
+
+async function handleStartSession({ req, client, lifecycle, signal }) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  const receipt = await client.start_session(parsed.value, { signal });
+  await lifecycle.trackStartedSession(receipt);
+  return { status: 200, body: receipt };
+}
+
+async function handleCommand({ req, params, client, lifecycle, signal }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
-    body: await client.run_command({ ...parsed.value, session_id: params.id }, {}),
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.run_command({ ...parsed.value, session_id: params.id }, { signal })),
   };
 }
 
-async function handleAction({ req, params, client }) {
+async function handleAction({ req, params, client, lifecycle, signal }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
-    body: await client.run_action({ ...parsed.value, session_id: params.id }, {}),
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.run_action({ ...parsed.value, session_id: params.id }, { signal })),
   };
 }
 
-async function handlePageMap({ req, params, client }) {
+async function handlePageMap({ req, params, client, lifecycle, signal }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
-    body: await client.page_map({ ...parsed.value, session_id: params.id }, {}),
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.page_map({ ...parsed.value, session_id: params.id }, { signal })),
   };
 }
 
-async function handlePrompt({ req, params, client, brain }) {
+async function handlePrompt({ req, params, client, brain, lifecycle, signal }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   // The server's configured brain is injected via the call context; run_prompt
   // returns a clean brain_required receipt when it is absent.
   return {
     status: 200,
-    body: await client.run_prompt({ ...parsed.value, session_id: params.id }, { brain }),
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.run_prompt({ ...parsed.value, session_id: params.id }, { brain, signal })),
   };
 }
 
-async function handleStopSession({ params, client }) {
-  return { status: 200, body: await client.stop_session({ session_id: params.id }, {}) };
+async function handleStopSession({ params, lifecycle }) {
+  return { status: 200, body: await lifecycle.stopSession(params.id) };
+}
+
+async function drainServerAndSessions({ server, lifecycle, timeoutMs, reason }) {
+  const closePromise = closeHttpServer(server);
+  const lifecyclePromise = lifecycle.drain({ timeout_ms: timeoutMs, reason });
+  let deadlineTimer;
+  const deadline = new Promise((resolve) => {
+    deadlineTimer = setTimeout(() => resolve("timeout"), timeoutMs);
+    deadlineTimer.unref?.();
+  });
+
+  const result = await lifecyclePromise;
+  server.closeIdleConnections?.();
+  const closeResult = await Promise.race([closePromise.then(() => "closed"), deadline]);
+  clearTimeout(deadlineTimer);
+  if (closeResult === "timeout") server.closeAllConnections?.();
+  return {
+    ...result,
+    ok: result.ok && closeResult === "closed",
+    timed_out: result.timed_out || closeResult === "timeout",
+    server_closed: closeResult === "closed",
+  };
+}
+
+function closeHttpServer(server) {
+  if (!server.listening) return Promise.resolve();
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+function requestAbortSignal(req, res) {
+  const controller = new AbortController();
+  const abort = () => controller.abort(new Error("HTTP caller disconnected."));
+  const abortOnPrematureClose = () => {
+    if (!res.writableEnded) abort();
+  };
+  req.once("aborted", abort);
+  res.once("close", abortOnPrematureClose);
+  return {
+    signal: controller.signal,
+    clear() {
+      req.removeListener("aborted", abort);
+      res.removeListener("close", abortOnPrematureClose);
+    },
+  };
 }
 
 // --- auth ------------------------------------------------------------------

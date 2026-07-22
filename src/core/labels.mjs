@@ -2,6 +2,7 @@ export const LABEL = Object.freeze({
   TASK_SUCCEEDED: "task_succeeded",
 
   PROVIDER_FAILED: "provider_failed",
+  CLEANUP_FAILED: "cleanup_failed",
   SESSION_EXPIRED: "session_expired",
   UNSUPPORTED_CAPABILITY: "unsupported_capability",
   RATE_LIMITED: "rate_limited",

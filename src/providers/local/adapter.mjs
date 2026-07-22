@@ -1,7 +1,10 @@
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
 import { LABEL } from "../../core/labels.mjs";
 import {
   redactEvidenceData,
   redactEvidenceString,
+  redactKnownValues,
   writeEvidenceArtifact,
 } from "../../core/evidence.mjs";
 import {
@@ -15,9 +18,11 @@ import { evaluatePostcondition } from "../../core/postconditions.mjs";
 import { createSession, snapshotNativeCapabilities } from "../../core/sessions.mjs";
 import {
   createProviderContext,
+  getOperationRuntimeContext,
   getProviderContext,
   getStartRuntimeContext,
   getStopRuntimeContext,
+  withoutOperationRuntimeContext,
 } from "../../core/provider-context.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId, createId } from "../../core/ids.mjs";
@@ -27,7 +32,11 @@ import {
   summarizeCommandForTrace,
 } from "../../core/traces.mjs";
 import { validatePageMapInput } from "../../core/validation.mjs";
-import { denyFilterCommand } from "../../core/commands.mjs";
+import {
+  denyFilterCommand,
+  publicCommandSensitiveValues,
+  summarizePublicCommandOutput,
+} from "../../core/commands.mjs";
 import {
   ACTION_OBSERVATION_MAX_ELEMENTS,
   ACTION_OBSERVATION_SNAPSHOT_COMMAND,
@@ -59,6 +68,11 @@ import {
 } from "../../actions/internal-context.mjs";
 
 const PROVIDER = "local";
+const require = createRequire(import.meta.url);
+const AGENT_BROWSER_BIN_DIRECTORY = join(
+  dirname(dirname(require.resolve("agent-browser/package.json"))),
+  ".bin",
+);
 
 const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
   schema_version: 1,
@@ -172,11 +186,26 @@ export class LocalAdapter {
       observer_marker: null,
       console_tail: null,
       page_error_tail: null,
+      pending_evidence_values: new Set(),
     };
-    this.#sessions.set(sessionId, session);
     let browserTouched = false;
 
+    if (this.#resolveBrowserEnvironment) {
+      try {
+        assertOperationActive(context);
+        await this.#resolvedBrowserRuntime();
+      } catch (error) {
+        // Discovery/configuration failure happens before a local browser or
+        // tracked session exists, so the caller never inherits cleanup duty.
+        this.#browserEnvironment = null;
+        await recordProviderError(context, "start_session", error);
+        return providerErrorReceipt("start_session", {}, context);
+      }
+    }
+    this.#sessions.set(sessionId, session);
+
     try {
+      assertOperationActive(context);
       // Remote runtimes provision + `connect` to their CDP URL before any
       // command runs; the local default has no hook and self-launches on `open`.
       // runCommand accepts a `trace` override so secret-bearing commands (a
@@ -184,9 +213,11 @@ export class LocalAdapter {
       if (this.#lifecycle?.onAcquire) {
         await this.#lifecycle.onAcquire({
           session,
+          signal: getOperationRuntimeContext(context)?.signal,
           runCommand: (code, opts = {}) =>
             this.#execRaw(session, code, input.timeout_ms, context, opts.trace ?? code),
         });
+        assertOperationActive(context);
       }
 
       // Session state comes from EITHER a persisted profile_key OR an injected
@@ -198,6 +229,7 @@ export class LocalAdapter {
         : input.storage_state
           ? await readStorageStateFile(input.storage_state)
           : null;
+      assertOperationActive(context);
 
       // Navigate first: agent-browser self-launches its Chromium on `open`, so
       // the browser does not exist before it. Apply viewport afterwards.
@@ -212,8 +244,15 @@ export class LocalAdapter {
         );
         if (!opened.ok) {
           const receipt = navigationFailedReceipt("start_session", session, opened, context);
-          await this.#cleanupFailedStart(session, input.timeout_ms, context, browserTouched);
-          return receipt;
+          const cleanupConfirmed = await this.#cleanupFailedStart(
+            session,
+            input.timeout_ms,
+            context,
+            browserTouched,
+          );
+          return cleanupConfirmed
+            ? receipt
+            : startCleanupFailedReceipt(session, receipt.label, context);
         }
       }
 
@@ -221,6 +260,8 @@ export class LocalAdapter {
         browserTouched = true;
         await this.#exec(session, viewportCommand(input.viewport), input.timeout_ms, context);
       }
+
+      assertOperationActive(context);
 
       const publicSession = createSession({
         session_id: sessionId,
@@ -242,9 +283,18 @@ export class LocalAdapter {
         context,
       );
     } catch (error) {
-      await this.#cleanupFailedStart(session, input.timeout_ms, context, browserTouched);
-      await recordProviderError(context, "start_session", error);
-      return providerErrorReceipt("start_session", { session_id: sessionId }, context);
+      const cleanupConfirmed = await this.#cleanupFailedStart(
+        session,
+        input.timeout_ms,
+        context,
+        browserTouched,
+      );
+      if (cleanupConfirmed) {
+        await recordProviderError(context, "start_session", error);
+        return providerErrorReceipt("start_session", { session_id: sessionId }, context);
+      }
+      await recordProviderErrorAncillary(context, "start_session", error);
+      return startCleanupFailedReceipt(session, LABEL.PROVIDER_FAILED, context);
     }
   }
 
@@ -363,7 +413,8 @@ export class LocalAdapter {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
-    const denied = denyFilterCommand(input.command);
+    const internalAction = getInternalActionContext(context);
+    const denied = internalAction ? { ok: true } : denyFilterCommand(input.command);
     if (!denied.ok) {
       return createCommandRejectedReceipt(
         "run_command",
@@ -374,8 +425,13 @@ export class LocalAdapter {
     }
 
     const command = buildExecuteCode(input.command);
-    const internalAction = getInternalActionContext(context);
     const suppressRawEvidence = internalAction?.suppress_raw_evidence === true;
+    const commandSensitiveValues = internalAction
+      ? []
+      : publicCommandSensitiveValues(input.command);
+    for (const value of commandSensitiveValues) {
+      session.pending_evidence_values.add(value);
+    }
 
     try {
       let beforeState = { url: session.current_url };
@@ -401,7 +457,9 @@ export class LocalAdapter {
       let receiptOutput =
         command.evidence_kind === "screenshot"
           ? summarizeScreenshotExecuteOutput(output)
-          : output;
+          : internalAction
+            ? output
+            : summarizePublicCommandOutput(input.command, output);
       if (internalAction?.mode === "dispatch") {
         receiptOutput = scrubInternalActionValue(receiptOutput, context);
       }
@@ -449,12 +507,19 @@ export class LocalAdapter {
         // unrecordable with an eval-injected observer). On every other step the
         // observer was primed before the command ran — the window is full.
         const captureWindow = command.verb === "open" ? "post-load" : "full";
-        const consoleEvidence = await this.#captureConsoleEvidence(session, input.timeout_ms, context);
+        const pendingEvidenceValues = [...session.pending_evidence_values];
+        const consoleEvidence = await this.#captureConsoleEvidence(
+          session,
+          input.timeout_ms,
+          context,
+          pendingEvidenceValues,
+        );
         const networkEvidence = await this.#captureNetworkEvidence(
           session,
           input.timeout_ms,
           context,
           captureWindow,
+          pendingEvidenceValues,
         );
         evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
 
@@ -607,22 +672,53 @@ export class LocalAdapter {
   // --- internal transport -------------------------------------------------
 
   async #cleanupFailedStart(session, timeoutMs, context, browserTouched) {
-    if (browserTouched) {
+    const cleanupContext = withoutOperationRuntimeContext(context);
+    if (!browserTouched) {
+      session.cleanup.close_confirmed = true;
+    } else if (!session.cleanup.close_confirmed) {
       try {
-        await this.#exec(session, ["close"], timeoutMs, context);
-      } catch {
-        // Best-effort cleanup must preserve the original startup failure.
+        const closed = await this.#exec(
+          session,
+          ["close"],
+          timeoutMs,
+          cleanupContext,
+          undefined,
+          {
+            onTransportSettled(output) {
+              if (output.exit_code === 0 && !output.killed) {
+                session.cleanup.close_confirmed = true;
+              }
+            },
+            traceAncillary: true,
+          },
+        );
+        if (closed.exit_code !== 0 || closed.killed) {
+          throw new Error("Browser runtime close was not confirmed.");
+        }
+      } catch (error) {
+        await recordProviderErrorAncillary(cleanupContext, "start_session_cleanup", error);
       }
     }
-    if (this.#lifecycle?.onRelease) {
+    if (
+      session.cleanup.close_confirmed &&
+      this.#lifecycle?.onRelease &&
+      !session.cleanup.release_confirmed
+    ) {
       try {
         await this.#lifecycle.onRelease({ session, timeout_ms: timeoutMs });
-      } catch {
-        // Remote sessions also expire server-side; preserve the startup failure.
+        session.cleanup.release_confirmed = true;
+      } catch (error) {
+        await recordProviderErrorAncillary(cleanupContext, "start_session_cleanup", error);
       }
     }
-    session.lifecycle_state = "stopped";
-    this.#sessions.delete(session.session_id);
+    if (authoritativeCleanupConfirmed(session)) {
+      session.lifecycle_state = "stopped";
+      this.#sessions.delete(session.session_id);
+      if (this.#resolveBrowserEnvironment) this.#browserEnvironment = null;
+      return true;
+    }
+    session.lifecycle_state = "cleanup_failed";
+    return false;
   }
 
   // Run a public agent-browser argv command (built via the shared helper).
@@ -651,17 +747,18 @@ export class LocalAdapter {
     const { exec, trace } = this.#execDecorator
       ? this.#execDecorator(session, code, traceCommand)
       : { exec: code, trace: traceCommand };
-    const prefixed = `AGENT_BROWSER_SESSION_NAME=${shellQuote(session.session_name)} ${exec}`;
-    const stage = stopStageOptions(timeoutMs, context);
-    if (this.#resolveBrowserEnvironment && !this.#browserEnvironment) {
-      this.#browserEnvironment = Promise.resolve().then(this.#resolveBrowserEnvironment);
-    }
-    const runtime = this.#browserEnvironment ? await this.#browserEnvironment : null;
+    // Export rather than prefixing a single shell statement. Screenshot is a
+    // compound pipeline, and an assignment before its first `tmp=...` command
+    // would not reach the later agent-browser child process.
+    const prefixed = `export AGENT_BROWSER_SESSION=${shellQuote(session.session_name)}; ${exec}`;
+    const stage = operationStageOptions(timeoutMs, context);
+    const runtime = await this.#resolvedBrowserRuntime();
     const raw = await this.#runShell(prefixed, {
       timeout_ms: stage.timeout_ms,
       ...(stage.signal ? { signal: stage.signal } : {}),
-      ...(runtime?.env ? { env: runtime.env } : {}),
+      ...(runtime?.env ? { env: prependAgentBrowserBin(runtime.env) } : {}),
     });
+    assertOperationActive(context);
     const output = normalizeExecuteOutput(raw);
     execution.onTransportSettled?.(output);
     assertStopBudget(context);
@@ -671,6 +768,23 @@ export class LocalAdapter {
       await recordProviderCall(context, trace, output);
     }
     return output;
+  }
+
+  async #resolvedBrowserRuntime() {
+    if (!this.#resolveBrowserEnvironment) return null;
+    if (!this.#browserEnvironment) {
+      this.#browserEnvironment = Promise.resolve().then(this.#resolveBrowserEnvironment);
+    }
+    let runtime;
+    try {
+      runtime = await this.#browserEnvironment;
+    } catch {
+      throw new Error("Local browser environment discovery failed.");
+    }
+    if (runtime?.error) {
+      throw new Error("Configured local browser executable is unavailable.");
+    }
+    return runtime;
   }
 
   async #navigate(session, argv, timeoutMs, context, sessionState) {
@@ -731,7 +845,7 @@ export class LocalAdapter {
   // entry still present — a rotated-out tail means the true delta is
   // unknowable). Entries captured on an unwatched step are still reported as
   // best-effort facts, but can never produce a pass.
-  async #captureConsoleEvidence(session, timeoutMs, context) {
+  async #captureConsoleEvidence(session, timeoutMs, context, sensitiveValues = []) {
     const consoleOut = await this.#execRaw(session, CONSOLE_READ_COMMAND, timeoutMs, context);
     const errorsOut = await this.#execRaw(session, PAGE_ERRORS_READ_COMMAND, timeoutMs, context);
 
@@ -754,10 +868,10 @@ export class LocalAdapter {
 
     const watched = messages.ok && pageErrors.ok && messagesDelta.ok && errorsDelta.ok;
 
-    const entries = [
+    const entries = redactKnownValues([
       ...messagesDelta.entries.map(normalizeConsoleMessage),
       ...errorsDelta.entries.map(normalizePageError),
-    ];
+    ], sensitiveValues);
     const issues = entries.filter((entry) => ["error", "warn"].includes(entry.level));
 
     const consoleArtifact = await writeEvidenceArtifact(context, {
@@ -768,6 +882,14 @@ export class LocalAdapter {
       data: { console: entries, issues, watched },
       metadata: { provider: providerFromContext(context), source: CONSOLE_SOURCE },
     });
+
+    // Once both accumulating native buffers were read successfully, every
+    // entry that could contain an older submitted value has crossed this
+    // provenance-aware redaction pass. Failed reads keep the values pending so
+    // a later successful delta cannot disclose them.
+    if (messages.ok && pageErrors.ok) {
+      session.pending_evidence_values.clear();
+    }
 
     // Inline, capped, redacted summary on the receipt — see the note on
     // #captureNetworkEvidence; the same redaction contract applies.
@@ -789,7 +911,13 @@ export class LocalAdapter {
   // (the observer attaches after navigation completes, so load-time requests
   // are architecturally unrecordable), "full" when the observer was primed
   // before the command ran.
-  async #captureNetworkEvidence(session, timeoutMs, context, captureWindow) {
+  async #captureNetworkEvidence(
+    session,
+    timeoutMs,
+    context,
+    captureWindow,
+    sensitiveValues = [],
+  ) {
     const output = await this.#execRaw(
       session,
       `agent-browser eval ${shellQuote(buildObserverReadbackSource())}`,
@@ -804,14 +932,18 @@ export class LocalAdapter {
     // Local has no provider cdp/live-view origin to scrub (unlike Firecrawl's
     // cdpUrl), so the origins list is empty by design; the call documents that
     // the same shaping path can scrub remote origins when wired to CDP later.
-    const network = scrubNetworkOrigins(report.network, []);
+    const network = redactKnownValues(
+      scrubNetworkOrigins(report.network, []),
+      sensitiveValues,
+    );
+    const failingNetwork = redactKnownValues(report.failingNetwork, sensitiveValues);
 
     const networkArtifact = await writeEvidenceArtifact(context, {
       kind: "network_log",
       name: "network_log",
       session_id: session.session_id,
       content_type: "application/json",
-      data: { network, failing: report.failingNetwork, watched, capture_window: captureWindow },
+      data: { network, failing: failingNetwork, watched, capture_window: captureWindow },
       metadata: { provider: providerFromContext(context), source: OBSERVER_GLOBAL_KEY },
     });
 
@@ -827,7 +959,7 @@ export class LocalAdapter {
     return {
       network_log: networkArtifact,
       network: {
-        ...summarizeNetworkEvidence(network, report.failingNetwork),
+        ...summarizeNetworkEvidence(network, failingNetwork),
         watched,
         capture_window: captureWindow,
       },
@@ -1013,6 +1145,17 @@ export class LocalAdapter {
       state,
     };
   }
+}
+
+function prependAgentBrowserBin(env) {
+  const currentPath = typeof env.PATH === "string" ? env.PATH : "";
+  const fallbackEntries = currentPath
+    .split(delimiter)
+    .filter((entry) => entry !== "" && entry !== AGENT_BROWSER_BIN_DIRECTORY);
+  return {
+    ...env,
+    PATH: [AGENT_BROWSER_BIN_DIRECTORY, ...fallbackEntries].join(delimiter),
+  };
 }
 
 function viewportCommand(viewport) {
@@ -1383,6 +1526,22 @@ function navigationFailedReceipt(operation, session, opened, context) {
   );
 }
 
+function startCleanupFailedReceipt(session, startLabel, context) {
+  return createErrorReceipt(
+    "start_session",
+    LABEL.CLEANUP_FAILED,
+    "Browser session startup failed and cleanup was not confirmed.",
+    {
+      session_id: session.session_id,
+      provider: providerFromContext(context),
+      current_url: session.current_url,
+      details: { start_label: startLabel },
+      retry_hint: "Retry stop_session with this session ID to finish cleanup.",
+    },
+    context,
+  );
+}
+
 function providerErrorReceipt(operation, options, context) {
   return createErrorReceipt(
     operation,
@@ -1488,6 +1647,25 @@ function stopStageOptions(timeoutMs, context) {
   return { timeout_ms: bounded, signal: runtime.signal };
 }
 
+function operationStageOptions(timeoutMs, context) {
+  if (getStopRuntimeContext(context)) {
+    return stopStageOptions(timeoutMs, context);
+  }
+  const runtime = getOperationRuntimeContext(context);
+  if (runtime?.signal.aborted) throw new OperationInterruptedError();
+  return {
+    timeout_ms: timeoutMs,
+    signal: runtime?.signal ?? null,
+  };
+}
+
+function assertOperationActive(context) {
+  if (getStopRuntimeContext(context)) return;
+  if (getOperationRuntimeContext(context)?.signal.aborted) {
+    throw new OperationInterruptedError();
+  }
+}
+
 function assertStopBudget(context) {
   const runtime = getStopRuntimeContext(context);
   if (!runtime) return;
@@ -1519,5 +1697,12 @@ class StopInterruptedError extends Error {
   constructor() {
     super("Browser provider cleanup was interrupted.");
     this.name = "StopInterruptedError";
+  }
+}
+
+class OperationInterruptedError extends Error {
+  constructor() {
+    super("Browsey operation was aborted.");
+    this.name = "OperationInterruptedError";
   }
 }

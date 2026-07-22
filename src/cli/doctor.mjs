@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { resolveLocalBrowserEnvironment } from "../providers/local/browser-runtime.mjs";
+import { browseyVersion, supportedAgentBrowserVersion } from "./version.mjs";
 
 const PROBE_TIMEOUT_MS = 20000;
 const DIAGNOSTIC_LIMIT = 2000;
@@ -15,7 +16,11 @@ export async function runDoctorCli(deps = {}) {
   const resolveEnvironment = deps.resolveEnvironment ?? resolveLocalBrowserEnvironment;
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
+  const versionValue = deps.browseyVersion ?? browseyVersion();
+  const expectedAgentBrowserVersion = deps.agentBrowserVersion ?? supportedAgentBrowserVersion();
+  const browseyPath = deps.browseyPath ?? process.env.BROWSEY_CLI_PATH ?? process.argv[1];
 
+  stdout(`browsey:       ${versionValue} (${browseyPath})\n`);
   stdout(`node:          ${process.version}\n`);
 
   const version = await run("agent-browser", ["--version"], {
@@ -24,10 +29,20 @@ export async function runDoctorCli(deps = {}) {
   });
   if (version.exit_code !== 0) {
     stderr("agent-browser: NOT FOUND or not runnable on PATH\n");
-    stderr("Install it with: npm i -g agent-browser\n");
+    stderr("Reinstall Browsey dependencies with: npm install\n");
     return 1;
   }
-  stdout(`agent-browser: ${firstLine(version.stdout || version.stderr)}\n`);
+  const versionLine = firstLine(version.stdout || version.stderr);
+  stdout(`agent-browser: ${versionLine}\n`);
+  const actualAgentBrowserVersion = extractVersion(versionLine);
+  if (actualAgentBrowserVersion !== expectedAgentBrowserVersion) {
+    stderr(
+      `agent-browser: version mismatch (found ${actualAgentBrowserVersion ?? "unknown"}; ` +
+      `expected ${expectedAgentBrowserVersion})\n`,
+    );
+    stderr("Reinstall Browsey dependencies with: npm install\n");
+    return 1;
+  }
 
   const runtime = await resolveEnvironment({ env: process.env });
   if (runtime.error) {
@@ -89,7 +104,7 @@ function browserInstallHint(platform, arch) {
   if (platform === "linux" && arch === "arm64") {
     return "Install an ARM64 browser with `npx playwright-core install chromium`; Browsey will auto-detect it. You may also set AGENT_BROWSER_EXECUTABLE_PATH explicitly.";
   }
-  return "Install a browser with `agent-browser install`, or set AGENT_BROWSER_EXECUTABLE_PATH to a runnable Chromium/Chrome binary.";
+  return "Install a browser with `npx agent-browser install`, or set AGENT_BROWSER_EXECUTABLE_PATH to a runnable Chromium/Chrome binary.";
 }
 
 function diagnostic(value) {
@@ -101,6 +116,10 @@ function diagnostic(value) {
 
 function firstLine(value) {
   return String(value ?? "").trim().split(/\r?\n/, 1)[0] || "unknown version";
+}
+
+function extractVersion(value) {
+  return /(?:^|\s|v)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\s|$)/.exec(String(value))?.[1] ?? null;
 }
 
 function isMainModule() {

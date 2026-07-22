@@ -194,6 +194,11 @@ export function summarizeCommandForTrace(command) {
     redactCommandTail(summary, 2);
   } else if (first === "keyboard" && ["type", "inserttext"].includes(second)) {
     redactCommandTail(summary, 2);
+  } else if (first === "find") {
+    // `find <locator> <value> <action> [text]`: the optional tail is a value
+    // for actions such as fill and must never enter traces, prompt history, or
+    // other public command summaries.
+    redactCommandTail(summary, 4);
   } else if (first === "cookies" && second === "set") {
     redactCommandTail(summary, 2);
   } else if (first === "storage" && ["local", "session"].includes(second)) {
@@ -202,11 +207,13 @@ export function summarizeCommandForTrace(command) {
   } else if (first === "set" && ["headers", "credentials"].includes(second)) {
     redactCommandTail(summary, 2);
   } else if (first === "wait") {
-    redactCommandOption(summary, command, ["--text", "-t", "--fn"]);
+    redactCommandOption(summary, command, ["--text", "-t", "--url", "--fn"]);
   }
 
   if (first === "open" && typeof command[1] === "string") {
     summary[1] = redactPublicUrl(command[1]);
+  } else if (first === "tab" && second === "new" && typeof command[2] === "string") {
+    summary[2] = redactPublicUrl(command[2]);
   }
   return summary;
 }

@@ -49,6 +49,18 @@ test("rendered-text wait arguments never enter command traces", () => {
     summarizeCommandForTrace(["wait", "--timeout", "0", "--fn", secret]),
     ["wait", "--timeout", "0", "--fn", "[redacted]"],
   );
+  assert.deepEqual(
+    summarizeCommandForTrace(["wait", "--url", `https://example.com/${secret}`]),
+    ["wait", "--url", "[redacted]"],
+  );
+});
+
+test("find fill text never enters a public-safe command summary", () => {
+  const secret = "SYNTHETIC_FIND_FILL_SECRET";
+  assert.deepEqual(
+    summarizeCommandForTrace(["find", "label", "Password", "fill", secret]),
+    ["find", "label", "Password", "fill", "[redacted]"],
+  );
 });
 
 test("run_action traces scrub known values across free text and preserve protocol identity", async () => {

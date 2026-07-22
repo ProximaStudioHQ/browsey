@@ -111,6 +111,44 @@ function failingSuite() {
   });
 }
 
+const COMMAND_EGRESS_CANARIES = Object.freeze([
+  "BROWSEY_CLI_FILL_CANARY",
+  "BROWSEY_CLI_TYPE_CANARY",
+  "BROWSEY_CLI_SELECT_CANARY",
+  "BROWSEY_CLI_KEYBOARD_CANARY",
+  "BROWSEY_CLI_FIND_FILL_CANARY",
+  "BROWSEY_CLI_URL_PASSWORD_CANARY",
+  "BROWSEY_CLI_URL_TOKEN_CANARY",
+  "BROWSEY_CLI_HEADER_CANARY",
+]);
+
+function credentialCommandSuite() {
+  return JSON.stringify({
+    suite: "credential-command-egress",
+    target: "https://example.test/",
+    steps: [
+      { run: ["fill", "@password", COMMAND_EGRESS_CANARIES[0]] },
+      { run: ["type", "@email", COMMAND_EGRESS_CANARIES[1]] },
+      { run: ["select", "@account", COMMAND_EGRESS_CANARIES[2]] },
+      { run: ["keyboard", "inserttext", COMMAND_EGRESS_CANARIES[3]] },
+      { run: ["find", "label", "Password", "fill", COMMAND_EGRESS_CANARIES[4]] },
+      {
+        run: [
+          "open",
+          `https://user:${COMMAND_EGRESS_CANARIES[5]}@example.test/private?token=${COMMAND_EGRESS_CANARIES[6]}`,
+        ],
+      },
+      {
+        run: [
+          "set",
+          "headers",
+          `{"Authorization":"Bearer ${COMMAND_EGRESS_CANARIES[7]}"}`,
+        ],
+      },
+    ],
+  });
+}
+
 test("verify CLI: passing suite -> exit 0 and a per-step summary mentioning each step", async () => {
   await withTempSuite(passingSuite(), async (file) => {
     const cap = createCapture();
@@ -159,6 +197,65 @@ test("verify CLI: failing step (non-ok command receipt) -> exit 1", async () => 
     });
     assert.equal(code, 1);
     assert.match(cap.outText(), /FAIL/);
+  });
+});
+
+test("verify CLI: human and JSON output recursively exclude every value-bearing command canary", async () => {
+  await withTempSuite(credentialCommandSuite(), async (file) => {
+    for (const mode of ["human", "json"]) {
+      const cap = createCapture();
+      const argv = mode === "json" ? [file, "--json"] : [file];
+      const code = await runVerifyCli(argv, {
+        createClient: () => createFakeClient(),
+        stdout: cap.stdout,
+        stderr: cap.stderr,
+      });
+
+      assert.equal(code, 0);
+      const output = `${cap.outText()}${cap.errText()}`;
+      for (const canary of COMMAND_EGRESS_CANARIES) {
+        assert.ok(!output.includes(canary), `${canary} absent from ${mode} output`);
+      }
+      assert.match(output, /\[redacted/);
+    }
+  });
+});
+
+test("verify CLI: unconfirmed cleanup fails the run and prints only compact redacted cleanup evidence", async () => {
+  await withTempSuite(passingSuite(), async (file) => {
+    const client = createFakeClient();
+    let stopAttempts = 0;
+    client.stop_session = async (input) => {
+      stopAttempts += 1;
+      return {
+        ok: false,
+        operation: "stop_session",
+        provider: "fake",
+        session_id: input.session_id,
+        label: LABEL.PROVIDER_FAILED,
+        trace_id: `trc_cli_cleanup_${stopAttempts}`,
+        retry_hint: "Retry stop_session with token=secret-query-value.",
+        error: {
+          label: LABEL.PROVIDER_FAILED,
+          message: "Cleanup failed for password=secret-password.",
+        },
+      };
+    };
+    const cap = createCapture();
+
+    const code = await runVerifyCli([file], {
+      createClient: () => client,
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 1);
+    assert.equal(stopAttempts, 2);
+    assert.match(cap.outText(), /cleanup failed \[provider_failed\] after 2 attempts/i);
+    assert.match(cap.outText(), /trc_cli_cleanup_2/);
+    assert.match(cap.outText(), /retry:/i);
+    assert.match(cap.outText(), /Overall: FAIL/);
+    assert.doesNotMatch(cap.outText(), /secret-password|secret-query-value/);
   });
 });
 

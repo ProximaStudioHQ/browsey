@@ -1,6 +1,7 @@
 import { isChallengeLabel, LABEL } from "../core/labels.mjs";
 import { createReceipt } from "../core/receipts.mjs";
 import { STATUS } from "../core/statuses.mjs";
+import { summarizeCommandForTrace } from "../core/traces.mjs";
 
 // Provider-agnostic run_prompt brain loop. It lives at the client layer and
 // drives the injected `client`'s traced `page_map` + `run_command` — it never
@@ -59,7 +60,10 @@ export async function runPromptLoop({ client, input, brain, trace = {} } = {}) {
     const state = {
       goal,
       page: page.page_map ?? null,
-      history: history.map((entry) => ({ ...entry })),
+      history: history.map((entry) => ({
+        ...entry,
+        command: [...entry.command],
+      })),
       step,
       max_steps: maxSteps,
     };
@@ -133,7 +137,7 @@ export async function runPromptLoop({ client, input, brain, trace = {} } = {}) {
     provider = provider ?? result?.provider ?? null;
     if (result?.current_url) currentUrl = result.current_url;
     history.push({
-      command: decision.command,
+      command: summarizeCommandForTrace(decision.command),
       label: result?.label ?? null,
       status: result?.status ?? null,
       current_url: result?.current_url ?? null,
@@ -209,7 +213,7 @@ function challengeReceipt(source, ctx, trace) {
 function buildSteps(history) {
   return history.map((entry, index) => ({
     step: index + 1,
-    command: entry.command,
+    command: [...entry.command],
     label: entry.label,
     status: entry.status,
     current_url: entry.current_url,
@@ -227,7 +231,7 @@ function gateCommand(command, allowedCommands) {
   if (allowedCommands && !allowedCommands.includes(command[0].toLowerCase())) {
     return {
       ok: false,
-      message: `Command verb is not allowed by allowed_commands: ${command[0]}`,
+      message: "Command verb is not allowed by allowed_commands.",
     };
   }
   return { ok: true };

@@ -21,6 +21,7 @@ test("exports normalized provider-neutral labels only", () => {
   assert.equal(LABEL.TASK_SUCCEEDED, "task_succeeded");
   assert.equal(LABEL.UNSUPPORTED_CAPABILITY, "unsupported_capability");
   assert.equal(LABEL.COMMAND_REJECTED, "command_rejected");
+  assert.equal(LABEL.CLEANUP_FAILED, "cleanup_failed");
   assert.equal(LABEL.CAPTCHA_REQUIRED, "captcha_required");
   assert.equal(isCoreLabel("provider_failed"), true);
   assert.equal(isCoreLabel("stack_blocked: runtime_failed"), false);

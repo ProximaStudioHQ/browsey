@@ -93,6 +93,38 @@ function callKinds(client) {
   return client.calls.map((c) => c[0]);
 }
 
+const COMMAND_SECRET_CASES = Object.freeze([
+  { canary: "BROWSEY_FILL_CANARY", command: ["fill", "@password", "BROWSEY_FILL_CANARY"] },
+  { canary: "BROWSEY_TYPE_CANARY", command: ["type", "@email", "BROWSEY_TYPE_CANARY"] },
+  { canary: "BROWSEY_SELECT_CANARY", command: ["select", "@account", "BROWSEY_SELECT_CANARY"] },
+  {
+    canary: "BROWSEY_KEYBOARD_CANARY",
+    command: ["keyboard", "inserttext", "BROWSEY_KEYBOARD_CANARY"],
+  },
+  {
+    canary: "BROWSEY_FIND_FILL_CANARY",
+    command: ["find", "label", "Password", "fill", "BROWSEY_FIND_FILL_CANARY"],
+  },
+  {
+    canary: "BROWSEY_URL_PASSWORD_CANARY",
+    command: [
+      "open",
+      "https://user:BROWSEY_URL_PASSWORD_CANARY@example.test/private?token=BROWSEY_URL_TOKEN_CANARY",
+    ],
+  },
+  {
+    canary: "BROWSEY_URL_TOKEN_CANARY",
+    command: [
+      "open",
+      "https://user:BROWSEY_URL_PASSWORD_CANARY@example.test/private?token=BROWSEY_URL_TOKEN_CANARY",
+    ],
+  },
+  {
+    canary: "BROWSEY_HEADER_CANARY",
+    command: ["set", "headers", '{"Authorization":"Bearer BROWSEY_HEADER_CANARY"}'],
+  },
+]);
+
 // --- ordering & lifecycle --------------------------------------------------
 
 test("runPlan starts a session, runs steps in order, then stops the session", async () => {
@@ -174,6 +206,158 @@ test("runPlan stops the session even if a step throws", async () => {
   const result = await runPlan(plan, { client });
   assert.equal(result.ok, false);
   assert.ok(callKinds(client).includes("stop_session"), "stop_session called after a throw");
+});
+
+test("runPlan executes raw argv but recursively excludes value-bearing argv from its public result", async () => {
+  const client = createFakeClient();
+  const executed = [];
+  client.run_command = async (input) => {
+    client.calls.push(["run_command", input.command]);
+    executed.push([...input.command]);
+    return {
+      ok: true,
+      operation: "run_command",
+      provider: "fake",
+      session_id: input.session_id,
+      current_url: "https://example.test/after",
+      label: LABEL.TASK_SUCCEEDED,
+      evidence: {
+        console: { entries: [], issues: [], watched: true },
+        network: { entries: [], failing: [], watched: true },
+      },
+    };
+  };
+  const commands = COMMAND_SECRET_CASES.map(({ command }) => command);
+  const plan = parseSuite({
+    suite: "public-command-summaries",
+    target: "https://example.test/",
+    steps: commands.map((command) => ({ run: command })),
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(executed, commands, "the provider still receives the exact raw argv");
+  const publicResult = JSON.stringify(result);
+  for (const { canary } of COMMAND_SECRET_CASES) {
+    assert.ok(!publicResult.includes(canary), `${canary} absent recursively from run result`);
+  }
+  assert.deepEqual(result.steps[0].command, ["fill", "@password", "[redacted]"]);
+  assert.deepEqual(result.steps[3].command, ["keyboard", "inserttext", "[redacted]"]);
+  assert.deepEqual(
+    result.steps[4].command,
+    ["find", "label", "Password", "fill", "[redacted]"],
+  );
+});
+
+test("runPlan retries one unconfirmed cleanup and remains green when the retry confirms it", async () => {
+  const client = createFakeClient();
+  let stopAttempts = 0;
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input.session_id]);
+    stopAttempts += 1;
+    if (stopAttempts === 1) {
+      return {
+        ok: false,
+        operation: "stop_session",
+        provider: "fake",
+        session_id: input.session_id,
+        label: LABEL.PROVIDER_FAILED,
+        trace_id: "trc_cleanup_first",
+        retry_hint: "Retry stop_session to finish cleanup.",
+        error: { label: LABEL.PROVIDER_FAILED, message: "Cleanup was not confirmed." },
+      };
+    }
+    return {
+      ok: true,
+      operation: "stop_session",
+      provider: "fake",
+      session_id: input.session_id,
+      label: LABEL.TASK_SUCCEEDED,
+      trace_id: "trc_cleanup_retry",
+    };
+  };
+  const plan = parseSuite({
+    suite: "cleanup-recovered",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(result.cleanup.attempts, 2);
+  assert.equal(result.cleanup.trace_id, "trc_cleanup_retry");
+  assert.equal(callKinds(client).filter((kind) => kind === "stop_session").length, 2);
+});
+
+test("runPlan fails a green run when cleanup stays unconfirmed after one retry", async () => {
+  const client = createFakeClient();
+  let stopAttempts = 0;
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input.session_id]);
+    stopAttempts += 1;
+    return {
+      ok: false,
+      operation: "stop_session",
+      provider: "fake",
+      session_id: input.session_id,
+      label: LABEL.PROVIDER_FAILED,
+      trace_id: `trc_cleanup_${stopAttempts}`,
+      retry_hint: "Reconnect, then retry stop_session.",
+      error: {
+        label: LABEL.PROVIDER_FAILED,
+        message: "Cleanup failed with password=do-not-print-this.",
+      },
+    };
+  };
+  const plan = parseSuite({
+    suite: "cleanup-failed",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.summary.cleanup_failed, true);
+  assert.deepEqual(result.cleanup, {
+    ok: false,
+    attempted: true,
+    attempts: 2,
+    label: LABEL.PROVIDER_FAILED,
+    trace_id: "trc_cleanup_2",
+    retry_hint: "Reconnect, then retry stop_session.",
+    error: "Cleanup failed with password=[redacted]",
+  });
+  assert.equal(callKinds(client).filter((kind) => kind === "stop_session").length, 2);
+});
+
+test("runPlan keeps the original driver failure primary when cleanup also fails", async () => {
+  const client = createFakeClient();
+  client.run_command = async (input) => {
+    client.calls.push(["run_command", input.command]);
+    throw new Error("primary browser failure");
+  };
+  client.stop_session = async (input) => {
+    client.calls.push(["stop_session", input.session_id]);
+    throw new Error("transport dumped password=cleanup-secret");
+  };
+  const plan = parseSuite({
+    suite: "work-and-cleanup-failed",
+    target: "http://localhost:3000",
+    steps: [{ open: "http://localhost:3000" }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.summary.driver_error, "primary browser failure");
+  assert.equal(result.cleanup.ok, false);
+  assert.equal(result.cleanup.attempts, 2);
+  assert.equal(result.cleanup.label, LABEL.PROVIDER_FAILED);
+  assert.doesNotMatch(JSON.stringify(result.cleanup), /cleanup-secret/);
 });
 
 test("runPlan returns ok:false and skips steps when start_session fails", async () => {
@@ -560,7 +744,7 @@ test("runPlan result has the documented structured shape", async () => {
   });
 
   const result = await runPlan(plan, { client });
-  for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "start_failure", "summary"]) {
+  for (const key of ["suite", "ok", "steps", "runChecks", "evidence_refs", "start_failure", "cleanup", "summary"]) {
     assert.ok(Object.hasOwn(result, key), `result has ${key}`);
   }
   const step = result.steps[0];

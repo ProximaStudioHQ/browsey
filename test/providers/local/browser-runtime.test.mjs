@@ -37,9 +37,24 @@ test("preserves agent-browser discovery when Playwright Chromium is unavailable"
     loadPlaywright: async () => ({
       chromium: { executablePath: () => "/missing/chromium" },
     }),
+    discoverBrowserPaths: async () => [],
   });
 
   assert.equal(result.source, "agent-browser");
   assert.equal(result.env, env);
   assert.equal(result.error, null);
+});
+
+test("reuses a shared Browsey/agent browser when the Playwright cache path is absent", async () => {
+  const result = await resolveLocalBrowserEnvironment({
+    env: { KEEP: "yes" },
+    canExecute: async (value) => value === "/shared/chromium",
+    loadPlaywright: async () => ({
+      chromium: { executablePath: () => "/missing/chromium" },
+    }),
+    discoverBrowserPaths: async () => ["/shared/chromium"],
+  });
+
+  assert.equal(result.source, "shared");
+  assert.equal(result.env.AGENT_BROWSER_EXECUTABLE_PATH, "/shared/chromium");
 });

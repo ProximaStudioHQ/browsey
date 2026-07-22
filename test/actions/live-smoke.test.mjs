@@ -139,7 +139,8 @@ function failure(step, receipt) {
 }
 
 async function startFixture() {
-  const server = createServer((_request, response) => {
+  const server = createServer((request, response) => {
+    const saved = request.url?.startsWith("/saved");
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(`<!doctype html>
       <html lang="en">
@@ -147,10 +148,12 @@ async function startFixture() {
         <body>
           <main>
             <h1>Action fixture</h1>
-            <label>Email <input aria-label="Email" type="email"></label>
+            <form action="/saved" method="get">
+              <label>Email <input aria-label="Email" name="email" type="email"></label>
+              <button type="submit">Save</button>
+            </form>
             <label><input type="checkbox"> Remember me</label>
-            <button type="button" onclick="document.querySelector('#status').textContent='Saved'">Save</button>
-            <p id="status" aria-live="polite">Ready</p>
+            <p id="status" aria-live="polite">${saved ? "Saved" : "Ready"}</p>
             <p hidden>Hidden proof sentinel</p>
           </main>
         </body>

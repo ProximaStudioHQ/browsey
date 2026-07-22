@@ -125,14 +125,14 @@ export function validateRunPromptInput(input, context = {}) {
   };
 }
 
-export function validateRunCommandInput(input, context = {}) {
+export function validateRunCommandInput(input, context = {}, options = {}) {
   const object = requirePlainObject("run_command", input, context);
   if (!object.ok) return object;
 
   const sessionId = normalizeRequiredString(input.session_id, "session_id");
   if (!sessionId.ok) return invalid("run_command", sessionId.message, context);
 
-  const command = validateCommandInput(input);
+  const command = validateCommandInput(input, options);
   if (!command.ok) {
     if (command.label === LABEL.COMMAND_REJECTED) {
       return rejected("run_command", command.message, { session_id: sessionId.value }, context);

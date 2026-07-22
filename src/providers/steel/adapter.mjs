@@ -61,15 +61,32 @@ export function createSteelAdapter(options = {}) {
     // Always provision an explicit session (the free tier allows plain sessions;
     // useProxy/solveCaptcha add residential egress / captcha solving) and stash
     // its CDP URL so every command can target it.
-    async onAcquire({ session }) {
-      const created = await client.createSession({ useProxy, solveCaptcha, apiTimeout });
+    async onAcquire({ session, signal }) {
+      let created;
+      try {
+        created = await client.createSession(
+          { useProxy, solveCaptcha, apiTimeout },
+          { signal },
+        );
+      } catch (error) {
+        session.steel_acquisition_uncertain = error?.cleanup_uncertain === true;
+        throw error;
+      }
       session.steel_session_id = created.id;
       session.steel_cdp_url = client.connectUrl(created.id);
     },
 
     async onRelease({ session, timeout_ms, signal }) {
       const sessionId = session.steel_session_id;
-      if (!sessionId) return;
+      if (!sessionId) {
+        if (session.steel_acquisition_uncertain) {
+          throw new SteelClientError(
+            "Steel session acquisition outcome is unknown; provider lease cleanup is required.",
+            { cleanup_uncertain: true },
+          );
+        }
+        return;
+      }
       try {
         await client.releaseSession(sessionId, { timeout_ms, signal });
       } catch (error) {

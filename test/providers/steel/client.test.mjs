@@ -68,7 +68,27 @@ test("createSession throws SteelClientError on a non-ok response", async () => {
 test("createSession throws when the response has no session id", async () => {
   const { fetchImpl } = fakeFetch(() => jsonResponse({ status: "running" }));
   const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
-  await assert.rejects(() => client.createSession(), SteelClientError);
+  await assert.rejects(() => client.createSession(), (error) => {
+    assert.ok(error instanceof SteelClientError);
+    assert.equal(error.cleanup_uncertain, true);
+    return true;
+  });
+});
+
+test("createSession marks an in-flight abort as cleanup-uncertain", async () => {
+  const fetchImpl = async (_url, init) => new Promise((resolve, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+  });
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
+  const controller = new AbortController();
+  const pending = client.createSession({}, { signal: controller.signal });
+  controller.abort();
+
+  await assert.rejects(() => pending, (error) => {
+    assert.ok(error instanceof SteelClientError);
+    assert.equal(error.cleanup_uncertain, true);
+    return true;
+  });
 });
 
 test("releaseSession POSTs to the release endpoint and returns ok", async () => {
@@ -120,6 +140,27 @@ test("releaseSession external abort settles an in-flight request", async () => {
     signal: controller.signal,
     timeout_ms: 5000,
   });
+
+  controller.abort();
+
+  await assert.rejects(
+    () => pending,
+    (error) => error instanceof SteelClientError && /aborted/.test(error.message),
+  );
+  assert.equal(observedSignal.aborted, true);
+});
+
+test("createSession external abort settles an in-flight acquisition", async () => {
+  let observedSignal = null;
+  const fetchImpl = async (_url, init) => {
+    observedSignal = init.signal;
+    return new Promise((resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+  };
+  const client = createSteelClient({ apiKey: "k", fetch: fetchImpl });
+  const controller = new AbortController();
+  const pending = client.createSession({}, { signal: controller.signal });
 
   controller.abort();
 

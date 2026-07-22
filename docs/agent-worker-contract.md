@@ -3,7 +3,8 @@
 Use this adapter-specific contract when delegating frontend runtime verification
 to another agent.
 
-For Browsey's broader product direction, read `../ARCHITECTURE_NORTH_STAR.md`.
+For Browsey's broader product direction, read
+`../.ystack/architecture/ARCHITECTURE_NORTH_STAR.md`.
 This file is not the generic remote browser automation contract.
 
 ## Hard Rules
@@ -14,20 +15,26 @@ This file is not the generic remote browser automation contract.
 - Do not write ad hoc Playwright, Python, or Node browser scripts for routine
   click, fill, type, wait, reload, screenshot, or inspect work unless `browsey`
   fails first.
-- For signed-in tasks, `open --signed-in` must prove the signed-in ready
-  selector. If it does not, stop.
+- For signed-in tasks, credentials must enter through the typed action stdin
+  path or a configured reusable profile. Never put secrets in the command line
+  or report output.
 - Report Browsey/runtime friction separately from app behavior.
 - Do not edit app code unless explicitly asked.
 
 ## Standard Loop
 
 ```sh
-browsey --project . doctor
-browsey --project . open --signed-in --url <route>
-browsey --project . action <click|fill|type|press|wait-for-visible|wait-for-text> ...
-browsey --project . inspect --json
-browsey --project . teardown
+browsey doctor
+browsey session start <url> --json
+browsey page <session-id> --json
+browsey action <session-id> --input - --json
+browsey screenshot <session-id> --json
+browsey session stop <session-id> --json
 ```
+
+Run `browsey session stop` in cleanup even after an app failure. For a durable
+regression check, encode the reproduced flow as a suite and run
+`browsey verify <suite.json> --json`.
 
 ## Failure Labels
 
@@ -38,6 +45,12 @@ stack_blocked: missing_tool
 stack_blocked: runtime_failed
 stack_blocked: browser_failed
 stack_blocked: auth_failed
+provider_failed
+session_expired
+captcha_required
+human_required
+action_failed
+postcondition_failed
 app_failed: reproduced
 app_passed: not_reproduced
 ```

@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   redactEvidenceData,
   redactEvidenceString,
+  redactKnownValues,
   redactPublicUrl,
   writeEvidenceArtifact,
 } from "../../src/core/evidence.mjs";
@@ -98,6 +99,25 @@ test("redactPublicUrl removes userinfo and sensitive query values", () => {
   assert.doesNotMatch(url, /person|password|secret|sessionid=abc|Bearer xyz/);
   assert.match(url, /safe=visible/);
   assert.match(url, /redacted/);
+});
+
+test("redactKnownValues follows encoded echoes through free text and URL components", () => {
+  const value = "tenant/a";
+  const redacted = redactKnownValues({
+    text: "copied tenant%2Fa",
+    current_url: "https://tenant-a.example.test/echo/tenant%2Fa?q=tenant%2Fa",
+  }, [value]);
+
+  assert.equal(redacted.text, "[redacted-command-value]");
+  assert.doesNotMatch(JSON.stringify(redacted), /tenant%2Fa/);
+  assert.match(redacted.current_url, /^https:\/\//);
+  assert.match(redacted.current_url, /redacted-command-value/);
+
+  const hostname = redactKnownValues(
+    { current_url: "https://tenant.example.test/account" },
+    ["tenant"],
+  );
+  assert.equal(hostname.current_url, "https://[redacted-command-value]");
 });
 
 test("writes evidence through an injected managed artifact store", async () => {

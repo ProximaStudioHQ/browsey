@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import test from "node:test";
 
 import { createBrowsey } from "../../../src/browsey.mjs";
@@ -7,6 +9,52 @@ import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
 // Opt-in: launches a REAL local agent-browser Chromium. Skipped in fast checks.
 const RUN_LIVE = process.env.BROWSEY_LOCAL_E2E === "1";
 const TARGET = process.env.BROWSEY_LOCAL_E2E_URL || "https://example.com/";
+const TARGET_A = process.env.BROWSEY_LOCAL_E2E_URL_A || "https://example.com/";
+const TARGET_B = process.env.BROWSEY_LOCAL_E2E_URL_B || "https://www.iana.org/help/example-domains";
+
+test(
+  "local provider keeps two real Agent Browser sessions isolated through teardown",
+  { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
+  async () => {
+    const browsey = createBrowsey({ adapter: createLocalAdapter() });
+    let sessionA = null;
+    let sessionB = null;
+
+    try {
+      const startedA = await browsey.start_session({ url: TARGET_A });
+      assert.equal(startedA.ok, true, JSON.stringify(startedA.error ?? startedA.label));
+      sessionA = startedA.session_id;
+
+      const startedB = await browsey.start_session({ url: TARGET_B });
+      assert.equal(startedB.ok, true, JSON.stringify(startedB.error ?? startedB.label));
+      sessionB = startedB.session_id;
+
+      const mapA = await browsey.page_map({ session_id: sessionA });
+      const mapB = await browsey.page_map({ session_id: sessionB });
+      assert.equal(mapA.page_map?.url, new URL(TARGET_A).href);
+      assert.equal(mapB.page_map?.url, new URL(TARGET_B).href);
+
+      const shotA = await browsey.run_command({ session_id: sessionA, command: ["screenshot"] });
+      const shotB = await browsey.run_command({ session_id: sessionB, command: ["screenshot"] });
+      assert.equal(shotA.ok, true, JSON.stringify(shotA.error ?? shotA.label));
+      assert.equal(shotB.ok, true, JSON.stringify(shotB.error ?? shotB.label));
+      const imageA = await readFile(shotA.evidence.screenshot.ref.path);
+      const imageB = await readFile(shotB.evidence.screenshot.ref.path);
+      assert.notDeepEqual(imageA, imageB, "each screenshot belongs to its requested session");
+
+      const stoppedA = await browsey.stop_session({ session_id: sessionA });
+      assert.equal(stoppedA.ok, true, JSON.stringify(stoppedA.error ?? stoppedA.label));
+      sessionA = null;
+
+      const mapBAfterAStops = await browsey.page_map({ session_id: sessionB });
+      assert.equal(mapBAfterAStops.ok, true, JSON.stringify(mapBAfterAStops.error ?? mapBAfterAStops.label));
+      assert.equal(mapBAfterAStops.page_map?.url, new URL(TARGET_B).href);
+    } finally {
+      if (sessionA) await browsey.stop_session({ session_id: sessionA });
+      if (sessionB) await browsey.stop_session({ session_id: sessionB });
+    }
+  },
+);
 
 test(
   "local provider drives a real agent-browser session end-to-end",
@@ -14,6 +62,7 @@ test(
   async (t) => {
     const browsey = createBrowsey({ adapter: createLocalAdapter() });
     let sessionId = null;
+    let noisyFixture = null;
 
     try {
       const started = await browsey.start_session({ url: TARGET });
@@ -69,14 +118,11 @@ test(
       // A page that emits a console.error at load, and fires a failing fetch on
       // click (post-injection, so the network observer sees it). Port 9
       // (discard) refuses connections, so the fetch rejects fast and locally.
-      const noisyPage =
-        "data:text/html,<html><body><h1>noisy</h1>" +
-        '<button id="go" onclick="fetch(\'http://127.0.0.1:9/browsey-dead-route\').catch(function(){})">go</button>' +
-        "<script>console.error('browsey-smoke-console-error')</script></body></html>";
+      noisyFixture = await startNoisyFixture();
 
       const opened = await browsey.run_command({
         session_id: sessionId,
-        command: ["open", noisyPage],
+        command: ["open", noisyFixture.url],
       });
       assert.equal(
         opened.ok,
@@ -139,6 +185,102 @@ test(
           `stop_session failed: ${JSON.stringify(stopped.error ?? stopped.label)}`,
         );
       }
+      if (noisyFixture) await noisyFixture.close();
     }
   },
 );
+
+test(
+  "submitted values reflected by page code stay out of live receipts and artifacts",
+  { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
+  async () => {
+    const secret = "BROWSEY_BARE_VALUE_CANARY_9f71";
+    const fixture = await startValueEchoFixture();
+    const browsey = createBrowsey({ adapter: createLocalAdapter() });
+    const artifacts = [];
+    const context = {
+      artifact_store: {
+        async writeEvidenceArtifact(artifact) {
+          artifacts.push(artifact);
+          return { kind: "memory", evidence_id: artifact.evidence_id };
+        },
+        async appendTraceEvent() {},
+      },
+    };
+    let sessionId = null;
+
+    try {
+      const started = await browsey.start_session({ url: fixture.url }, context);
+      assert.equal(started.ok, true, JSON.stringify(started.error ?? started.label));
+      sessionId = started.session_id;
+
+      const receipt = await browsey.run_command({
+        session_id: sessionId,
+        command: ["fill", "#secret", secret],
+        postcondition: { kind: "page_changed" },
+      }, context);
+
+      assert.equal(receipt.ok, true, JSON.stringify(receipt.error ?? receipt.label));
+      assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+      assert.doesNotMatch(JSON.stringify(artifacts), new RegExp(secret));
+      assert.equal(receipt.current_url.startsWith(fixture.origin), true);
+      assert.match(receipt.current_url, /redacted-command-value/);
+
+      const laterMap = await browsey.page_map({ session_id: sessionId }, context);
+      assert.equal(laterMap.ok, true, JSON.stringify(laterMap.error ?? laterMap.label));
+      assert.doesNotMatch(JSON.stringify(laterMap), new RegExp(secret));
+      assert.match(laterMap.current_url, /redacted-command-value/);
+    } finally {
+      if (sessionId) await browsey.stop_session({ session_id: sessionId }, context);
+      await fixture.close();
+    }
+  },
+);
+
+async function startNoisyFixture() {
+  const html = "<!doctype html><html><body><h1>noisy</h1>" +
+    '<button id="go" onclick="fetch(\'http://127.0.0.1:9/browsey-dead-route\').catch(function(){})">go</button>' +
+    "<script>console.error('browsey-smoke-console-error')</script></body></html>";
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(html);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startValueEchoFixture() {
+  const html = "<!doctype html><html><body><label>Secret <input id=\"secret\"></label>" +
+    "<script>document.querySelector('#secret').addEventListener('input', function(event) {" +
+    "console.log(event.target.value);" +
+    "history.replaceState(null, '', '/echo?q=' + encodeURIComponent(event.target.value));" +
+    "});</script></body></html>";
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(html);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  const origin = `http://127.0.0.1:${address.port}`;
+  return {
+    origin,
+    url: `${origin}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL } from "../../../src/core/labels.mjs";
-import { createStopRuntimeContext } from "../../../src/core/provider-context.mjs";
+import {
+  createOperationRuntimeContext,
+  createStopRuntimeContext,
+} from "../../../src/core/provider-context.mjs";
 import { createSteelAdapter, SteelClientError } from "../../../src/providers/steel/index.mjs";
 
 function ids() {
@@ -21,8 +24,8 @@ function fakeClient({ id = "sess_test", release = [] } = {}) {
       calls.connect.push(sessionId ?? null);
       return `wss://connect.steel.dev/?apiKey=SECRET_KEY&sessionId=${sessionId}`;
     },
-    async createSession(body) {
-      calls.create.push(body);
+    async createSession(body, options) {
+      calls.create.push({ body, options });
       return { id };
     },
     async releaseSession(sessionId, options) {
@@ -93,7 +96,88 @@ test("useProxy is forwarded to createSession", async () => {
   await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
 
   assert.equal(client.calls.create.length, 1);
-  assert.equal(client.calls.create[0].useProxy, true);
+  assert.equal(client.calls.create[0].body.useProxy, true);
+});
+
+test("Steel forwards start cancellation and releases post-acquisition abort exactly once", async () => {
+  const controller = new AbortController();
+  const client = fakeClient({ id: "sess_cancelled" });
+  const originalCreate = client.createSession.bind(client);
+  client.createSession = async (body, options) => {
+    const created = await originalCreate(body, options);
+    controller.abort();
+    return created;
+  };
+  const adapter = createSteelAdapter({ client, runShell: fakeShell().runShell });
+  const context = createOperationRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+  });
+
+  const receipt = await adapter.start_session({}, context);
+
+  assert.equal(receipt.ok, false);
+  assert.equal(client.calls.create[0].options.signal, controller.signal);
+  assert.deepEqual(client.calls.release.map((call) => call.sessionId), ["sess_cancelled"]);
+  assert.equal(client.calls.release[0].options.signal, undefined);
+});
+
+test("Steel retains failed-start ownership when release fails and retries without secret leakage", async () => {
+  const controller = new AbortController();
+  const releaseError = new Error("PRIVATE_RELEASE_TOKEN");
+  const client = fakeClient({ id: "sess_cleanup_owned", release: [releaseError, true] });
+  const originalCreate = client.createSession.bind(client);
+  client.createSession = async (body, options) => {
+    const created = await originalCreate(body, options);
+    controller.abort();
+    return created;
+  };
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const context = createOperationRuntimeContext({ idFactory: ids() }, {
+    signal: controller.signal,
+  });
+
+  const started = await adapter.start_session({}, context);
+
+  assert.equal(started.ok, false);
+  assert.equal(started.label, LABEL.CLEANUP_FAILED);
+  assert.match(started.retry_hint, /stop_session/);
+  const serialized = JSON.stringify(started);
+  assert.equal(serialized.includes("PRIVATE_RELEASE_TOKEN"), false);
+  assert.equal(serialized.includes("SECRET_KEY"), false);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id });
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(
+    client.calls.release.map((call) => call.sessionId),
+    ["sess_cleanup_owned", "sess_cleanup_owned"],
+  );
+  assert.equal(shell.commands.length, 0, "retry resumes at release without inventing a browser close");
+});
+
+test("Steel reports unknown post-create outcomes as cleanup-owned instead of confirmed", async () => {
+  const fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ status: "running-without-an-id" }),
+  });
+  const adapter = createSteelAdapter({
+    apiKey: "PRIVATE_STEEL_KEY",
+    fetch,
+    runShell: fakeShell().runShell,
+  });
+
+  const started = await adapter.start_session({}, { idFactory: ids() });
+
+  assert.equal(started.ok, false);
+  assert.equal(started.label, LABEL.CLEANUP_FAILED);
+  assert.match(started.retry_hint, /stop_session/);
+  assert.doesNotMatch(JSON.stringify(started), /PRIVATE_STEEL_KEY|running-without-an-id/);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id });
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.label, LABEL.PROVIDER_FAILED);
+  assert.doesNotMatch(JSON.stringify(stopped), /PRIVATE_STEEL_KEY|running-without-an-id/);
 });
 
 test("the CDP URL's API key reaches the shell (for execution) but NOT the trace", async () => {

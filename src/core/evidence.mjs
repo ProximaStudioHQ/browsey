@@ -82,6 +82,103 @@ export function redactEvidenceData(value, key = "") {
   return value;
 }
 
+// Values submitted through mutating browser commands are sensitive by
+// provenance, even when they do not look like passwords or tokens. A page can
+// echo one of them into console/network evidence under an innocuous key such
+// as `text`, so shape-based redaction alone is insufficient. Redact the entire
+// string leaf when it contains a known submitted value; this avoids retaining
+// revealing prefixes/suffixes such as "field changed to <value>".
+export function redactKnownValues(value, sensitiveValues = [], key = "") {
+  const values = sensitiveValues.filter(
+    (candidate) => typeof candidate === "string" && candidate !== "",
+  );
+  if (values.length === 0) return value;
+
+  if (typeof value === "string") {
+    if (isUrlKey(key)) return redactKnownValuesFromUrl(value, values);
+    return decodedStringContainsKnownValue(value, values)
+      ? "[redacted-command-value]"
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactKnownValues(item, values, key));
+  }
+  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, childValue]) => [
+        childKey,
+        redactKnownValues(childValue, values, childKey),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactKnownValuesFromUrl(value, sensitiveValues) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return decodedStringContainsKnownValue(value, sensitiveValues)
+      ? "[redacted-command-value]"
+      : value;
+  }
+
+  const containsKnownValue = (candidate) => sensitiveValues.some(
+    (sensitive) => decodedStringContainsKnownValue(candidate, [sensitive]),
+  );
+  const hostnameLabels = url.hostname.split(".");
+  const hostnameContainsKnownValue = sensitiveValues.some((sensitive) => (
+    hostnameLabels.some((label) => (
+      label.toLowerCase() === sensitive.toLowerCase() ||
+      (sensitive.length >= 3 && label.toLowerCase().includes(sensitive.toLowerCase()))
+    ))
+  ));
+  if (hostnameContainsKnownValue) {
+    return `${url.protocol}//[redacted-command-value]`;
+  }
+  if (containsKnownValue(url.username)) url.username = "[redacted-command-value]";
+  if (containsKnownValue(url.password)) url.password = "[redacted-command-value]";
+  if (containsKnownValue(decodePercentBytes(url.pathname))) {
+    url.pathname = "/[redacted-command-value]";
+  }
+  for (const [name, parameter] of [...url.searchParams.entries()]) {
+    if (containsKnownValue(parameter)) {
+      url.searchParams.set(name, "[redacted-command-value]");
+    }
+  }
+  if (containsKnownValue(decodePercentBytes(url.hash))) {
+    url.hash = "#[redacted-command-value]";
+  }
+  return url.href;
+}
+
+function decodedStringContainsKnownValue(value, sensitiveValues) {
+  const candidates = [String(value)];
+  let decoded = candidates[0];
+  for (let count = 0; count < 3; count += 1) {
+    const next = decodePercentBytes(decoded.replaceAll("+", " "));
+    if (next === decoded) break;
+    candidates.push(next);
+    decoded = next;
+  }
+  return sensitiveValues.some((sensitive) => candidates.some(
+    (candidate) => candidate.includes(sensitive),
+  ));
+}
+
+function decodePercentBytes(value) {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+    const hex = encoded.replaceAll("%", "");
+    return Buffer.from(hex, "hex").toString("utf8");
+  });
+}
+
+function isUrlKey(key) {
+  const normalized = String(key).toLowerCase();
+  return normalized === "url" || normalized.endsWith("_url");
+}
+
 // Sensitive key names that, when they appear inline in a string as a query
 // param (`token=...`) or a JSON pair (`"token":"..."`), mark the following value
 // as secret. Mirrors SENSITIVE_KEY_FRAGMENTS (the structural object-key set),
