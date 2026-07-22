@@ -1,7 +1,7 @@
 # Browsey
 
 Browsey gives an agent one stable tool for browser work: start a session, see
-the page, act, collect evidence, and stop cleanly. It can also turn important
+the page, act, collect evidence, and stop cleanly. It can also run important
 frontend flows as repeatable verification suites. Provider details stay
 behind the same Browsey contract.
 
