@@ -77,6 +77,48 @@ test("preserves argument tokens verbatim, including spaces", () => {
   assert.deepEqual(result.input.command, ["fill", "@e3", "search query"]);
 });
 
+test("accepts an empty string only in exact replacement-value positions", () => {
+  for (const command of [
+    ["fill", "@e3", ""],
+    ["find", "label", "Search", "fill", ""],
+    ["find", "nth", "2", "input", "fill", ""],
+  ]) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, true, JSON.stringify(command));
+    assert.deepEqual(result.input.command, command);
+  }
+
+  for (const command of [
+    [""],
+    ["click", ""],
+    ["fill", "", "value"],
+    ["fill", "@e3", "", "extra"],
+    ["select", "@e4", ""],
+    ["type", "@e3", ""],
+    ["find", "label", "", "fill", ""],
+    ["find", "label", "Search", "", ""],
+    ["find", "label", "Search", "fill", "", "extra"],
+  ]) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, false, JSON.stringify(command));
+    assert.equal(result.label, LABEL.VALIDATION_FAILED, JSON.stringify(command));
+  }
+});
+
+test("value_equals accepts an empty expected string", () => {
+  const result = validateCommandInput({
+    command: ["fill", "@e3", ""],
+    postcondition: { kind: "value_equals", target: "@e3", value: "" },
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.input.postcondition, {
+    kind: "value_equals",
+    target: "@e3",
+    value: "",
+  });
+});
+
 test("non-argv command values fail validation", () => {
   for (const command of [
     "click @e1",

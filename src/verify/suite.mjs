@@ -3,11 +3,12 @@
 // MVP on-disk format is JSON (`*.suite.json`), same field model as the impl
 // spec's YAML example:
 //
-//   { suite, target, session?, expect?, steps[] }
+//   { suite, target, viewport?, session?, expect?, steps[] }
 //
 // `parseSuite(obj)` validates and normalizes to a PLAN the runner consumes:
 //
-//   { suite, target, session, runChecks, steps: [{ command: [argv], expects: [...] }] }
+//   { suite, target, viewport, session, runChecks,
+//     steps: [{ command: [argv], expects: [...] }] }
 //
 // The runner takes the normalized plan, NOT raw JSON/YAML — so a YAML loader can
 // be added later (load -> object -> parseSuite) WITHOUT touching the runner.
@@ -34,7 +35,6 @@ const PRIMARY_ARG_FIELD = Object.freeze({
   text_visible: "text",
   visible: "target",
   gone: "target",
-  value_equals: "value",
   checked: "target",
   unchecked: "target",
   no_console_errors: "ignore",
@@ -98,11 +98,12 @@ export function parseSuite(obj, { env = process.env } = {}) {
       ? interpolated.suite.trim()
       : null;
   const target = parseTarget(interpolated.target);
+  const viewport = parseViewport(interpolated.viewport);
   const session = parseSession(interpolated.session);
   const runChecks = parseExpect(interpolated.expect, "suite-level expect");
   const steps = parseSteps(interpolated.steps);
 
-  return { suite, target, session, runChecks, steps };
+  return { suite, target, viewport, session, runChecks, steps };
 }
 
 function parseTarget(target) {
@@ -110,6 +111,22 @@ function parseTarget(target) {
     throw new SuiteError("Suite must declare exactly one target URL.");
   }
   return target.trim();
+}
+
+function parseViewport(viewport) {
+  if (viewport === undefined) return null;
+  if (!isPlainObject(viewport)) {
+    throw new SuiteError("viewport must be an object.");
+  }
+  if (Object.keys(viewport).some((field) => !["width", "height"].includes(field))) {
+    throw new SuiteError("viewport supports only width and height.");
+  }
+  for (const field of ["width", "height"]) {
+    if (!Number.isInteger(viewport[field]) || viewport[field] < 1 || viewport[field] > 10000) {
+      throw new SuiteError(`viewport.${field} must be an integer from 1 to 10000.`);
+    }
+  }
+  return { width: viewport.width, height: viewport.height };
 }
 
 // A session is optional. When present it must carry EXACTLY ONE of

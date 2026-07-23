@@ -39,14 +39,13 @@ test("evaluateAssertion delegates the visible postcondition over a page_map", ()
   assert.equal(fail.label, LABEL.POSTCONDITION_FAILED);
 });
 
-test("all nine postcondition kinds are recognized and delegate", () => {
+test("all eight value-safe suite postcondition kinds are recognized and delegate", () => {
   const expected = [
     "url_contains",
     "url_changed",
     "text_visible",
     "visible",
     "gone",
-    "value_equals",
     "checked",
     "unchecked",
     "page_changed",
@@ -55,6 +54,7 @@ test("all nine postcondition kinds are recognized and delegate", () => {
   for (const kind of expected) {
     assert.equal(isAssertionKind(kind), true, `${kind} is a known assertion kind`);
   }
+  assert.equal(isAssertionKind("value_equals"), false);
 });
 
 // --- no_console_errors -----------------------------------------------------

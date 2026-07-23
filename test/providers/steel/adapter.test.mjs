@@ -252,6 +252,36 @@ test("failed Steel startup releases the provisioned remote session", async () =>
   assert.doesNotMatch(receipt.error.message, /Local/);
 });
 
+test("Steel viewport rejection closes the browser and releases its lease once", async () => {
+  const client = fakeClient({ id: "sess_viewport_failed" });
+  const commands = [];
+  const runShell = async (code) => {
+    commands.push(code);
+    if (code.includes("'set' 'viewport'")) {
+      return { stdout: "", stderr: "viewport rejected", exit_code: 1, killed: false };
+    }
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  const adapter = createSteelAdapter({ client, runShell });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com", viewport: { width: 390, height: 844 } },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.provider, "steel");
+  assert.equal(commands.filter((code) => code.includes("'close'")).length, 1);
+  assert.deepEqual(client.calls.release.map((call) => call.sessionId), [
+    "sess_viewport_failed",
+  ]);
+
+  const stopped = await adapter.stop_session({ session_id: receipt.session_id });
+  assert.equal(stopped.ok, true);
+  assert.equal(commands.filter((code) => code.includes("'close'")).length, 1);
+  assert.equal(client.calls.release.length, 1);
+});
+
 test("steel capabilities are exact and configured flags reflect active booleans", () => {
   const inactive = createSteelAdapter({ client: fakeClient() }).capabilities();
   assert.deepEqual(inactive, {

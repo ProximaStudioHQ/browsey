@@ -109,7 +109,7 @@ export async function runActionTransaction({
     applyResolution(runtime.summary, prepared.resolution);
     updateBefore(runtime, prepared.state, prepared.element);
 
-    const refreshed = await refreshBeforeDispatch(runtime);
+    const refreshed = await positionTargetBeforeDispatch(runtime);
     if (!refreshed.ok) return terminate(runtime, refreshed.failure);
     runtime.beforeState = refreshed.state;
     runtime.resolvedRef = refreshed.resolution.ref;
@@ -189,6 +189,62 @@ async function acquireActionableTarget(runtime) {
   return {
     ok: false,
     failure: lastObservedFailure ?? deadlineFailure(runtime.summary.phase),
+  };
+}
+
+async function scrollTargetIntoView(runtime) {
+  await setPhase(runtime, "actionability");
+  return runInternalCommand(
+    runtime,
+    ["scrollintoview", `@${normalizeRef(runtime.resolvedRef)}`],
+    "observation",
+  );
+}
+
+async function positionTargetBeforeDispatch(runtime) {
+  const initialRef = runtime.resolvedRef;
+  const positioned = await scrollTargetIntoView(runtime);
+  if (!positioned.ok) return positioned;
+
+  const refreshed = await refreshBeforeDispatch(runtime);
+  if (!refreshed.ok) return refreshed;
+  if (normalizeRef(refreshed.resolution.ref) === normalizeRef(initialRef)) {
+    return refreshed;
+  }
+
+  runtime.beforeState = refreshed.state;
+  runtime.resolvedRef = refreshed.resolution.ref;
+  applyResolution(runtime.summary, refreshed.resolution);
+  updateBefore(runtime, refreshed.state, refreshed.element);
+
+  const recoveredPosition = await scrollTargetIntoView(runtime);
+  if (!recoveredPosition.ok) return recoveredPosition;
+
+  const stabilized = await refreshBeforeDispatch(runtime);
+  if (!stabilized.ok) return stabilized;
+  if (
+    normalizeRef(stabilized.resolution.ref) !==
+    normalizeRef(runtime.resolvedRef)
+  ) {
+    applyResolution(runtime.summary, stabilized.resolution);
+    return {
+      ok: false,
+      failure: {
+        label: LABEL.PAGE_DRIFTED,
+        phase: "dispatch",
+        message: "The target changed repeatedly while Browsey positioned it before dispatch.",
+        retry_hint: "Re-observe the page before retrying.",
+      },
+    };
+  }
+
+  return {
+    ...stabilized,
+    resolution: {
+      ...stabilized.resolution,
+      strategy: "semantic_recovery",
+      re_resolved: true,
+    },
   };
 }
 

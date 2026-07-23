@@ -1,7 +1,10 @@
 // Verification assertions.
 //
 // Two families share one evaluator:
-//   1. The nine command postconditions (url_contains, visible, ...). These are
+//   1. Eight value-safe command postconditions (url_contains, visible, ...).
+//      `value_equals` stays on the core command/action rail because public page
+//      maps intentionally omit form values; suites reject it rather than
+//      manufacturing a false failure from unavailable state. These are
 //      delegated VERBATIM to `evaluatePostcondition` so verification and the
 //      command rail agree field-for-field — verification adds no second
 //      postcondition language.
@@ -36,7 +39,6 @@ export const POSTCONDITION_ASSERTION_KINDS = Object.freeze([
   "text_visible",
   "visible",
   "gone",
-  "value_equals",
   "checked",
   "unchecked",
   "page_changed",

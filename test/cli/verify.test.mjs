@@ -733,7 +733,7 @@ test("verify CLI: form-field values never reach observed_text (human and --json)
   });
 });
 
-test("verify CLI: value_equals failure redacts the observed value in human output", async () => {
+test("verify CLI: value_equals is rejected before an unavailable value observation", async () => {
   const suite = JSON.stringify({
     suite: "vals",
     target: "https://app.test/login",
@@ -747,20 +747,15 @@ test("verify CLI: value_equals failure redacts the observed value in human outpu
   await withTempSuite(suite, async (file) => {
     const cap = createCapture();
     const code = await runVerifyCli([file], {
-      createClient: () =>
-        createFailureFactsClient({
-          pageText: "Sign in to continue.",
-          pageUrl: "https://app.test/login",
-          elements: [{ ref: "e1", role: "textbox", label: "Password", value: LEAK_PASSWORD }],
-        }),
+      createClient: () => createFakeClient(),
       stdout: cap.stdout,
       stderr: cap.stderr,
     });
 
-    assert.equal(code, 1);
-    const out = cap.outText();
-    assert.ok(!out.includes(LEAK_PASSWORD), "raw observed value must not reach human stdout");
-    assert.match(out, /observed_value: "\[redacted\]"/, "key-aware placeholder shown instead");
+    assert.equal(code, 2);
+    assert.equal(cap.outText(), "");
+    assert.match(cap.errText(), /unknown assertion kind "value_equals"/i);
+    assert.ok(!cap.errText().includes("expected-value"));
   });
 });
 

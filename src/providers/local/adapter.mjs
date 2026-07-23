@@ -258,7 +258,29 @@ export class LocalAdapter {
 
       if (input.viewport) {
         browserTouched = true;
-        await this.#exec(session, viewportCommand(input.viewport), input.timeout_ms, context);
+        const output = await this.#exec(
+          session,
+          viewportCommand(input.viewport),
+          input.timeout_ms,
+          context,
+        );
+        if (output.exit_code !== 0 || output.killed) {
+          const receipt = startOptionFailedReceipt(
+            session,
+            "viewport",
+            output,
+            context,
+          );
+          const cleanupConfirmed = await this.#cleanupFailedStart(
+            session,
+            input.timeout_ms,
+            context,
+            browserTouched,
+          );
+          return cleanupConfirmed
+            ? receipt
+            : startCleanupFailedReceipt(session, receipt.label, context);
+        }
       }
 
       assertOperationActive(context);
@@ -1159,7 +1181,7 @@ function prependAgentBrowserBin(env) {
 }
 
 function viewportCommand(viewport) {
-  return ["viewport", String(viewport.width), String(viewport.height)];
+  return ["set", "viewport", String(viewport.width), String(viewport.height)];
 }
 
 // --- native console/errors parsing ------------------------------------------
@@ -1520,6 +1542,28 @@ function navigationFailedReceipt(operation, session, opened, context) {
         message: opened.output?.killed
           ? "Browser provider navigation timed out."
           : "Browser provider navigation failed.",
+      },
+    },
+    context,
+  );
+}
+
+function startOptionFailedReceipt(session, option, output, context) {
+  const label = output?.killed ? LABEL.TIMEOUT : LABEL.PROVIDER_FAILED;
+  return createReceipt(
+    {
+      operation: "start_session",
+      ok: false,
+      session_id: session.session_id,
+      provider: providerFromContext(context),
+      label,
+      current_url: session.current_url,
+      output,
+      error: {
+        label,
+        message: output?.killed
+          ? `Browser provider ${option} configuration timed out.`
+          : `Browser provider ${option} configuration failed.`,
       },
     },
     context,

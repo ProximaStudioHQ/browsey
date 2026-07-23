@@ -740,6 +740,30 @@ test("typed-value scrubbing preserves fixed receipt and protocol identity", asyn
   }
 });
 
+test("fill to empty dispatches once and passes intrinsic empty-value proof", async () => {
+  const h = harness(observation({
+    elements: [element({ role: "textbox", label: "Search", value: "prefilled" })],
+  }));
+
+  const receipt = await run(
+    input({
+      type: "fill",
+      target: target("textbox", "Search"),
+      value: "",
+    }),
+    h,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.action.execution.state, "completed");
+  assert.equal(receipt.action.proof.items[0].kind, "value_equals");
+  assert.equal(receipt.action.proof.items[0].passed, true);
+  assert.deepEqual(
+    h.calls.filter(([, argv]) => argv?.[0] === "fill").map(([, argv]) => argv),
+    [["fill", "@e1", ""]],
+  );
+});
+
 test("percent-encoded action values are redacted from public URLs", async (t) => {
   for (const [secret, echoedPath] of [
     ["a", "%61"],
@@ -996,6 +1020,159 @@ test("a trustworthy mismatch keeps aggregate proof false even beside an unobserv
   assert.equal(receipt.action.proof.passed, false);
   assert.equal(receipt.action.proof.items[0].passed, false);
   assert.equal(receipt.action.proof.items[1].passed, null);
+});
+
+test("targeted actions scroll the exact resolved ref before refreshing page state", async () => {
+  let observations = 0;
+  const h = harness(observation({ elements: [element()] }), {
+    observe({ state }) {
+      observations += 1;
+      const next = structuredClone(state);
+      if (observations === 2) next.elements = [];
+      return { ok: true, state: next };
+    },
+  });
+
+  const receipt = await run(
+    input(
+      { type: "click", target: target("button", "Save") },
+      { kind: "text_visible", text: "Saved" },
+    ),
+    h,
+  );
+
+  const scrollIndex = h.calls.findIndex(([, argv]) => (
+    Array.isArray(argv) && argv[0] === "scrollintoview"
+  ));
+  const secondObservationIndex = h.calls.findIndex(
+    ([kind], index) => kind === "observe" && index > 0,
+  );
+
+  assert.deepEqual(h.calls[scrollIndex]?.[1], ["scrollintoview", "@e1"]);
+  assert.ok(scrollIndex < secondObservationIndex);
+  assert.equal(receipt.label, LABEL.PAGE_DRIFTED);
+  assert.equal(receipt.action.execution.state, "not_attempted");
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 0);
+});
+
+test("semantic recovery positions the recovered ref before one mutation", async () => {
+  const h = harness(observation({ elements: [element()] }), {
+    command({ state, argv }) {
+      if (argv[0] === "scrollintoview" && argv[1] === "@e1") {
+        state.elements = [element({ ref: "e2" })];
+      }
+    },
+  });
+
+  const receipt = await run(
+    input(
+      { type: "click", target: target("button", "Save") },
+      { kind: "text_visible", text: "Saved" },
+    ),
+    h,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(
+    h.calls
+      .filter(([, argv]) => argv?.[0] === "scrollintoview")
+      .map(([, argv]) => argv),
+    [["scrollintoview", "@e1"], ["scrollintoview", "@e2"]],
+  );
+  assert.deepEqual(
+    h.calls.filter(([, argv]) => argv?.[0] === "click").map(([, argv]) => argv),
+    [["click", "@e2"]],
+  );
+  assert.equal(receipt.action.resolution.ref, "e2");
+  assert.equal(receipt.action.resolution.strategy, "semantic_recovery");
+  assert.equal(receipt.action.resolution.re_resolved, true);
+});
+
+test("repeated ref churn while positioning fails closed before mutation", async () => {
+  const h = harness(observation({ elements: [element()] }), {
+    command({ state, argv }) {
+      if (argv[0] !== "scrollintoview") return;
+      if (argv[1] === "@e1") state.elements = [element({ ref: "e2" })];
+      if (argv[1] === "@e2") state.elements = [element({ ref: "e3" })];
+    },
+  });
+
+  const receipt = await run(
+    input(
+      { type: "click", target: target("button", "Save") },
+      { kind: "text_visible", text: "Saved" },
+    ),
+    h,
+  );
+
+  assert.equal(receipt.label, LABEL.PAGE_DRIFTED);
+  assert.equal(receipt.action.execution.state, "not_attempted");
+  assert.deepEqual(
+    h.calls
+      .filter(([, argv]) => argv?.[0] === "scrollintoview")
+      .map(([, argv]) => argv),
+    [["scrollintoview", "@e1"], ["scrollintoview", "@e2"]],
+  );
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 0);
+});
+
+test("pre-dispatch scroll preserves challenge, deadline, and redaction guarantees", async (t) => {
+  await t.test("challenge", async () => {
+    const secret = "private-scroll-value";
+    const h = harness(observation({
+      elements: [element({ role: "textbox", label: "Email", value: "old" })],
+    }), {
+      command({ argv }) {
+        if (argv[0] === "scrollintoview") {
+          return {
+            ok: false,
+            status: "blocked",
+            label: LABEL.CAPTCHA_REQUIRED,
+            human_required: true,
+            challenge: {
+              label: LABEL.CAPTCHA_REQUIRED,
+              description: `Captcha required for ${secret}`,
+            },
+          };
+        }
+      },
+    });
+
+    const receipt = await run(input({
+      type: "fill",
+      target: target("textbox", "Email"),
+      value: secret,
+    }), h);
+
+    assert.equal(receipt.status, "blocked");
+    assert.equal(receipt.label, LABEL.CAPTCHA_REQUIRED);
+    assert.equal(receipt.action.phase, "challenge");
+    assert.equal(receipt.action.execution.state, "not_attempted");
+    assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "fill").length, 0);
+    assert.doesNotMatch(JSON.stringify(receipt), new RegExp(secret));
+  });
+
+  await t.test("deadline", async () => {
+    let h;
+    h = harness(observation({ elements: [element()] }), {
+      command({ argv }) {
+        if (argv[0] === "scrollintoview") h.setTime(5000);
+      },
+    });
+
+    const receipt = await run(
+      input(
+        { type: "click", target: target("button", "Save") },
+        { kind: "text_visible", text: "Saved" },
+      ),
+      h,
+    );
+
+    assert.equal(receipt.label, LABEL.TIMEOUT);
+    assert.equal(receipt.action.execution.state, "not_attempted");
+    assert.equal(h.calls.filter(([kind]) => kind === "observe").length, 1);
+    assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 0);
+  });
 });
 
 test("second-snapshot actionability failure remains in the actionability phase", async () => {

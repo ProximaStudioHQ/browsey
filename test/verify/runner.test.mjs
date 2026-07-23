@@ -172,6 +172,22 @@ test("runPlan passes the session (profile_key) into start_session", async () => 
   assert.equal(client.calls[0][1].profile_key, "dev-user");
 });
 
+test("runPlan forwards suite viewport independently of optional auth", async () => {
+  for (const session of [undefined, { storage_state: "./auth.json" }]) {
+    const client = createFakeClient();
+    const plan = parseSuite({
+      suite: "responsive",
+      target: "http://localhost:3000",
+      viewport: { width: 390, height: 844 },
+      ...(session ? { session } : {}),
+      steps: [{ snapshot: "-i" }],
+    });
+
+    await runPlan(plan, { client });
+    assert.deepEqual(client.calls[0][1].viewport, { width: 390, height: 844 });
+  }
+});
+
 test("runPlan always stops the session even when a step fails", async () => {
   const client = createFakeClient({ failCommands: new Set([1]) });
   const plan = parseSuite({
@@ -248,6 +264,24 @@ test("runPlan executes raw argv but recursively excludes value-bearing argv from
     result.steps[4].command,
     ["find", "label", "Password", "fill", "[redacted]"],
   );
+});
+
+test("runPlan preserves an empty replacement value in a bounded suite fill", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "clear-search",
+    target: "https://example.test/",
+    steps: [{ fill: ["fill", "@search", ""] }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(
+    client.calls.find(([kind]) => kind === "run_command")?.[1],
+    ["fill", "@search", ""],
+  );
+  assert.deepEqual(result.steps[0].command, ["fill", "@search", "[redacted]"]);
 });
 
 test("runPlan retries one unconfirmed cleanup and remains green when the retry confirms it", async () => {

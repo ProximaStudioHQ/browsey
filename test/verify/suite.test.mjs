@@ -9,6 +9,7 @@ test("parseSuite normalizes a full suite into a plan", () => {
   const plan = parseSuite({
     suite: "login-and-create",
     target: "http://localhost:3000",
+    viewport: { width: 390, height: 844 },
     session: { profile_key: "clerk-dev-user" },
     expect: ["no_console_errors", { no_failed_requests: { ignore: "/analytics" } }],
     steps: [
@@ -26,6 +27,7 @@ test("parseSuite normalizes a full suite into a plan", () => {
 
   assert.equal(plan.suite, "login-and-create");
   assert.equal(plan.target, "http://localhost:3000");
+  assert.deepEqual(plan.viewport, { width: 390, height: 844 });
   assert.deepEqual(plan.session, { profile_key: "clerk-dev-user" });
 
   // Suite-level checks normalize to assertion objects.
@@ -67,7 +69,33 @@ test("parseSuite defaults an absent session to null and absent expect to empty",
     steps: [{ open: "http://localhost:3000" }],
   });
   assert.equal(plan.session, null);
+  assert.equal(plan.viewport, null);
   assert.deepEqual(plan.runChecks, []);
+});
+
+test("parseSuite validates and normalizes an optional top-level viewport", () => {
+  const base = {
+    suite: "responsive",
+    target: "http://localhost:3000",
+    steps: [{ snapshot: "-i" }],
+  };
+
+  assert.deepEqual(
+    parseSuite({ ...base, viewport: { width: 1, height: 10000 } }).viewport,
+    { width: 1, height: 10000 },
+  );
+
+  for (const viewport of [
+    {},
+    null,
+    "390x844",
+    { width: 0, height: 844 },
+    { width: 390, height: 10001 },
+    { width: 390.5, height: 844 },
+    { width: 390, height: 844, device_scale_factor: 2 },
+  ]) {
+    rejects({ ...base, viewport }, /viewport/i);
+  }
 });
 
 test("parseSuite passes a non-run verb argv through unchanged", () => {
@@ -138,6 +166,20 @@ test("parseSuite rejects an unknown assertion kind", () => {
       steps: [{ open: "http://localhost:3000" }],
     },
     /unknown assertion kind/i,
+  );
+});
+
+test("parseSuite rejects value_equals because public suite observations omit values", () => {
+  rejects(
+    {
+      suite: "x",
+      target: "http://localhost:3000",
+      steps: [{
+        snapshot: "-i",
+        expect: { value_equals: { target: "Email", value: "person@example.com" } },
+      }],
+    },
+    /unknown assertion kind "value_equals"/i,
   );
 });
 

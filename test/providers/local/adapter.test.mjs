@@ -372,8 +372,27 @@ test("start_session honors input.viewport via a viewport command", async () => {
     { idFactory: ids() },
   );
 
-  const viewportCall = codesOf(shell).find((c) => c.includes("'viewport'") && c.includes("1280"));
-  assert.ok(viewportCall, "issued a viewport command with the requested size");
+  const viewportCall = codesOf(shell).find((code) => (
+    code.includes("agent-browser 'set' 'viewport' '1280' '720'")
+  ));
+  assert.ok(viewportCall, "issued the supported Agent Browser viewport command");
+});
+
+test("start_session fails and cleans up when requested viewport cannot be applied", async () => {
+  const shell = createShell({
+    "'set' 'viewport'": { exit_code: 1, stderr: "viewport rejected" },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+
+  const receipt = await adapter.start_session(
+    { url: "https://example.com", viewport: { width: 390, height: 844 } },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  assert.ok(codesOf(shell).some((code) => code.includes("'close'")));
+  assert.equal((await adapter.stop_session({ session_id: receipt.session_id })).ok, true);
 });
 
 test("start_session injects the observer after navigation via base64 eval", async () => {

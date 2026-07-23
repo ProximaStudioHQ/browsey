@@ -72,6 +72,7 @@ confirm the expected.
 {
   "suite": "human-readable-name",        // optional
   "target": "http://localhost:3000",     // required; opened before step 1
+  "viewport": { "width": 390, "height": 844 }, // optional
   "session": { "profile_key": "..." },   // optional — XOR with storage_state
   "expect": [ ... ],                     // optional — suite-level (run) assertions
   "steps": [ ... ]                       // required, non-empty
@@ -81,6 +82,11 @@ confirm the expected.
 `target` is the session's startup URL, not an inert base URL. Browsey opens it
 before running the first step. Point it at the first page the suite actually
 needs, especially when the application's root route is expensive to load.
+
+`viewport`, when present, is a top-level `{ width, height }` object independent
+of auth. Both fields are integers from 1 through 10000. Browsey fails startup
+if the provider cannot apply the requested size; it never silently verifies a
+desktop layout after a suite requested mobile dimensions.
 
 `session`, when present, carries **exactly one** of `profile_key` (a reusable
 named browser profile) or `storage_state` (a path to a saved storage-state
@@ -126,7 +132,7 @@ Full annotated examples: [references/examples.md](references/examples.md).
 
 ## Assertion vocabulary (closed by design)
 
-There are exactly 11 assertion kinds. This list is closed on purpose — richer
+There are exactly 10 assertion kinds. This list is closed on purpose — richer
 expectations are built by *composing* steps and assertions, not by inventing
 new kinds.
 
@@ -137,7 +143,6 @@ new kinds.
 | `text_visible` | the given text appears somewhere in the page's visible text/elements |
 | `visible` | an element matching `target` is present and visible |
 | `gone` | no element matching `target` is present/visible |
-| `value_equals` | the matched element's value equals the given value exactly |
 | `checked` | the matched element is checked |
 | `unchecked` | the matched element is unchecked |
 | `page_changed` | the page's overall state (url + text + elements) differs from before |
@@ -185,7 +190,7 @@ brain, and the `browsey serve` HTTP surface for non-Node consumers) rather than
 run verification suites, see [references/driving.md](references/driving.md).
 
 On a failure, read the printed assertion message plus its attached facts
-(`observed_elements`, `observed_value`, `observed_text`, failing request/console
+(`observed_elements`, `observed_text`, failing request/console
 entries, …) and the step's `screenshot:` reference — the evidence is meant to
 answer "what was actually on the page" without you re-running anything.
 

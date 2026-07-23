@@ -2,12 +2,13 @@
 
 Source of truth: `src/verify/assertions.mjs` and `src/core/postconditions.mjs`.
 
-There are exactly **11** assertion kinds, in two families:
+There are exactly **10** assertion kinds, in two families:
 
-- **9 postcondition kinds** — delegated verbatim to the same evaluator the
+- **8 value-safe postcondition kinds** — delegated verbatim to the same
+  evaluator the
   command rail uses, so verification and single-command postconditions agree
   field-for-field: `url_contains`, `url_changed`, `text_visible`, `visible`,
-  `gone`, `value_equals`, `checked`, `unchecked`, `page_changed`.
+  `gone`, `checked`, `unchecked`, `page_changed`.
 - **2 verification-only kinds** — evaluated over the inline console/network
   summary the adapter attaches to each receipt: `no_console_errors`,
   `no_failed_requests`.
@@ -21,10 +22,10 @@ object form.
 
 ## How `target` matching works
 
-`visible`, `gone`, `value_equals`, `checked`, and `unchecked` all take a
+`visible`, `gone`, `checked`, and `unchecked` all take a
 `target` string, matched against the current page map's elements. A target is
 NOT a strict CSS selector — it's matched as a case/whitespace-normalized
-substring against each element's `ref`, `role`, `label`, `text`, `value`, and
+substring against each element's `ref`, `role`, `label`, `text`, and
 any `selectors` entries. Quoted segments in the target string (e.g.
 `text "New Project"`) are extracted as additional match terms. The first
 element whose combined haystack contains any match term wins.
@@ -35,24 +36,21 @@ element whose combined haystack contains any match term wins.
 |---|---|---|---|
 | `url_contains` | `text` | `text` | current URL contains `text` (case/space-normalized substring) |
 | `url_changed` | — | *(none — zero-arg only)* | URL after the step differs from URL before, and both are non-empty |
-| `text_visible` | `text` | `text` | `text` appears somewhere in page text or any element's role/label/text/value |
+| `text_visible` | `text` | `text` | `text` appears somewhere in page text or any element's role/label/text |
 | `visible` | `target` | `target` | an element matching `target` exists and its `visible` field is not `false` |
 | `gone` | `target` | `target` | no element matches `target`, or the matched element's `visible` is `false` |
-| `value_equals` | `target`, `value` | `value` only (target must use object form) | the matched element's `value` field === `value`, exact match |
 | `checked` | `target` | `target` | the matched element's `checked` field === `true` |
 | `unchecked` | `target` | `target` | the matched element's `checked` field === `false` |
 | `page_changed` | — | *(none — zero-arg only)* | a JSON signature of `{url, text, elements}` differs from before the step |
 | `no_console_errors` | none required | `ignore` | see "Watched checks" below |
 | `no_failed_requests` | none required | `ignore` | see "Watched checks" below |
 
-Because `value_equals`'s scalar shorthand only fills `value`, writing
-`{ "value_equals": "foo" }` produces an assertion with no `target` — it will
-always fail (no element can match an empty target). Always use the object
-form for `value_equals`:
-
-```json
-{ "value_equals": { "target": "#email-field", "value": "user@example.com" } }
-```
+`value_equals` remains a core command/action postcondition, but it is not a
+verification-suite assertion. Public page maps intentionally omit form values
+to avoid returning credentials and other submitted data. A suite using
+`value_equals` fails at parse time instead of producing a misleading result
+from unavailable state. Typed `fill` and `select` actions prove their values
+privately; typed action steps for suites are planned separately.
 
 `url_changed` and `page_changed` take **no** arguments at all — passing them
 a scalar value throws a suite parse error ("does not take a positional
@@ -103,7 +101,6 @@ suite:
 
 - `visible` / `gone` / `checked` / `unchecked` failures: `target`,
   `observed_elements` (up to 10, each `{ ref, role, label }`).
-- `value_equals` failures: `target`, `observed_value`, `observed_elements`.
 - `text_visible` failures: `text`, `url`, `observed_text` (capped snippet;
   form-field *values* are deliberately excluded from this snippet).
 - `no_console_errors` / `no_failed_requests` failures: `entries` (up to 10

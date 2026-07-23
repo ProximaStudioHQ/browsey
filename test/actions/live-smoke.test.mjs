@@ -64,6 +64,21 @@ test(
       assertProof(filled, "intrinsic", "value_equals");
       assert.doesNotMatch(JSON.stringify(filled), new RegExp(FILL_VALUE));
 
+      const cleared = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "fill",
+            target: { role: "textbox", name: "Email" },
+            value: "",
+          },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(cleared, "fill to empty");
+      assertProof(cleared, "intrinsic", "value_equals");
+
       const clicked = await browsey.run_action(
         {
           session_id: sessionId,
@@ -108,6 +123,21 @@ test(
       assertSucceeded(checkedAgain, "idempotent check");
       assert.equal(checkedAgain.action.execution.state, "not_needed");
       assertProof(checkedAgain, "intrinsic", "checked");
+
+      const offscreenClicked = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: { role: "button", name: "Offscreen action" },
+          },
+          postcondition: { kind: "text_visible", text: "Offscreen clicked" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(offscreenClicked, "offscreen click");
+      assertProof(offscreenClicked, "caller", "text_visible");
     } finally {
       if (sessionId) {
         const receipt = await browsey.stop_session({ session_id: sessionId }, context);
@@ -155,7 +185,15 @@ async function startFixture() {
             <label><input type="checkbox"> Remember me</label>
             <p id="status" aria-live="polite">${saved ? "Saved" : "Ready"}</p>
             <p hidden>Hidden proof sentinel</p>
+            <div style="height: 200vh" aria-hidden="true"></div>
+            <button id="offscreen-action" type="button">Offscreen action</button>
+            <p id="offscreen-status" aria-live="polite">Offscreen ready</p>
           </main>
+          <script>
+            document.querySelector("#offscreen-action").addEventListener("click", () => {
+              document.querySelector("#offscreen-status").textContent = "Offscreen clicked";
+            });
+          </script>
         </body>
       </html>`);
   });

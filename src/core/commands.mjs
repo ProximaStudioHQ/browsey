@@ -285,7 +285,7 @@ export function validateCommandInput(input, options = {}) {
   if (!isArgv(input.command)) {
     return reject(
       LABEL.VALIDATION_FAILED,
-      "command must be a non-empty array of non-empty strings.",
+      "command must be a non-empty argv array of strings with non-empty structural tokens.",
     );
   }
 
@@ -312,7 +312,28 @@ function isArgv(value) {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.every((token) => typeof token === "string" && token !== "")
+    value.every((token, index) => (
+      typeof token === "string" &&
+      (token !== "" || isEmptyReplacementValue(value, index))
+    ))
+  );
+}
+
+function isEmptyReplacementValue(command, index) {
+  if (index !== command.length - 1) return false;
+
+  const verb = String(command[0] ?? "").toLowerCase();
+  if (verb === "fill") {
+    return command.length === 3 && index === 2;
+  }
+  if (verb !== "find") return false;
+
+  const locator = String(command[1] ?? "").toLowerCase();
+  const actionIndex = locator === "nth" ? 4 : 3;
+  return (
+    command.length === actionIndex + 2 &&
+    index === actionIndex + 1 &&
+    String(command[actionIndex] ?? "").toLowerCase() === "fill"
   );
 }
 
@@ -441,7 +462,7 @@ function hasTarget(postcondition) {
 }
 
 function hasValue(postcondition) {
-  return typeof postcondition.value === "string" && postcondition.value !== "";
+  return typeof postcondition.value === "string";
 }
 
 function isPlainObject(value) {

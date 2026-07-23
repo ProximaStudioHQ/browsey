@@ -18,7 +18,7 @@ current sessionful CLI surface.
 Copy and paste this into a chat from the project you want to set up:
 
 ```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.0.0/AGENTS-SETUP.md
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.0.1/AGENTS-SETUP.md
 ```
 
 ## Install
@@ -28,12 +28,12 @@ browser-control CLI is installed as a package dependency; no global
 `agent-browser` install is required.
 
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.0.0
+npm install github:yusuf-jkhan1/browsey#v1.0.1
 npx agent-browser install
 npx browsey doctor
 ```
 
-The V1 tag is immutable. For a later build, replace it with another release tag
+Release tags are immutable. For a later build, replace it with another release tag
 or an exact commit SHA; do not install a floating branch in an agent runtime.
 
 The local provider needs a Chromium/Chrome runtime. The usual install is:
@@ -131,14 +131,16 @@ browser — it can only reach **public sites**, not `localhost`.
 
 ## Suite format
 
-A suite is a JSON file: a `target` URL, an optional suite-level `expect`, and a
-non-empty `steps` array. Each step is a single **verb key** plus an optional
-`expect`. The `target` URL is opened automatically at session start.
+A suite is a JSON file: a `target` URL, an optional top-level `viewport`, an
+optional suite-level `expect`, and a non-empty `steps` array. Each step is a
+single **verb key** plus an optional `expect`. The `target` URL is opened
+automatically at session start.
 
 ```json
 {
   "suite": "home-page",
   "target": "https://example.com",
+  "viewport": { "width": 390, "height": 844 },
   "expect": ["no_console_errors", "no_failed_requests"],
   "steps": [
     { "open": "https://example.com", "expect": { "text_visible": "Example Domain" } }
@@ -146,16 +148,23 @@ non-empty `steps` array. Each step is a single **verb key** plus an optional
 }
 ```
 
+`viewport` is independent of auth/session reuse and takes integer `width` and
+`height` values from 1 through 10000. If the configured provider cannot apply
+the requested viewport, session startup fails instead of silently using its
+default size.
+
 - **Suite-level `expect`** (`no_console_errors`, `no_failed_requests`) is
   checked across the whole run.
 - **Step `expect`** takes one assertion or an array. `text_visible`,
-  `url_contains`, `visible`, `gone`, `value_equals`, and others map a bare value
+  `url_contains`, `visible`, `gone`, `checked`, and others map a bare value
   to their primary arg (`{ "text_visible": "Welcome" }`).
 
 `page_map` separates visible `content` from actionable `elements`. Display-only
 headings, paragraphs, summaries, totals, and status text are available to
-`text_visible`, `visible`, and `gone`; form-control values are excluded from
-visible content and remain available only through value-aware assertions.
+`text_visible`, `visible`, and `gone`; form-control values are deliberately
+excluded from public suite observations. Typed `fill` and `select` actions
+privately prove their resulting value. Suite-level value proof is deferred to
+the typed-suite action work rather than exposing field values in page maps.
 
 ### Multi-argument commands
 

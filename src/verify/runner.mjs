@@ -208,6 +208,7 @@ function collectChannel(target, channel, failKey, stepNumber) {
 
 function buildStartInput(plan) {
   const input = { url: plan.target };
+  if (plan.viewport) input.viewport = plan.viewport;
   if (plan.session?.profile_key) input.profile_key = plan.session.profile_key;
   // storage_state is a first-class auth mechanism: validation whitelists it and
   // the local adapter reads the file + reseeds cookies/localStorage after open.
