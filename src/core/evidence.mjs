@@ -230,6 +230,146 @@ export function redactEvidenceString(value) {
     .replace(BASIC_AUTH_URL, "$1[redacted]@");
 }
 
+const PUBLIC_EVIDENCE_SCHEMES = new Set([
+  "artifact:",
+  "evidence:",
+  "opaque:",
+  "urn:",
+]);
+const PRIVATE_EVIDENCE_MARKER =
+  /(^|[/:._-])(?:cdp|devtools|websocket|provider(?:[_-](?:endpoint|handle|id))?)(?=$|[/:._-])/i;
+
+// Evidence may leave the process through the SDK, CLI, or HTTP surfaces.
+// Public references are deliberately opaque: local paths, provider endpoints,
+// CDP/WebSocket URLs, and strings that require secret redaction are not refs.
+export function sanitizePublicEvidenceRef(value) {
+  if (typeof value !== "string") return null;
+  const candidate = value.trim();
+  if (
+    candidate === "" ||
+    candidate.includes("\0") ||
+    candidate.startsWith("/") ||
+    candidate.startsWith("~/") ||
+    candidate === ".." ||
+    candidate.startsWith("../") ||
+    candidate.includes("/../") ||
+    /^[A-Za-z]:[\\/]/.test(candidate) ||
+    PRIVATE_EVIDENCE_MARKER.test(candidate)
+  ) {
+    return null;
+  }
+
+  const redacted = redactEvidenceString(candidate);
+  if (redacted !== candidate || /\[redacted/i.test(redacted)) return null;
+
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*:)/.exec(candidate)?.[1]?.toLowerCase();
+  if (scheme && !PUBLIC_EVIDENCE_SCHEMES.has(scheme)) return null;
+  if (candidate.includes("://") && !scheme) return null;
+  return candidate;
+}
+
+export function sanitizePublicEvidenceOutput(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizePublicEvidenceOutput(item));
+  }
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [
+      key,
+      key === "evidence_refs" && Array.isArray(child)
+        ? child
+          .map(sanitizePublicEvidenceReference)
+          .filter((reference) => reference !== null)
+        : key === "evidence"
+          ? sanitizePublicEvidenceTree(child)
+        : sanitizePublicEvidenceOutput(child),
+    ]),
+  );
+}
+
+function sanitizePublicEvidenceTree(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map(sanitizePublicEvidenceTree)
+      .filter((item) => item !== null);
+  }
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  if (
+    (Object.hasOwn(value, "ref") || Object.hasOwn(value, "path")) &&
+    (
+      typeof value.evidence_id === "string" ||
+      typeof value.kind === "string"
+    )
+  ) {
+    return sanitizePublicEvidenceReference(value);
+  }
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, child]) => {
+      const sanitized = sanitizePublicEvidenceTree(child);
+      return sanitized === null ? [] : [[key, sanitized]];
+    }),
+  );
+}
+
+function sanitizePublicEvidenceReference(value) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype) return null;
+  const candidate = typeof value.ref === "string"
+    ? value.ref
+    : value.ref && Object.getPrototypeOf(value.ref) === Object.prototype
+      ? value.ref.ref ?? value.ref.path
+      : value.path;
+  const ref = sanitizePublicEvidenceRef(candidate);
+  const kind = publicEvidenceKind(value.kind);
+  const output = {
+    ...nullablePublicEvidenceId("evidence_id", value.evidence_id),
+    ...nullablePublicEvidenceId("trace_id", value.trace_id),
+    ...nullablePublicEvidenceId("action_id", value.action_id),
+    ...nullablePublicEvidenceId("session_id", value.session_id),
+    ...(kind === null ? {} : { kind }),
+    ...(value.content_type === null
+      ? { content_type: null }
+      : typeof value.content_type === "string" && value.content_type.length <= 256
+        ? { content_type: value.content_type }
+        : {}),
+    ...(Object.hasOwn(value, "ref") || Object.hasOwn(value, "path")
+      ? { ref }
+      : {}),
+  };
+  return ref === null &&
+    typeof output.evidence_id !== "string"
+    ? null
+    : {
+      ...output,
+      ...(Object.hasOwn(output, "kind") ? {} : { kind: "artifact" }),
+    };
+}
+
+function nullablePublicEvidenceId(key, value) {
+  if (value === null) return { [key]: null };
+  if (
+    typeof value === "string" &&
+    value !== "" &&
+    value.length <= 256 &&
+    sanitizePublicEvidenceRef(value) === value &&
+    !value.includes("/")
+  ) {
+    return { [key]: value };
+  }
+  return {};
+}
+
+function publicEvidenceKind(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[a-z][a-z0-9_-]{0,127}$/.test(value) ||
+    PRIVATE_EVIDENCE_MARKER.test(value)
+  ) {
+    return null;
+  }
+  return value;
+}
+
 export function redactPublicUrl(value) {
   if (typeof value !== "string") return value;
 

@@ -237,6 +237,7 @@ test("action-mode content preserves attested hidden and unknown visibility witho
   });
   assert.equal(publicMap.page_map.content.length, 2, "public text deduplication is unchanged");
   assert.equal(publicMap.page_map.content[0].visible, true);
+  assert.equal(publicMap.page_map.content_complete, true);
 });
 
 test("action-mode normalization marks capped and provider-truncated enumeration incomplete", () => {
@@ -276,4 +277,27 @@ test("action-mode normalization marks capped and provider-truncated enumeration 
   const raw = { stdout: JSON.stringify(providerTruncated), result: providerTruncated };
   const normalized = normalizePageMap(raw, raw, session, { ...options, max_elements: 10 });
   assert.equal(normalized.page_map.enumeration_complete, false);
+});
+
+test("public page maps expose conservative source completeness", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      truncated: true,
+      snapshot: '- heading "Only the visible prefix" [ref=h1]',
+      refs: { h1: { role: "heading", name: "Only the visible prefix" } },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: false,
+    max_elements: 100,
+  });
+  assert.equal(normalized.ok, true);
+  assert.equal(normalized.page_map.content_truncated, false);
+  assert.equal(normalized.page_map.text_truncated, false);
+  assert.equal(normalized.page_map.content_complete, false);
 });

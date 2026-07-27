@@ -18,7 +18,7 @@ current sessionful CLI surface.
 Copy and paste this into a chat from the project you want to set up:
 
 ```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.0.1/AGENTS-SETUP.md
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.1.0/AGENTS-SETUP.md
 ```
 
 ## Install
@@ -28,7 +28,7 @@ browser-control CLI is installed as a package dependency; no global
 `agent-browser` install is required.
 
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.0.1
+npm install github:yusuf-jkhan1/browsey#v1.1.0
 npx agent-browser install
 npx browsey doctor
 ```
@@ -110,6 +110,45 @@ Flags:
 Persistent local runtimes start automatically over an owner-only Unix socket.
 Sessions have idle and maximum-lifetime leases as a crash backstop, but callers
 should still run `session stop` in cleanup.
+
+## Capture once, replay without a model
+
+For stable read-only acquisition work, an agent can capture one successful
+browser run and promote the safe parts into an immutable Recipe. Healthy
+Recipe replay uses ordinary Browsey actions and page maps, makes zero
+Browsey-side model calls, and returns a proved Acquisition Receipt.
+
+```sh
+# Start an empty journal.
+browsey capture start --json
+
+# Join one complete browser session to it.
+browsey session start --capture <capture-id> --json
+browsey action <session-id> --capture <capture-id> --input - --json
+browsey page <session-id> --capture <capture-id> --json
+browsey session stop <session-id> --capture <capture-id> --json
+
+# Finalize and compile it using an explicit extraction/output declaration.
+browsey capture finish <capture-id> --json
+browsey recipe promote <capture-id> --input promotion.json
+
+# A candidate must prove itself before it can become active.
+browsey recipe validate <recipe-id> <version> --provider local
+browsey recipe activate <recipe-id> <version> --input activation.json
+browsey recipe replay <recipe-id> --provider local
+```
+
+Recipe v1 is intentionally narrow: literal navigation, exact semantic link
+following with URL proof, and bounded extraction from a complete page map.
+Fills, buttons, arbitrary commands, redacted URLs, incomplete observations,
+and failed operations make the whole capture `not_compilable`; Browsey never
+writes a partial Recipe. If a page later drifts, replay returns
+`repair_required` with null output and diagnostic evidence. The caller can
+run a fresh discovery, validate a new candidate, and atomically activate it.
+
+Library consumers can import capture and Recipe APIs from `browsey/capture`
+and `browsey/recipes`. The authenticated HTTP service exposes the same
+capture, lifecycle, validation, and replay nouns.
 
 ### Remote provider (Steel)
 

@@ -1,7 +1,12 @@
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
+import { validateCaptureId } from "../capture/schema.mjs";
+import {
+  redactEvidenceData,
+  redactEvidenceString,
+  sanitizePublicEvidenceOutput,
+} from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
 import {
   ensureRuntime,
@@ -13,15 +18,16 @@ import {
 } from "./runtime-transport.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
+const CAPTURABLE_OPERATIONS = new Set(["start", "stop", "page", "action", "command", "screenshot"]);
 const USAGE = `Usage:
-  browsey session start [url] [--provider <local|steel>] [--json]
+  browsey session start [url] [--provider <local|steel>] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
   browsey session list [--json]
-  browsey session stop <session-id> [--json]
-  browsey page <session-id> [--json]
-  browsey action <session-id> --input <json|-> [--json]
-  browsey command <session-id> [--json] -- <browser argv...>
-  browsey screenshot <session-id> [--json]
+  browsey session stop <session-id> [--capture <capture-id>] [--json]
+  browsey page <session-id> [--capture <capture-id>] [--json]
+  browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
+  browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
+  browsey screenshot <session-id> [--capture <capture-id>] [--json]
 
 The default local runtime starts automatically over an owner-only Unix socket.
 No service process or TCP port is required. Use --input - for sensitive action
@@ -75,9 +81,11 @@ export async function runRuntimeCli(argv = [], deps = {}) {
         throw error;
       }
     }
-    const safe = redactEvidenceData(outcome.result);
+    const safe = redactEvidenceData(sanitizePublicEvidenceOutput(outcome.result));
     writeResult(stdout, safe, parsed.json, outcome.kind);
-    return outcome.result?.ok === false ? EXIT.FAILED : EXIT.OK;
+    return outcome.result?.ok === false || outcome.result?.capture?.ok === false
+      ? EXIT.FAILED
+      : EXIT.OK;
   } catch (error) {
     if (error?.code === "session_not_found" && parsed.session_id) {
       try {
@@ -112,6 +120,7 @@ async function execute(parsed, operations) {
       method: "POST",
       path: "/sessions",
       body: parsed.url ? { url: parsed.url } : {},
+      ...captureRequestHeaders(parsed.capture_id),
     });
     if (ownsStartedSession(result)) {
       try {
@@ -124,6 +133,7 @@ async function execute(parsed, operations) {
           operations,
           socket_path: runtime.socket_path,
           session_id: result.session_id,
+          capture_id: parsed.capture_id,
         });
         return {
           result: {
@@ -196,7 +206,11 @@ async function execute(parsed, operations) {
     };
   }
 
-  const result = await operations.requestRuntime({ socket_path: route.socket_path, ...request });
+  const result = await operations.requestRuntime({
+    socket_path: route.socket_path,
+    ...request,
+    ...captureRequestHeaders(parsed.capture_id),
+  });
   const terminal = parsed.operation === "stop" && (result?.ok === true || result?.label === "session_expired");
   const expired = result?.label === "session_expired";
   return {
@@ -227,7 +241,15 @@ function parseArgs(argv) {
 function parseSession(argv) {
   const [subcommand, ...rest] = argv;
   if (subcommand === "start") {
-    const parsed = { ok: true, help: false, operation: "start", provider: "local", url: null, json: false };
+    const parsed = {
+      ok: true,
+      help: false,
+      operation: "start",
+      provider: "local",
+      url: null,
+      capture_id: null,
+      json: false,
+    };
     for (let i = 0; i < rest.length; i += 1) {
       const arg = rest[i];
       if (arg === "--json") parsed.json = true;
@@ -236,7 +258,13 @@ function parseSession(argv) {
         if (!value) return { ok: false, error: "--provider requires local or steel." };
         parsed.provider = value;
       } else if (arg.startsWith("--provider=")) parsed.provider = arg.slice(11);
-      else if (arg.startsWith("-")) return { ok: false, error: `Unknown argument: ${arg}` };
+      else if (arg === "--capture") {
+        const error = setCaptureId(parsed, rest[++i]);
+        if (error) return { ok: false, error };
+      } else if (arg.startsWith("--capture=")) {
+        const error = setCaptureId(parsed, arg.slice(10));
+        if (error) return { ok: false, error };
+      } else if (arg.startsWith("-")) return { ok: false, error: `Unknown argument: ${arg}` };
       else if (!parsed.url) parsed.url = arg;
       else return { ok: false, error: `Unexpected extra argument: ${arg}` };
     }
@@ -257,7 +285,15 @@ function parseSession(argv) {
 
 function parseSessionOperation(operation, argv, options = {}) {
   if (operation === "command") return parseCommand(argv);
-  const parsed = { ok: true, help: false, operation, session_id: null, json: false, input: null };
+  const parsed = {
+    ok: true,
+    help: false,
+    operation,
+    session_id: null,
+    capture_id: null,
+    json: false,
+    input: null,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--json") parsed.json = true;
@@ -265,6 +301,12 @@ function parseSessionOperation(operation, argv, options = {}) {
       const value = argv[++i];
       if (value === undefined) return { ok: false, error: "--input requires JSON or -." };
       parsed.input = value;
+    } else if (CAPTURABLE_OPERATIONS.has(operation) && arg === "--capture") {
+      const error = setCaptureId(parsed, argv[++i]);
+      if (error) return { ok: false, error };
+    } else if (CAPTURABLE_OPERATIONS.has(operation) && arg.startsWith("--capture=")) {
+      const error = setCaptureId(parsed, arg.slice(10));
+      if (error) return { ok: false, error };
     } else if (arg.startsWith("-")) return { ok: false, error: `Unknown argument: ${arg}` };
     else if (options.sessionRequired !== false && !parsed.session_id) parsed.session_id = arg;
     else return { ok: false, error: `Unexpected extra argument: ${arg}` };
@@ -283,10 +325,25 @@ function parseCommand(argv) {
   if (separator === -1) return { ok: false, error: "command requires -- before the browser argv." };
   const before = argv.slice(0, separator);
   const command = argv.slice(separator + 1);
-  const parsed = { ok: true, help: false, operation: "command", session_id: null, json: false, command };
-  for (const arg of before) {
+  const parsed = {
+    ok: true,
+    help: false,
+    operation: "command",
+    session_id: null,
+    capture_id: null,
+    json: false,
+    command,
+  };
+  for (let i = 0; i < before.length; i += 1) {
+    const arg = before[i];
     if (arg === "--json") parsed.json = true;
-    else if (!arg.startsWith("-") && !parsed.session_id) parsed.session_id = arg;
+    else if (arg === "--capture") {
+      const error = setCaptureId(parsed, before[++i]);
+      if (error) return { ok: false, error };
+    } else if (arg.startsWith("--capture=")) {
+      const error = setCaptureId(parsed, arg.slice(10));
+      if (error) return { ok: false, error };
+    } else if (!arg.startsWith("-") && !parsed.session_id) parsed.session_id = arg;
     else return { ok: false, error: `Unknown command argument: ${arg}` };
   }
   if (!parsed.session_id) return { ok: false, error: "command requires a session-id." };
@@ -311,7 +368,7 @@ function writeResult(stdout, result, json, kind) {
   stdout(`${JSON.stringify(result, null, 2)}\n`);
 }
 
-async function cleanupUnroutedSession({ operations, socket_path, session_id }) {
+async function cleanupUnroutedSession({ operations, socket_path, session_id, capture_id }) {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -319,6 +376,7 @@ async function cleanupUnroutedSession({ operations, socket_path, session_id }) {
         socket_path,
         method: "DELETE",
         path: `/sessions/${session_id}`,
+        ...captureRequestHeaders(capture_id),
       });
       if (last?.ok === true || last?.label === LABEL.SESSION_EXPIRED) {
         return {
@@ -384,6 +442,27 @@ function isHttpUrl(value) {
   } catch {
     return false;
   }
+}
+
+function setCaptureId(parsed, value) {
+  if (value === undefined || value === "") {
+    return "--capture requires a capture ID.";
+  }
+  if (parsed.capture_id !== null) {
+    return "--capture may be specified only once.";
+  }
+  try {
+    parsed.capture_id = validateCaptureId(value);
+    return null;
+  } catch {
+    return "--capture must be a valid bcp_ capture ID.";
+  }
+}
+
+function captureRequestHeaders(captureId) {
+  return captureId
+    ? { headers: { "x-browsey-capture-id": captureId } }
+    : {};
 }
 
 function readAllStdin() {

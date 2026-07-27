@@ -6,7 +6,7 @@
 # a broken frontend fails the job, with the screenshot + observed facts in the log.
 #
 # Prereq in your repo: add Browsey as a dev dependency once —
-#   npm install --save-dev github:yusuf-jkhan1/browsey#v1.0.1
+#   npm install --save-dev github:yusuf-jkhan1/browsey#v1.1.0
 # and commit at least one suite (e.g. verify/smoke.suite.json).
 
 name: frontend-verification

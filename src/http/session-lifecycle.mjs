@@ -67,6 +67,7 @@ export function createSessionLifecycle({
         lastActivityAt: timestamp,
         inFlight: 0,
         stopPromise: null,
+        stopCaptureId: null,
       });
     }
     notifyActivityChanged();
@@ -125,17 +126,39 @@ export function createSessionLifecycle({
 
   async function stopSession(sessionId, options = {}) {
     const record = sessions.get(sessionId);
-    if (record?.stopPromise) return record.stopPromise;
+    const requestedCaptureId = captureIdFromContext(options.context);
+    if (record?.stopPromise) {
+      // Sharing an already-captured stop is safe for an uncaptured caller, and
+      // duplicate calls for the same capture must collapse to one record.
+      // A captured caller cannot share an uncaptured stop (or a stop for a
+      // different capture), because doing so would silently omit its terminal
+      // capture record. Serialize one idempotent stop behind the in-flight call
+      // so the provider is never stopped concurrently.
+      if (
+        requestedCaptureId !== null &&
+        requestedCaptureId !== record.stopCaptureId
+      ) {
+        return record.stopPromise.then(
+          () => stopSession(sessionId, options),
+          () => stopSession(sessionId, options),
+        );
+      }
+      return record.stopPromise;
+    }
 
     const input = { session_id: sessionId };
     if (options.reason !== undefined) input.reason = options.reason;
     if (options.timeout_ms !== undefined) input.timeout_ms = options.timeout_ms;
-    const context = options.signal ? { signal: options.signal } : {};
+    const context = {
+      ...(options.context ?? {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    };
 
     const promise = Promise.resolve().then(() => client.stop_session(input, context));
     if (record) {
       record.lifecycleState = "stopping";
       record.stopPromise = promise;
+      record.stopCaptureId = requestedCaptureId;
       notifyActivityChanged();
     }
     try {
@@ -157,7 +180,10 @@ export function createSessionLifecycle({
       throw error;
     } finally {
       const retained = sessions.get(sessionId);
-      if (retained?.stopPromise === promise) retained.stopPromise = null;
+      if (retained?.stopPromise === promise) {
+        retained.stopPromise = null;
+        retained.stopCaptureId = null;
+      }
     }
   }
 
@@ -332,6 +358,13 @@ function ownedSessionId(receipt) {
   if (!ownsCleanup) return null;
   const sessionId = receipt.session_id ?? receipt.session?.session_id;
   return typeof sessionId === "string" && sessionId.length > 0 ? sessionId : null;
+}
+
+function captureIdFromContext(context) {
+  const captureId = context?.capture_id;
+  return typeof captureId === "string" && captureId.length > 0
+    ? captureId
+    : null;
 }
 
 function expirationReason(record, timestamp, idleLeaseMs, hardLeaseMs) {

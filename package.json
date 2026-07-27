@@ -1,7 +1,7 @@
 {
   "name": "browsey",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Agent-friendly browser automation and frontend verification tool",
   "license": "UNLICENSED",
   "bin": {
@@ -28,11 +28,13 @@
     "./core": "./src/core/index.mjs",
     "./providers": "./src/providers/index.mjs",
     "./brain": "./src/brain/openai-compatible.mjs",
-    "./http": "./src/http/server.mjs"
+    "./http": "./src/http/server.mjs",
+    "./capture": "./src/capture/index.mjs",
+    "./recipes": "./src/recipes/index.mjs"
   },
   "scripts": {
     "check": "bash scripts/check.sh",
-    "test": "node --test test/*.test.mjs test/actions/*.test.mjs test/brain/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/http/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/providers/steel/*.test.mjs test/verify/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/actions/*.test.mjs test/brain/*.test.mjs test/capture/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/http/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/providers/steel/*.test.mjs test/recipes/*.test.mjs test/verify/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"
   },
   "dependencies": {

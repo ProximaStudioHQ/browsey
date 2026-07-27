@@ -33,14 +33,16 @@ usage() {
 Usage:
   browsey verify <suite.json> [--headed] [--json] [--provider <name>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
-  browsey session start [url] [--provider <name>] [--json]
+  browsey session start [url] [--provider <name>] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
   browsey session list [--json]
-  browsey session stop <session-id> [--json]
-  browsey page <session-id> [--json]
-  browsey action <session-id> --input <json|-> [--json]
-  browsey command <session-id> [--json] -- <browser argv...>
-  browsey screenshot <session-id> [--json]
+  browsey session stop <session-id> [--capture <capture-id>] [--json]
+  browsey page <session-id> [--capture <capture-id>] [--json]
+  browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
+  browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
+  browsey screenshot <session-id> [--capture <capture-id>] [--json]
+  browsey capture start|show|finish|delete
+  browsey recipe promote|list|inspect|validate|activate|replay|rollback|retire
   browsey self-test [--json]
   browsey serve [--provider <name>] [--port <n>] [--host <addr>] [--insecure]
   browsey doctor
@@ -55,6 +57,8 @@ Commands:
   action    Run one typed action and prove its outcome.
   command   Run one bounded low-level browser control command.
   screenshot Capture screenshot evidence from a persistent session.
+  capture   Manage explicit compile-safe browser captures.
+  recipe    Promote, validate, activate, and replay deterministic Recipes.
   self-test Prove Browsey's session, action, evidence, and cleanup path.
   serve     Start the Browsey HTTP service (needs BROWSEY_API_KEY, or --insecure).
   doctor    Check the CLI and prove that a browser can launch.
@@ -77,6 +81,12 @@ case "$command" in
     ;;
   session|page|action|command|screenshot)
     exec node "$STACK_ROOT/src/cli/runtime.mjs" "$command" "$@"
+    ;;
+  capture)
+    exec node "$STACK_ROOT/src/cli/capture.mjs" "$@"
+    ;;
+  recipe)
+    exec node "$STACK_ROOT/src/cli/recipe.mjs" "$@"
     ;;
   self-test)
     exec node "$STACK_ROOT/src/cli/self-test.mjs" "$@"

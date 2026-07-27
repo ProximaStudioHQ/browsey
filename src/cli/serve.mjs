@@ -33,6 +33,8 @@ Starts the Browsey HTTP service: a single BrowseyClient exposed over JSON routes
 POST /sessions, POST /sessions/:id/command,
 POST /sessions/:id/action, POST /sessions/:id/page_map,
 POST /sessions/:id/prompt, DELETE /sessions/:id).
+Capture and Recipe lifecycle routes are enabled under /captures and /recipes,
+including promotion, validation, activation, replay, rollback, and retirement.
 Operation responses are the raw, already-redacted Browsey receipts; session
 status routes expose only lifecycle and lease metadata.
 
@@ -105,7 +107,13 @@ export async function runServeCli(argv = [], deps = {}) {
   let server;
   try {
     const client = createClient({ provider: args.provider });
-    server = createServer({ client, apiKey, brain, insecure: args.insecure });
+    server = createServer({
+      client,
+      apiKey,
+      brain,
+      insecure: args.insecure,
+      recipes: true,
+    });
   } catch (error) {
     // Missing key without --insecure, a missing STEEL_API_KEY, etc. — a
     // configuration error, not a runtime failure.

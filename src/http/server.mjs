@@ -19,6 +19,8 @@
 //                                          the server's configured brain is passed
 //                                          via the call context)
 //   DELETE /sessions/:id               -> stop_session
+// When `recipeService` is injected, authenticated `/captures` and `/recipes`
+// routes mirror its capture, promotion, lifecycle, validation, and replay nouns.
 // The path `:id` becomes `session_id` on the input.
 //
 // Auth: `Authorization: Bearer <apiKey>` on EVERY route (health included), so a
@@ -34,6 +36,11 @@ import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+import { validateCaptureId } from "../capture/schema.mjs";
+import { createFileCaptureStore } from "../capture/store.mjs";
+import { sanitizePublicEvidenceOutput } from "../core/evidence.mjs";
+import { createRecipeService } from "../recipes/service.mjs";
+import { createFileRecipeStore } from "../recipes/store.mjs";
 import {
   createSessionLifecycle,
   DEFAULT_DRAIN_TIMEOUT_MS,
@@ -44,6 +51,8 @@ const SERVER_LIFECYCLES = new WeakMap();
 
 export function createHttpServer({
   client,
+  recipeService,
+  recipes = false,
   apiKey,
   brain,
   insecure = false,
@@ -71,6 +80,13 @@ export function createHttpServer({
   // Auth is enforced whenever a key exists. It is skipped only in the explicit
   // keyless-insecure mode, where there is nothing to compare against.
   const requireAuth = Boolean(apiKey);
+  const activeRecipeService = recipeService ?? (recipes
+    ? createRecipeService({
+        client,
+        captureStore: createFileCaptureStore(),
+        recipeStore: createFileRecipeStore(),
+      })
+    : undefined);
   const logLine = typeof log === "function" ? log : (line) => process.stderr.write(`${line}\n`);
   const health = {
     ok: true,
@@ -97,6 +113,7 @@ export function createHttpServer({
         req,
         res,
         client,
+        recipeService: activeRecipeService,
         brain,
         apiKey,
         requireAuth,
@@ -154,6 +171,7 @@ async function handleRequest({
   req,
   res,
   client,
+  recipeService,
   brain,
   apiKey,
   requireAuth,
@@ -174,9 +192,22 @@ async function handleRequest({
     return;
   }
 
+  const capture = readCaptureHeader(req);
+  if (!capture.ok) {
+    sendJson(res, 400, errorBody(
+      "invalid_capture_id",
+      "X-Browsey-Capture-Id must contain one valid bcp_ capture ID.",
+    ));
+    finish(400);
+    return;
+  }
+
   const segments = pathname.split("/").filter(Boolean);
   let pathMatched = false;
-  for (const route of ROUTES) {
+  const routes = recipeService === undefined
+    ? ROUTES
+    : [...ROUTES, ...RECIPE_ROUTES];
+  for (const route of routes) {
     const params = matchSegments(route.segments, segments);
     if (!params) continue;
     pathMatched = true;
@@ -185,10 +216,12 @@ async function handleRequest({
       req,
       params,
       client,
+      recipeService,
       brain,
       lifecycle,
       signal,
       health,
+      captureId: capture.captureId,
     });
     sendJson(res, status, body);
     finish(status);
@@ -217,6 +250,38 @@ const ROUTES = [
   { method: "POST", segments: ["sessions", ":id", "page_map"], handler: handlePageMap },
   { method: "POST", segments: ["sessions", ":id", "prompt"], handler: handlePrompt },
   { method: "DELETE", segments: ["sessions", ":id"], handler: handleStopSession },
+];
+
+const RECIPE_ROUTES = [
+  { method: "POST", segments: ["captures"], handler: handleStartCapture },
+  { method: "GET", segments: ["captures", ":id"], handler: handleGetCapture },
+  { method: "DELETE", segments: ["captures", ":id"], handler: handleDeleteCapture },
+  { method: "POST", segments: ["captures", ":id", "finish"], handler: handleFinishCapture },
+  { method: "POST", segments: ["recipes", "promote"], handler: handlePromoteRecipe },
+  { method: "GET", segments: ["recipes"], handler: handleListRecipes },
+  { method: "GET", segments: ["recipes", ":id"], handler: handleInspectActiveRecipe },
+  {
+    method: "GET",
+    segments: ["recipes", ":id", "versions", ":version"],
+    handler: handleInspectRecipeVersion,
+  },
+  {
+    method: "POST",
+    segments: ["recipes", ":id", "versions", ":version", "validate"],
+    handler: handleValidateRecipeVersion,
+  },
+  {
+    method: "POST",
+    segments: ["recipes", ":id", "versions", ":version", "activate"],
+    handler: handleActivateRecipeVersion,
+  },
+  { method: "POST", segments: ["recipes", ":id", "replay"], handler: handleReplayRecipe },
+  {
+    method: "POST",
+    segments: ["recipes", ":id", "versions", ":version", "rollback"],
+    handler: handleRollbackRecipeVersion,
+  },
+  { method: "POST", segments: ["recipes", ":id", "retire"], handler: handleRetireRecipe },
 ];
 
 async function handleHealth({ health, lifecycle }) {
@@ -252,45 +317,54 @@ async function handleSessionStatus({ params, lifecycle }) {
   return { status: 200, body: status };
 }
 
-async function handleStartSession({ req, client, lifecycle, signal }) {
+async function handleStartSession({ req, client, lifecycle, signal, captureId }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
-  const receipt = await client.start_session(parsed.value, { signal });
+  const receipt = await client.start_session(parsed.value, browserContext(signal, captureId));
   await lifecycle.trackStartedSession(receipt);
   return { status: 200, body: receipt };
 }
 
-async function handleCommand({ req, params, client, lifecycle, signal }) {
+async function handleCommand({ req, params, client, lifecycle, signal, captureId }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
     body: await lifecycle.runSessionOperation(params.id, () =>
-      client.run_command({ ...parsed.value, session_id: params.id }, { signal })),
+      client.run_command(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId),
+      )),
   };
 }
 
-async function handleAction({ req, params, client, lifecycle, signal }) {
+async function handleAction({ req, params, client, lifecycle, signal, captureId }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
     body: await lifecycle.runSessionOperation(params.id, () =>
-      client.run_action({ ...parsed.value, session_id: params.id }, { signal })),
+      client.run_action(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId),
+      )),
   };
 }
 
-async function handlePageMap({ req, params, client, lifecycle, signal }) {
+async function handlePageMap({ req, params, client, lifecycle, signal, captureId }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
     status: 200,
     body: await lifecycle.runSessionOperation(params.id, () =>
-      client.page_map({ ...parsed.value, session_id: params.id }, { signal })),
+      client.page_map(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId),
+      )),
   };
 }
 
-async function handlePrompt({ req, params, client, brain, lifecycle, signal }) {
+async function handlePrompt({ req, params, client, brain, lifecycle, signal, captureId }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   // The server's configured brain is injected via the call context; run_prompt
@@ -298,12 +372,246 @@ async function handlePrompt({ req, params, client, brain, lifecycle, signal }) {
   return {
     status: 200,
     body: await lifecycle.runSessionOperation(params.id, () =>
-      client.run_prompt({ ...parsed.value, session_id: params.id }, { brain, signal })),
+      client.run_prompt(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId, { brain }),
+      )),
   };
 }
 
-async function handleStopSession({ params, lifecycle }) {
-  return { status: 200, body: await lifecycle.stopSession(params.id) };
+async function handleStopSession({ params, lifecycle, captureId }) {
+  return {
+    status: 200,
+    body: await lifecycle.stopSession(params.id, {
+      context: browserContext(undefined, captureId),
+    }),
+  };
+}
+
+async function handleStartCapture({ req, recipeService }) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "capture",
+    () => recipeService.startCapture(),
+  );
+}
+
+async function handleGetCapture({ params, recipeService }) {
+  const captureId = captureIdFromPath(params.id);
+  if (!captureId.ok) return captureId.error;
+  return callRecipeService(
+    "capture",
+    () => recipeService.getCapture({ capture_id: captureId.value }),
+  );
+}
+
+async function handleFinishCapture({ req, params, recipeService }) {
+  const captureId = captureIdFromPath(params.id);
+  if (!captureId.ok) return captureId.error;
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "capture",
+    () => recipeService.finishCapture({ capture_id: captureId.value }),
+  );
+}
+
+async function handleDeleteCapture({ req, params, recipeService }) {
+  const captureId = captureIdFromPath(params.id);
+  if (!captureId.ok) return captureId.error;
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "capture",
+    () => recipeService.deleteCapture({
+      ...parsed.value,
+      capture_id: captureId.value,
+    }),
+  );
+}
+
+async function handlePromoteRecipe({ req, recipeService }) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.promote(parsed.value),
+  );
+}
+
+async function handleListRecipes({ recipeService }) {
+  return callRecipeService(
+    "recipe",
+    () => recipeService.listRecipes(),
+  );
+}
+
+async function handleInspectActiveRecipe({ params, recipeService }) {
+  const recipeId = recipeIdFromPath(params.id);
+  if (!recipeId.ok) return recipeId.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.inspectRecipe({ recipe_id: recipeId.value }),
+  );
+}
+
+async function handleInspectRecipeVersion({ params, recipeService }) {
+  const parsed = recipeVersionRequest(params);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.inspectRecipe(parsed.value),
+  );
+}
+
+async function handleValidateRecipeVersion({ req, params, recipeService }) {
+  return handleVersionedRecipeMutation({
+    req,
+    params,
+    recipeService,
+    method: "validateRecipeVersion",
+  });
+}
+
+async function handleActivateRecipeVersion({ req, params, recipeService }) {
+  return handleVersionedRecipeMutation({
+    req,
+    params,
+    recipeService,
+    method: "activateRecipe",
+  });
+}
+
+async function handleRollbackRecipeVersion({ req, params, recipeService }) {
+  return handleVersionedRecipeMutation({
+    req,
+    params,
+    recipeService,
+    method: "rollbackRecipe",
+  });
+}
+
+async function handleVersionedRecipeMutation({
+  req,
+  params,
+  recipeService,
+  method,
+}) {
+  const pathInput = recipeVersionRequest(params);
+  if (!pathInput.ok) return pathInput.error;
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService[method]({
+      ...parsed.value,
+      ...pathInput.value,
+    }),
+  );
+}
+
+async function handleReplayRecipe({ req, params, recipeService }) {
+  return handleRecipeMutation({
+    req,
+    params,
+    recipeService,
+    method: "replayActive",
+  });
+}
+
+async function handleRetireRecipe({ req, params, recipeService }) {
+  return handleRecipeMutation({
+    req,
+    params,
+    recipeService,
+    method: "retireRecipe",
+  });
+}
+
+async function handleRecipeMutation({ req, params, recipeService, method }) {
+  const recipeId = recipeIdFromPath(params.id);
+  if (!recipeId.ok) return recipeId.error;
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService[method]({
+      ...parsed.value,
+      recipe_id: recipeId.value,
+    }),
+  );
+}
+
+async function callRecipeService(noun, operation) {
+  try {
+    return { status: 200, body: await operation() };
+  } catch {
+    return {
+      status: 500,
+      body: errorBody(
+        `${noun}_service_error`,
+        `${noun === "capture" ? "Capture" : "Recipe"} service request failed.`,
+      ),
+    };
+  }
+}
+
+function captureIdFromPath(value) {
+  try {
+    return { ok: true, value: validateCaptureId(value) };
+  } catch {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        body: errorBody("invalid_capture_id", "Capture ID is invalid."),
+      },
+    };
+  }
+}
+
+function recipeIdFromPath(value) {
+  if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) {
+    return { ok: true, value };
+  }
+  return {
+    ok: false,
+    error: {
+      status: 400,
+      body: errorBody("invalid_recipe_id", "Recipe ID is invalid."),
+    },
+  };
+}
+
+function recipeVersionRequest(params) {
+  const recipeId = recipeIdFromPath(params.id);
+  if (!recipeId.ok) return recipeId;
+  if (!/^[1-9]\d*$/.test(params.version)) {
+    return invalidRecipeVersion();
+  }
+  const version = Number(params.version);
+  if (!Number.isSafeInteger(version)) return invalidRecipeVersion();
+  return {
+    ok: true,
+    value: {
+      recipe_id: recipeId.value,
+      version,
+    },
+  };
+}
+
+function invalidRecipeVersion() {
+  return {
+    ok: false,
+    error: {
+      status: 400,
+      body: errorBody(
+        "invalid_recipe_version",
+        "Recipe version must be a positive integer.",
+      ),
+    },
+  };
 }
 
 async function drainServerAndSessions({ server, lifecycle, timeoutMs, reason }) {
@@ -349,6 +657,27 @@ function requestAbortSignal(req, res) {
       req.removeListener("aborted", abort);
       res.removeListener("close", abortOnPrematureClose);
     },
+  };
+}
+
+function readCaptureHeader(req) {
+  const value = req.headers["x-browsey-capture-id"];
+  if (value === undefined) return { ok: true, captureId: null };
+  if (Array.isArray(value)) return { ok: false, captureId: null };
+  try {
+    return { ok: true, captureId: validateCaptureId(value) };
+  } catch {
+    return { ok: false, captureId: null };
+  }
+}
+
+function browserContext(signal, captureId, extra = {}) {
+  return {
+    ...extra,
+    ...(signal === undefined ? {} : { signal }),
+    ...(captureId === null || captureId === undefined
+      ? {}
+      : { capture_id: captureId }),
   };
 }
 
@@ -441,7 +770,9 @@ function readBody(req) {
 }
 
 function sendJson(res, status, body) {
-  const payload = JSON.stringify(body ?? null);
+  const payload = JSON.stringify(
+    sanitizePublicEvidenceOutput(body ?? null),
+  );
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   res.end(payload);
 }

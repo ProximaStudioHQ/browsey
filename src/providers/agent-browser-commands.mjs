@@ -194,6 +194,7 @@ export function normalizePageMap(raw, output, session, options, redact = identit
       content_count: allContent.length,
       max_content_items: PAGE_MAP_CONTENT_MAX_ITEMS,
       content_truncated: contentTruncated,
+      content_complete: !contentTruncated && !textTruncated && !sourceTruncated,
       elements,
       element_count: elements.length,
       raw_element_count: elementRefs.length,

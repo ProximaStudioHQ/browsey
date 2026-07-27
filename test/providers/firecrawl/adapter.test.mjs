@@ -1409,6 +1409,7 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
     content_count: 4,
     max_content_items: 200,
     content_truncated: false,
+    content_complete: true,
     elements: [
       {
         ref: "e1",

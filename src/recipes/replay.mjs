@@ -1,0 +1,565 @@
+import { createRecipeRunId, createTraceId } from "../core/ids.mjs";
+import { sanitizePublicEvidenceRef } from "../core/evidence.mjs";
+import { extractPageMap } from "./extract.mjs";
+import {
+  assertValidRecipe,
+  validateJsonSchema,
+} from "./schema.mjs";
+import { assertValidAcquisitionReceipt } from "./receipt.mjs";
+
+const DRIFT_LABELS = new Set([
+  "navigation_failed",
+  "postcondition_failed",
+  "page_drifted",
+  "target_not_found",
+  "target_ambiguous",
+  "target_not_actionable",
+  "observation_failed",
+]);
+const CHALLENGE_LABELS = new Set([
+  "auth_required",
+  "email_verification_required",
+  "mfa_required",
+  "captcha_required",
+  "human_required",
+]);
+
+export async function replayRecipe({
+  client,
+  recipe,
+  inputs = {},
+  context = {},
+} = {}) {
+  const clock = context.now ?? (() => new Date());
+  const startedAt = asDate(clock());
+  const runId = createRecipeRunId(context.idFactory);
+  const traceId = createTraceId(context.idFactory);
+  const callContext = {
+    ...context,
+    trace_id: traceId,
+    action_id: undefined,
+    trace: context.trace ?? true,
+  };
+  const base = {
+    receipt_version: 1,
+    operation: "recipe_replay",
+    recipe: recipeIdentity(recipe),
+    provider: providerFromClient(client),
+    run_id: runId,
+    trace_id: traceId,
+    observed_at: null,
+    collected_at: null,
+    proofs: [],
+    evidence_refs: [],
+    execution: {
+      browsey_model_calls: 0,
+      browsey_model_tokens: 0,
+      browser_ms: 0,
+      proxy_bytes: null,
+    },
+    challenge: null,
+    human_required: false,
+  };
+
+  let normalizedRecipe;
+  try {
+    normalizedRecipe = assertValidRecipe(recipe);
+  } catch (error) {
+    base.recipe = { id: null, version: null, digest: null };
+    return finish(base, startedAt, clock, {
+      ok: false,
+      status: "failed",
+      output: null,
+      failure: {
+        node_id: null,
+        node_index: -1,
+        label: "invalid_recipe",
+        message: "Recipe replay requires a valid immutable Recipe.",
+        retry_hint: "Inspect or promote a valid Recipe before replaying.",
+        details: null,
+      },
+    });
+  }
+
+  const inputValidation = validateJsonSchema(normalizedRecipe.input_schema, inputs);
+  if (!inputValidation.ok) {
+    return finish(base, startedAt, clock, {
+      ok: false,
+      status: "failed",
+      output: null,
+      failure: {
+        node_id: null,
+        node_index: -1,
+        label: "validation_failed",
+        message: "Recipe inputs did not match the declared input schema.",
+        retry_hint: "Correct the Recipe inputs before replaying.",
+        details: inputValidation.errors,
+      },
+    });
+  }
+
+  let sessionId = null;
+  let provider = base.provider;
+  let usefulAcquisition = false;
+  let terminal = null;
+  const output = {};
+  const proofs = [];
+  const evidenceRefs = [];
+
+  try {
+    const profileInput = normalizedRecipe.session.profile_key_input;
+    const startInput = profileInput === null
+      ? {}
+      : { profile_key: inputs[profileInput] };
+    const start = await client.start_session(startInput, callContext);
+    collectEvidence(evidenceRefs, start);
+    provider = typeof start?.provider === "string" && start.provider !== ""
+      ? start.provider
+      : provider;
+    base.provider = provider;
+    sessionId = ownedSessionId(start);
+    if (start?.ok !== true || !sessionId) {
+      terminal = fromOperationFailure(start, null, -1, false);
+    }
+
+    for (let index = 0; terminal === null && index < normalizedRecipe.nodes.length; index += 1) {
+      const node = normalizedRecipe.nodes[index];
+      if (node.kind === "navigate" || node.kind === "follow_link") {
+        const receipt = await runActionNode({
+          client,
+          sessionId,
+          node,
+          context: callContext,
+        });
+        collectEvidence(evidenceRefs, receipt);
+        proofs.push({
+          node_id: node.id,
+          kind: node.kind === "navigate" ? "navigation" : "postcondition",
+          ok: receipt?.ok === true,
+          trace_id: receipt?.trace_id ?? traceId,
+        });
+        if (receipt?.ok !== true) {
+          terminal = fromOperationFailure(receipt, node, index, usefulAcquisition);
+          await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+        }
+        continue;
+      }
+
+      const mapReceipt = await client.page_map({ session_id: sessionId }, callContext);
+      collectEvidence(evidenceRefs, mapReceipt);
+      if (mapReceipt?.ok !== true) {
+        terminal = fromOperationFailure(mapReceipt, node, index, usefulAcquisition);
+        await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+        continue;
+      }
+
+      const extracted = extractPageMap({ node, page_map: mapReceipt.page_map });
+      proofs.push(...(extracted.proofs ?? []).map((proof) => ({
+        ...proof,
+        node_id: node.id,
+        trace_id: mapReceipt.trace_id ?? traceId,
+      })));
+      if (!extracted.ok) {
+        terminal = {
+          ok: false,
+          status: "repair_required",
+          output: null,
+          failure: {
+            node_id: node.id,
+            node_index: index,
+            label: extracted.failure?.code ?? "postcondition_failed",
+            message: extracted.failure?.message ?? "The declared extraction proof failed.",
+            retry_hint: "Discover and validate a candidate Recipe through a fresh capture.",
+            details: extracted.failure?.details ?? null,
+          },
+        };
+        await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+        continue;
+      }
+      Object.assign(output, extracted.output);
+      usefulAcquisition = true;
+    }
+
+    if (terminal === null) {
+      const schema = validateJsonSchema(
+        normalizedRecipe.output_contract.json_schema,
+        output,
+      );
+      proofs.push({
+        node_id: null,
+        kind: "json_schema",
+        ok: schema.ok,
+        trace_id: traceId,
+      });
+      if (!schema.ok) {
+        terminal = {
+          ok: false,
+          status: "repair_required",
+          output: null,
+          failure: {
+            node_id: null,
+            node_index: normalizedRecipe.nodes.length,
+            label: "postcondition_failed",
+            message: "Acquired output did not match the Recipe output contract.",
+            retry_hint: "Repair the acquisition or deliberately version the output contract.",
+            details: schema.errors,
+          },
+        };
+        await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+      }
+    }
+  } catch {
+    terminal = {
+      ok: false,
+      status: usefulAcquisition ? "acquisition_partial" : "failed",
+      output: null,
+      failure: failureFromError(-1, "task_failed"),
+    };
+  } finally {
+    if (sessionId) {
+      const cleanup = await confirmedCleanup(client, sessionId, callContext);
+      collectEvidence(evidenceRefs, cleanup.receipt);
+      proofs.push({
+        node_id: null,
+        kind: "cleanup",
+        ok: cleanup.ok,
+        trace_id: cleanup.receipt?.trace_id ?? traceId,
+      });
+      if (!cleanup.ok) {
+        const primaryTerminal = terminal;
+        const primary = primaryTerminal?.failure ?? null;
+        const challenge = primaryTerminal?.challenge ?? null;
+        const humanRequired = primaryTerminal?.human_required === true ||
+          challenge !== null;
+        const recovery = cleanupRecovery(sessionId);
+        terminal = {
+          ok: false,
+          status: humanRequired
+            ? "failed"
+            : usefulAcquisition ? "acquisition_partial" : "failed",
+          output: null,
+          failure: {
+            node_id: null,
+            node_index: normalizedRecipe.nodes.length,
+            label: cleanup.receipt?.label ?? "cleanup_failed",
+            message: "Browser session cleanup was not confirmed.",
+            retry_hint: recovery === null
+              ? "Retry Browsey session cleanup before starting more browser work."
+              : "Call Browsey stop_session with failure.details.cleanup_recovery.session_id.",
+            details: {
+              ...(primary === null ? {} : { primary }),
+              ...(recovery === null ? {} : { cleanup_recovery: recovery }),
+            },
+          },
+          challenge,
+          human_required: humanRequired,
+        };
+      }
+    }
+  }
+
+  base.provider = provider;
+  base.proofs = proofs;
+  base.evidence_refs = dedupeEvidence(evidenceRefs);
+  if (terminal !== null) {
+    base.challenge = normalizeChallenge(terminal.challenge);
+    base.human_required = terminal.human_required === true;
+    return finish(base, startedAt, clock, {
+      ...terminal,
+      challenge: base.challenge,
+      human_required: base.human_required,
+    });
+  }
+  return finish(base, startedAt, clock, {
+    ok: true,
+    status: "acquisition_complete",
+    output,
+    failure: null,
+  });
+}
+
+export function failedActiveReplayReceipt({
+  client,
+  label = "recipe_inactive",
+  context = {},
+} = {}) {
+  const clock = context.now ?? (() => new Date());
+  const startedAt = asDate(clock());
+  const traceId = createTraceId(context.idFactory);
+  const base = {
+    receipt_version: 1,
+    operation: "recipe_replay",
+    recipe: { id: null, version: null, digest: null },
+    provider: providerFromClient(client),
+    run_id: createRecipeRunId(context.idFactory),
+    trace_id: traceId,
+    observed_at: null,
+    collected_at: null,
+    proofs: [],
+    evidence_refs: [],
+    execution: {
+      browsey_model_calls: 0,
+      browsey_model_tokens: 0,
+      browser_ms: 0,
+      proxy_bytes: null,
+    },
+    challenge: null,
+    human_required: false,
+  };
+  return finish(base, startedAt, clock, {
+    ok: false,
+    status: "failed",
+    output: null,
+    failure: {
+      node_id: null,
+      node_index: -1,
+      label: label === "recipe_inactive" ? label : "recipe_unavailable",
+      message: label === "recipe_inactive"
+        ? "No active Recipe could be resolved for replay."
+        : "The active Recipe could not be resolved for replay.",
+      retry_hint: label === "recipe_inactive"
+        ? "Activate a validated Recipe version before replaying."
+        : "Inspect the Recipe registry before retrying replay.",
+      details: null,
+    },
+  });
+}
+
+async function runActionNode({ client, sessionId, node, context }) {
+  if (node.kind === "navigate") {
+    return client.run_action({
+      session_id: sessionId,
+      action: { type: "navigate", url: node.url.literal },
+      postcondition: node.proof,
+    }, context);
+  }
+  return client.run_action({
+    session_id: sessionId,
+    action: {
+      type: "click",
+      target: {
+        role: node.target.role,
+        name: node.target.name,
+        exact: node.target.exact,
+      },
+    },
+    postcondition: node.proof,
+  }, context);
+}
+
+async function captureDiagnostic(client, sessionId, context, evidenceRefs) {
+  try {
+    const receipt = await client.run_command(
+      { session_id: sessionId, command: ["screenshot"] },
+      context,
+    );
+    collectEvidence(evidenceRefs, receipt);
+  } catch {
+    // Diagnostic evidence cannot mask the primary replay failure.
+  }
+}
+
+async function confirmedCleanup(client, sessionId, context) {
+  let receipt = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      receipt = await client.stop_session({ session_id: sessionId }, context);
+    } catch (error) {
+      receipt = {
+        ok: false,
+        label: "cleanup_failed",
+        retry_hint: "Retry cleanup.",
+        error: { message: String(error?.message ?? error) },
+      };
+    }
+    if (receipt?.ok === true || receipt?.label === "session_expired") {
+      return { ok: true, receipt };
+    }
+  }
+  return { ok: false, receipt };
+}
+
+function fromOperationFailure(receipt, node, index, usefulAcquisition) {
+  const label = receipt?.label ?? "task_failed";
+  const challenge = receipt?.challenge ?? null;
+  const humanRequired = receipt?.human_required === true ||
+    challenge !== null ||
+    CHALLENGE_LABELS.has(label);
+  const deterministic = !humanRequired && DRIFT_LABELS.has(label);
+  return {
+    ok: false,
+    status: humanRequired
+      ? "failed"
+      : deterministic
+      ? "repair_required"
+      : usefulAcquisition ? "acquisition_partial" : "failed",
+    output: null,
+    failure: {
+      node_id: node?.id ?? null,
+      node_index: index,
+      label,
+      message: "Browsey could not complete the Recipe node.",
+      retry_hint: deterministic
+        ? "Discover and validate a candidate Recipe through a fresh capture."
+        : humanRequired
+          ? "Resolve the reported browser challenge before replaying."
+          : "Retry only after checking the normalized failure label.",
+      details: null,
+    },
+    challenge,
+    human_required: humanRequired,
+  };
+}
+
+function finish(base, startedAt, clock, outcome) {
+  const collectedAt = asDate(clock());
+  return assertValidAcquisitionReceipt({
+    ...base,
+    ...outcome,
+    collected_at: collectedAt.toISOString(),
+    execution: {
+      ...base.execution,
+      browser_ms: Math.max(0, collectedAt.getTime() - startedAt.getTime()),
+    },
+  });
+}
+
+function recipeIdentity(recipe) {
+  return {
+    id: typeof recipe?.recipe_id === "string" ? recipe.recipe_id : null,
+    version: Number.isInteger(recipe?.recipe_version) ? recipe.recipe_version : null,
+    digest: typeof recipe?.digest === "string" ? recipe.digest : null,
+  };
+}
+
+function ownedSessionId(receipt) {
+  return typeof receipt?.session_id === "string" && receipt.session_id !== ""
+    ? receipt.session_id
+    : null;
+}
+
+function failureFromError(index, label) {
+  return {
+    node_id: null,
+    node_index: index,
+    label,
+    message: "Browsey could not complete Recipe replay.",
+    retry_hint: "Retry only after checking the normalized failure label.",
+    details: null,
+  };
+}
+
+function collectEvidence(output, receipt) {
+  walkEvidence(receipt?.evidence, output);
+}
+
+function walkEvidence(value, output) {
+  if (Array.isArray(value)) {
+    for (const item of value) walkEvidence(item, output);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const ref = evidenceReference(value);
+  if (ref) output.push(ref);
+  for (const child of Object.values(value)) walkEvidence(child, output);
+}
+
+function evidenceReference(value) {
+  const kind = safeEvidenceKind(value.kind);
+  const evidenceId = safeEvidenceId(value.evidence_id);
+  const candidateRef = stringOrNull(value.ref) ?? stringOrNull(value.path);
+  const ref = sanitizePublicEvidenceRef(candidateRef);
+  if (!evidenceId && !ref) return null;
+  return {
+    kind: kind ?? "artifact",
+    evidence_id: evidenceId,
+    trace_id: safeEvidenceId(value.trace_id),
+    content_type: safeContentType(value.content_type),
+    ref,
+  };
+}
+
+function safeEvidenceKind(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[a-z][a-z0-9_-]{0,127}$/.test(value) ||
+    sanitizePublicEvidenceRef(value) !== value
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function safeEvidenceId(value) {
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    value.length > 256 ||
+    value.includes("/") ||
+    sanitizePublicEvidenceRef(value) !== value
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function safeContentType(value) {
+  return typeof value === "string" &&
+    /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i.test(value)
+    ? value
+    : null;
+}
+
+function normalizeChallenge(value) {
+  if (!value || typeof value !== "object") return null;
+  const candidate = stringOrNull(value.label);
+  const label = candidate &&
+    /^[a-z][a-z0-9_-]{0,63}$/.test(candidate) &&
+    sanitizePublicEvidenceRef(candidate) === candidate
+    ? candidate
+    : null;
+  return label
+    ? {
+      label,
+      description: "Browser interaction requires external intervention.",
+    }
+    : null;
+}
+
+function providerFromClient(client) {
+  try {
+    const provider = client?.capabilities?.().provider;
+    return typeof provider === "string" && provider !== "" ? provider : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function dedupeEvidence(values) {
+  const seen = new Set();
+  const output = [];
+  for (const value of values) {
+    const key = JSON.stringify(value);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    output.push(value);
+    if (output.length >= 50) break;
+  }
+  return output;
+}
+
+function stringOrNull(value) {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function cleanupRecovery(sessionId) {
+  return /^bsn_[A-Za-z0-9_-]{1,128}$/.test(sessionId)
+    ? { operation: "stop_session", session_id: sessionId }
+    : null;
+}
+
+function asDate(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) throw new TypeError("Replay clock returned an invalid time.");
+  return date;
+}
