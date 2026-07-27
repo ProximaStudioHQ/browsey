@@ -7,6 +7,7 @@ import { createReceipt } from "../../src/core/receipts.mjs";
 import { createHttpServer, drainHttpServer } from "../../src/http/server.mjs";
 
 const API_KEY = "test-secret-key";
+const CAPTURE_ID = "bcp_0123456789abcdef";
 
 // A fake BrowseyClient: same method surface as the real one, returning shaped
 // receipts without a browser. It records each call's (input, context) so tests
@@ -295,6 +296,189 @@ test("start_session -> command -> stop happy path (path :id becomes session_id)"
     assert.equal(cmdCall.input.session_id, sid);
     const stopCall = client.calls.find((c) => c.op === "stop_session");
     assert.equal(stopCall.input.session_id, sid);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("the capture header reaches every browser client call as context only", async () => {
+  const client = createFakeClient();
+  const brain = async () => ({ action: "done", summary: "" });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    brain,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+  const headers = {
+    ...auth(),
+    "x-browsey-capture-id": CAPTURE_ID,
+  };
+  try {
+    await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers,
+      body: { url: "https://example.test" },
+    });
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/command",
+      headers,
+      body: { command: ["get", "url"] },
+    });
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/action",
+      headers,
+      body: { action: { type: "navigate", url: "https://example.test/next" } },
+    });
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/page_map",
+      headers,
+      body: {},
+    });
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/prompt",
+      headers,
+      body: { goal: "inspect the page" },
+    });
+    await request(server, {
+      method: "DELETE",
+      path: "/sessions/bsn_fake",
+      headers,
+    });
+
+    const browserCalls = client.calls.filter(({ op }) => [
+      "start_session",
+      "run_command",
+      "run_action",
+      "page_map",
+      "run_prompt",
+      "stop_session",
+    ].includes(op));
+    assert.deepEqual(
+      browserCalls.map(({ op }) => op),
+      [
+        "start_session",
+        "run_command",
+        "run_action",
+        "page_map",
+        "run_prompt",
+        "stop_session",
+      ],
+    );
+    for (const call of browserCalls) {
+      assert.equal(call.ctx.capture_id, CAPTURE_ID, call.op);
+      assert.equal(
+        Object.hasOwn(call.input, "capture_id"),
+        false,
+        `${call.op} input must stay provider-neutral`,
+      );
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("an invalid capture header is rejected before the request body is parsed", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({ client, apiKey: API_KEY, log: () => {} }));
+  try {
+    const response = await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: {
+        ...auth(),
+        "x-browsey-capture-id": "../escape",
+        "content-type": "application/json",
+      },
+      body: "{ not valid json",
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal(response.json.error.code, "invalid_capture_id");
+    assert.equal(client.calls.length, 0);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("nested capture failures preserve HTTP session ownership and cleanup truth", async () => {
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_capture_failed",
+        capture: {
+          ok: false,
+          label: "capture_failed",
+          capture_id: CAPTURE_ID,
+          phase: "complete",
+        },
+      };
+    },
+    async stop_session(input, ctx) {
+      this.calls.push({ op: "stop_session", input, ctx });
+      return {
+        ok: true,
+        operation: "stop_session",
+        provider: "fake",
+        session_id: input.session_id,
+        capture: {
+          ok: false,
+          label: "capture_failed",
+          capture_id: CAPTURE_ID,
+          phase: "complete",
+        },
+      };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+  const headers = { ...auth(), "x-browsey-capture-id": CAPTURE_ID };
+  try {
+    const started = await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers,
+      body: {},
+    });
+    assert.equal(started.json.ok, true);
+    assert.equal(started.json.capture.ok, false);
+
+    const tracked = await request(server, {
+      method: "GET",
+      path: "/sessions/bsn_capture_failed",
+      headers: auth(),
+    });
+    assert.equal(tracked.status, 200);
+    assert.equal(tracked.json.lifecycle_state, "active");
+
+    const stopped = await request(server, {
+      method: "DELETE",
+      path: "/sessions/bsn_capture_failed",
+      headers,
+    });
+    assert.equal(stopped.json.ok, true);
+    assert.equal(stopped.json.capture.ok, false);
+
+    const gone = await request(server, {
+      method: "GET",
+      path: "/sessions/bsn_capture_failed",
+      headers: auth(),
+    });
+    assert.equal(gone.status, 404);
   } finally {
     await closeServer(server);
   }

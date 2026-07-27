@@ -989,6 +989,8 @@ test("package exports expose Browsey's public entrypoints", async () => {
   const root = await import("browsey");
   const core = await import("browsey/core");
   const providers = await import("browsey/providers");
+  const capture = await import("browsey/capture");
+  const recipes = await import("browsey/recipes");
 
   assert.equal(typeof root.createBrowsey, "function");
   assert.equal(typeof core.createFileArtifactStore, "function");
@@ -997,6 +999,9 @@ test("package exports expose Browsey's public entrypoints", async () => {
   assert.equal(typeof core.validateRunCommandInput, "function");
   assert.equal(typeof providers.assertProviderAdapter, "function");
   assert.equal(typeof providers.firecrawl.createFirecrawlAdapter, "function");
+  assert.equal(typeof capture.createFileCaptureStore, "function");
+  assert.equal(typeof recipes.createRecipeService, "function");
+  assert.equal(typeof recipes.runRecipeBenchmark, "function");
 });
 
 test("createBrowsey strips raw provider objects from adapter receipts", async () => {

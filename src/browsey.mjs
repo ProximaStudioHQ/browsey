@@ -5,6 +5,8 @@ import {
   runActionTransaction,
 } from "./actions/runner.mjs";
 import { runPromptLoop } from "./brain/loop.mjs";
+import { createCaptureRecord } from "./capture/schema.mjs";
+import { createFileCaptureStore } from "./capture/store.mjs";
 import { createSessionId } from "./core/ids.mjs";
 import {
   createOperationRuntimeContext,
@@ -50,6 +52,8 @@ export function createBrowsey(options = {}) {
     actionDelay: options.actionDelay,
     setTimeout: options.setTimeout,
     clearTimeout: options.clearTimeout,
+    captureStore: options.captureStore,
+    capture: options.capture,
   });
 }
 
@@ -64,6 +68,8 @@ export class BrowseyClient {
   #setTimeout;
   #clearTimeout;
   #coordinator;
+  #captureStore;
+  #captureOptions;
   #sessionSensitiveValues = new Map();
 
   constructor(adapter, options = {}) {
@@ -84,6 +90,8 @@ export class BrowseyClient {
       setTimeout: this.#setTimeout,
       clearTimeout: this.#clearTimeout,
     });
+    this.#captureStore = options.captureStore ?? null;
+    this.#captureOptions = options.capture ?? {};
   }
 
   capabilities() {
@@ -91,6 +99,11 @@ export class BrowseyClient {
   }
 
   async start_session(input = {}, context = {}) {
+    return this.#withCapture("start_session", input, context, (cleanContext) =>
+      this.#startSession(input, cleanContext));
+  }
+
+  async #startSession(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     const validation = validateStartSessionInput(input, traceContext, {
       provider: this.#provider,
@@ -128,6 +141,11 @@ export class BrowseyClient {
   }
 
   async run_prompt(input = {}, context = {}) {
+    return this.#withCapture("run_prompt", input, context, (cleanContext) =>
+      this.#runPrompt(input, cleanContext));
+  }
+
+  async #runPrompt(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     await traceStart(traceContext, TRACE_EVENT.PROMPT_START, "run_prompt", input);
 
@@ -164,6 +182,11 @@ export class BrowseyClient {
   }
 
   async run_action(input = {}, context = {}) {
+    return this.#withCapture("run_action", input, context, (cleanContext) =>
+      this.#runAction(input, cleanContext));
+  }
+
+  async #runAction(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     const validation = validateRunActionInput(input, traceContext);
     if (!validation.ok) {
@@ -234,6 +257,12 @@ export class BrowseyClient {
   }
 
   async run_command(input = {}, context = {}) {
+    const captureOperation = captureCommandOperation(input);
+    return this.#withCapture(captureOperation, input, context, (cleanContext) =>
+      this.#runCommand(input, cleanContext));
+  }
+
+  async #runCommand(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     const validation = validateRunCommandInput(input, traceContext);
     if (!validation.ok) {
@@ -302,6 +331,11 @@ export class BrowseyClient {
   }
 
   async page_map(input = {}, context = {}) {
+    return this.#withCapture("page_map", input, context, (cleanContext) =>
+      this.#pageMap(input, cleanContext));
+  }
+
+  async #pageMap(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     const validation = validatePageMapInput(input, traceContext);
     if (!validation.ok) {
@@ -326,6 +360,11 @@ export class BrowseyClient {
   }
 
   async stop_session(input = {}, context = {}) {
+    return this.#withCapture("stop_session", input, context, (cleanContext) =>
+      this.#stopSession(input, cleanContext));
+  }
+
+  async #stopSession(input = {}, context = {}) {
     const traceContext = this.#traceContext(context);
     const validation = validateStopSessionInput(input, traceContext);
     if (!validation.ok) {
@@ -413,12 +452,81 @@ export class BrowseyClient {
     const source = context && (typeof context === "object" || typeof context === "function")
       ? context
       : {};
-    const { signal, ...publicContext } = source;
+    const {
+      signal,
+      capture_id: _captureId,
+      captureStore: _captureStore,
+      capture_store: _captureStoreSnake,
+      ...publicContext
+    } = source;
     let providerContext = createProviderContext(publicContext, this.#provider);
     if (isAbortSignalLike(signal)) {
       providerContext = createOperationRuntimeContext(providerContext, { signal });
     }
     return createTraceContext(providerContext);
+  }
+
+  async #withCapture(operation, input, context, execute) {
+    const captureId = context?.capture_id;
+    const cleanContext = withoutCaptureContext(context);
+    if (captureId === undefined) return execute(cleanContext);
+
+    const injectedStore = context?.captureStore ?? context?.capture_store;
+    if (!injectedStore) {
+      this.#captureStore ??= createFileCaptureStore(this.#captureOptions);
+    }
+    const store = injectedStore ?? this.#captureStore;
+    let reservation;
+    try {
+      reservation = await store.reserve(captureId, {
+        operation,
+        provider: this.#provider,
+        session_id: authoritativeSessionId(input),
+      });
+    } catch (error) {
+      const traceContext = this.#traceContext(cleanContext);
+      const receipt = createErrorReceipt(
+        operation,
+        LABEL.TASK_FAILED,
+        "Browsey could not reserve the operation in the requested capture.",
+        {
+          session_id: authoritativeSessionId(input),
+          provider: this.#provider,
+          retry_hint: "Inspect or abandon the capture before retrying.",
+          details: { code: error?.code ?? "capture_failed" },
+        },
+        traceContext,
+      );
+      return {
+        ...receipt,
+        capture: captureFailure(captureId, "reserve", error),
+      };
+    }
+
+    const receipt = await execute(cleanContext);
+    try {
+      const record = createCaptureRecord({
+        capture_id: captureId,
+        operation,
+        input,
+        receipt,
+        provider: this.#provider,
+      });
+      await store.complete(captureId, reservation.sequence, record);
+      return {
+        ...receipt,
+        capture: {
+          ok: true,
+          capture_id: captureId,
+          sequence: reservation.sequence,
+        },
+      };
+    } catch (error) {
+      return {
+        ...receipt,
+        capture: captureFailure(captureId, "complete", error, reservation.sequence),
+      };
+    }
   }
 
   #expectation(operation, context, sessionId) {
@@ -520,6 +628,40 @@ export class BrowseyClient {
       context,
     );
   }
+}
+
+function withoutCaptureContext(context) {
+  if (!context || (typeof context !== "object" && typeof context !== "function")) {
+    return {};
+  }
+  const {
+    capture_id: _captureId,
+    captureStore: _captureStore,
+    capture_store: _captureStoreSnake,
+    ...clean
+  } = context;
+  return clean;
+}
+
+function captureCommandOperation(input) {
+  const command = Array.isArray(input?.command) ? input.command[0] : null;
+  if (command === "page_map") return "page_map";
+  if (command === "screenshot") return "screenshot";
+  return "run_command";
+}
+
+function captureFailure(captureId, phase, error, sequence) {
+  return {
+    ok: false,
+    label: "capture_failed",
+    capture_id: typeof captureId === "string" ? captureId : null,
+    phase,
+    ...(sequence === undefined ? {} : { sequence }),
+    error: {
+      code: error?.code ?? "capture_failed",
+      message: "Browsey could not persist the operation in the requested capture.",
+    },
+  };
 }
 
 function authoritativeSessionId(input) {

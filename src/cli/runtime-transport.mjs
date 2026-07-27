@@ -92,7 +92,13 @@ export async function ensureRuntime(provider = "local", options = {}) {
   }
 }
 
-export function requestRuntime({ socket_path, method = "GET", path: requestPath = "/", body }, options = {}) {
+export function requestRuntime({
+  socket_path,
+  method = "GET",
+  path: requestPath = "/",
+  headers = {},
+  body,
+}, options = {}) {
   const timeoutMs = options.timeout_ms ?? 120_000;
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -100,12 +106,15 @@ export function requestRuntime({ socket_path, method = "GET", path: requestPath 
       socketPath: socket_path,
       method,
       path: requestPath,
-      headers: payload
-        ? {
-            "content-type": "application/json",
-            "content-length": String(payload.length),
-          }
-        : undefined,
+      headers: {
+        ...headers,
+        ...(payload
+          ? {
+              "content-type": "application/json",
+              "content-length": String(payload.length),
+            }
+          : {}),
+      },
     });
 
     const chunks = [];

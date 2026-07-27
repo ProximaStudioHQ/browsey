@@ -280,3 +280,84 @@ test("explicit stop is de-duplicated and a failed cleanup remains owned", async 
   assert.equal(drained.ok, true);
   assert.equal(client.calls.length, 2, "drain retries the still-owned failed cleanup");
 });
+
+test("an in-flight uncaptured reaper stop cannot swallow a captured explicit stop", async () => {
+  let now = 0;
+  let releaseFirstStop;
+  let stopCount = 0;
+  const firstStop = new Promise((resolve) => {
+    releaseFirstStop = resolve;
+  });
+  const client = createClient(async (input) => {
+    stopCount += 1;
+    if (stopCount === 1) return firstStop;
+    return {
+      ok: true,
+      operation: "stop_session",
+      session_id: input.session_id,
+    };
+  });
+  const lifecycle = createSessionLifecycle({
+    client,
+    idleLeaseMs: 100,
+    hardLeaseMs: 1_000,
+    reapIntervalMs: 0,
+    now: () => now,
+  });
+  await lifecycle.trackStartedSession(successfulStart("bsn_captured_stop"));
+
+  now = 100;
+  const reaping = lifecycle.reapExpiredSessions();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(client.calls.length, 1);
+  assert.equal(client.calls[0].context.capture_id, undefined);
+
+  const captured = lifecycle.stopSession("bsn_captured_stop", {
+    context: { capture_id: "bcp_01234567" },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    client.calls.length,
+    1,
+    "captured cleanup waits instead of racing the provider stop",
+  );
+
+  releaseFirstStop({
+    ok: true,
+    operation: "stop_session",
+    session_id: "bsn_captured_stop",
+  });
+  await reaping;
+  const receipt = await captured;
+
+  assert.equal(receipt.ok, true);
+  assert.equal(client.calls.length, 2);
+  assert.equal(client.calls[1].context.capture_id, "bcp_01234567");
+});
+
+test("an uncaptured concurrent caller can share an already captured stop", async () => {
+  let release;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  const client = createClient(() => pending);
+  const lifecycle = createSessionLifecycle({ client, reapIntervalMs: 0 });
+  await lifecycle.trackStartedSession(successfulStart("bsn_capture_primary"));
+
+  const captured = lifecycle.stopSession("bsn_capture_primary", {
+    context: { capture_id: "bcp_01234567" },
+  });
+  const uncaptured = lifecycle.stopSession("bsn_capture_primary");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(client.calls.length, 1);
+  assert.equal(client.calls[0].context.capture_id, "bcp_01234567");
+  release({
+    ok: true,
+    operation: "stop_session",
+    session_id: "bsn_capture_primary",
+  });
+
+  assert.equal(await captured, await uncaptured);
+  assert.equal(client.calls.length, 1);
+});

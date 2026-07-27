@@ -107,6 +107,7 @@ const STOP_BUDGETS = new WeakMap();
 const CONSOLE_READ_COMMAND = "agent-browser --json console";
 const PAGE_ERRORS_READ_COMMAND = "agent-browser --json errors";
 const CONSOLE_SOURCE = "agent-browser-console";
+const DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS = 5 * 60_000;
 
 export function createLocalAdapter(options = {}) {
   return new LocalAdapter(options);
@@ -1176,6 +1177,15 @@ function prependAgentBrowserBin(env) {
     .filter((entry) => entry !== "" && entry !== AGENT_BROWSER_BIN_DIRECTORY);
   return {
     ...env,
+    // `close` is the authoritative normal teardown. This daemon-owned timer is
+    // the crash backstop for direct SDK/replay callers whose process is killed
+    // before their finally block can call stop_session. It is scoped to the one
+    // AGENT_BROWSER_SESSION and never uses `close --all`.
+    AGENT_BROWSER_IDLE_TIMEOUT_MS:
+      typeof env.AGENT_BROWSER_IDLE_TIMEOUT_MS === "string" &&
+        env.AGENT_BROWSER_IDLE_TIMEOUT_MS.trim() !== ""
+        ? env.AGENT_BROWSER_IDLE_TIMEOUT_MS
+        : String(DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS),
     PATH: [AGENT_BROWSER_BIN_DIRECTORY, ...fallbackEntries].join(delimiter),
   };
 }

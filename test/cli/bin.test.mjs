@@ -24,6 +24,8 @@ test("package bin resolves npm's node_modules/.bin symlink", async () => {
     assert.match(stdout, /browsey session start/);
     assert.match(stdout, /browsey page/);
     assert.match(stdout, /browsey action/);
+    assert.match(stdout, /browsey capture/);
+    assert.match(stdout, /browsey recipe/);
 
     const version = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8")).version;
     const result = await execFileAsync(linkedBin, ["--version"], { cwd: root });

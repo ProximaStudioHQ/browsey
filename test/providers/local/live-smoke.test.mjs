@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { homedir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { createBrowsey } from "../../../src/browsey.mjs";
@@ -11,6 +13,49 @@ const RUN_LIVE = process.env.BROWSEY_LOCAL_E2E === "1";
 const TARGET = process.env.BROWSEY_LOCAL_E2E_URL || "https://example.com/";
 const TARGET_A = process.env.BROWSEY_LOCAL_E2E_URL_A || "https://example.com/";
 const TARGET_B = process.env.BROWSEY_LOCAL_E2E_URL_B || "https://www.iana.org/help/example-domains";
+
+test(
+  "local Agent Browser daemon reaps its exact session when the SDK owner disappears",
+  { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
+  async () => {
+    const seed = `browseyidlereap${process.pid}${Date.now()}`;
+    let next = 0;
+    const idFactory = () => `${seed}${++next}`;
+    const sessionName = `abx_${seed}2`;
+    const adapter = createLocalAdapter({
+      env: {
+        ...process.env,
+        AGENT_BROWSER_IDLE_TIMEOUT_MS: "1000",
+      },
+    });
+    let sessionId = null;
+    let daemonPid = null;
+
+    try {
+      const started = await adapter.start_session(
+        { url: TARGET, timeout_ms: 15_000 },
+        { idFactory, trace: false },
+      );
+      assert.equal(started.ok, true, JSON.stringify(started.error ?? started.label));
+      sessionId = started.session_id;
+
+      const pidPath = path.join(homedir(), ".agent-browser", `${sessionName}.pid`);
+      daemonPid = Number((await readFile(pidPath, "utf8")).trim());
+      assert.equal(processAlive(daemonPid), true, "session daemon is alive after start");
+
+      const reaped = await waitUntil(
+        () => !processAlive(daemonPid),
+        { timeoutMs: 6_000, intervalMs: 50 },
+      );
+      assert.equal(reaped, true, "idle timeout reaped the exact session daemon");
+      await assert.rejects(access(pidPath), /ENOENT/);
+    } finally {
+      if (sessionId && daemonPid && processAlive(daemonPid)) {
+        await adapter.stop_session({ session_id: sessionId }, { trace: false });
+      }
+    }
+  },
+);
 
 test(
   "local provider keeps two real Agent Browser sessions isolated through teardown",
@@ -236,6 +281,24 @@ test(
     }
   },
 );
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntil(predicate, { timeoutMs, intervalMs }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return predicate();
+}
 
 async function startNoisyFixture() {
   const html = "<!doctype html><html><body><h1>noisy</h1>" +

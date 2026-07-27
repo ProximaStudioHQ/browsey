@@ -23,6 +23,7 @@ import {
 import { browseyVersion } from "../../src/cli/version.mjs";
 
 const execFileAsync = promisify(execFile);
+const CAPTURE_ID = "bcp_0123456789abcdef";
 
 function healthy(provider = "local", version = browseyVersion(), env = process.env) {
   return {
@@ -42,6 +43,37 @@ function unavailable(code = "ENOENT") {
   error.code = code;
   return error;
 }
+
+test("requestRuntime forwards an explicit capture header over the Unix socket", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-runtime-header-"));
+  const socketPath = path.join(root, "runtime.sock");
+  let observedHeader = null;
+  const server = http.createServer((request, response) => {
+    observedHeader = request.headers["x-browsey-capture-id"];
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end('{"ok":true}\n');
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+
+    const result = await requestRuntime({
+      socket_path: socketPath,
+      method: "POST",
+      path: "/sessions",
+      headers: { "x-browsey-capture-id": CAPTURE_ID },
+      body: {},
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(observedHeader, CAPTURE_ID);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("routing records are private, bounded, and contain no provider handle", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "browsey-routes-"));

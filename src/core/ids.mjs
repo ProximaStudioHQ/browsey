@@ -22,3 +22,19 @@ export function createTraceId(idFactory) {
 export function createEvidenceId(idFactory) {
   return createId("evd", idFactory);
 }
+
+export function createCaptureId(idFactory) {
+  return createId("bcp", idFactory);
+}
+
+export function createCaptureRecordId(idFactory) {
+  return createId("bcr", idFactory);
+}
+
+export function createRecipeRunId(idFactory) {
+  return createId("bsy_run", idFactory);
+}
+
+export function createValidationId(idFactory) {
+  return createId("val", idFactory);
+}

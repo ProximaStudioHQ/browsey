@@ -43,6 +43,7 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   const server = createServer({
     client,
     insecure: true,
+    recipes: supportsRecipeClient(client),
     runtimeProvider: parsed.provider,
     runtimeBuildIdentity: RUNTIME_BUILD_IDENTITY,
     runtimeConfigurationIdentity: runtimeConfigurationIdentity(parsed.provider, env),
@@ -137,6 +138,17 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   signalTarget.on("SIGTERM", onSigterm);
 
   return Object.freeze({ server, shutdown, dispose: removeHandlers, ...parsed });
+}
+
+function supportsRecipeClient(client) {
+  return [
+    "capabilities",
+    "start_session",
+    "run_action",
+    "page_map",
+    "run_command",
+    "stop_session",
+  ].every((method) => typeof client?.[method] === "function");
 }
 
 function parseArgs(argv, env) {

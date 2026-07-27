@@ -9,6 +9,8 @@ import {
   redactEvidenceString,
   redactKnownValues,
   redactPublicUrl,
+  sanitizePublicEvidenceOutput,
+  sanitizePublicEvidenceRef,
   writeEvidenceArtifact,
 } from "../../src/core/evidence.mjs";
 
@@ -99,6 +101,88 @@ test("redactPublicUrl removes userinfo and sensitive query values", () => {
   assert.doesNotMatch(url, /person|password|secret|sessionid=abc|Bearer xyz/);
   assert.match(url, /safe=visible/);
   assert.match(url, /redacted/);
+});
+
+test("public evidence refs admit opaque handles and reject local, provider, CDP, and secret refs", () => {
+  assert.equal(sanitizePublicEvidenceRef("opaque://evd_fixture"), "opaque://evd_fixture");
+  assert.equal(sanitizePublicEvidenceRef("evidence/evd_fixture"), "evidence/evd_fixture");
+
+  for (const value of [
+    "/Users/private/evidence.png",
+    "C:\\private\\evidence.png",
+    "../private/evidence.png",
+    "file:///private/evidence.png",
+    "wss://cdp.provider.test/session",
+    "https://provider.test/evidence/handle",
+    "provider://raw-handle",
+    "opaque://evd_fixture?token=secret",
+    "Bearer secret",
+  ]) {
+    assert.equal(sanitizePublicEvidenceRef(value), null, value);
+  }
+});
+
+test("public evidence output projects evidence refs to the provider-neutral closed fields", () => {
+  const output = sanitizePublicEvidenceOutput({
+    evidence_refs: [
+      {
+        kind: "screenshot",
+        evidence_id: "evd_fixture",
+        trace_id: "trc_fixture",
+        content_type: "image/png",
+        ref: { kind: "file", path: "/private/evidence.png" },
+        provider_handle: "raw-provider-id",
+        cdp_url: "wss://provider.test/cdp",
+      },
+      {
+        kind: "artifact",
+        evidence_id: "evd_safe",
+        trace_id: "trc_fixture",
+        content_type: "application/json",
+        ref: "opaque://evd_safe",
+      },
+    ],
+    evidence: {
+      local: {
+        kind: "screenshot",
+        evidence_id: "evd_nested",
+        trace_id: "trc_fixture",
+        content_type: null,
+        ref: { kind: "file", path: "/private/nested.png" },
+      },
+      provider: {
+        kind: "cdp",
+        ref: "wss://cdp.provider.test/session",
+      },
+    },
+  });
+
+  assert.deepEqual(output.evidence_refs, [
+    {
+      evidence_id: "evd_fixture",
+      trace_id: "trc_fixture",
+      kind: "screenshot",
+      content_type: "image/png",
+      ref: null,
+    },
+    {
+      evidence_id: "evd_safe",
+      trace_id: "trc_fixture",
+      kind: "artifact",
+      content_type: "application/json",
+      ref: "opaque://evd_safe",
+    },
+  ]);
+  assert.deepEqual(output.evidence, {
+    local: {
+      evidence_id: "evd_nested",
+      trace_id: "trc_fixture",
+      kind: "screenshot",
+      content_type: null,
+      ref: null,
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(output), /private|provider|cdp/i);
 });
 
 test("redactKnownValues follows encoded echoes through free text and URL components", () => {

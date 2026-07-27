@@ -31,6 +31,29 @@ Always stop the session in cleanup. Browsey also applies an idle and maximum
 lifetime lease as a crash backstop. See [references/driving.md](references/driving.md)
 for the complete runtime command surface.
 
+## Compile stable read-only work into a Recipe
+
+When the same browser acquisition will run repeatedly, capture the successful
+discovery instead of spending model context rediscovering it every time:
+
+```sh
+browsey capture start --json
+browsey session start --capture <capture-id> --json
+# Drive proved typed actions and collect the final page map with the same capture ID.
+browsey capture finish <capture-id> --json
+browsey recipe promote <capture-id> --input <promotion-json|->
+browsey recipe validate <recipe-id> <version> --provider local
+browsey recipe activate <recipe-id> <version> --input <activation-json|->
+browsey recipe replay <recipe-id> --provider local
+```
+
+Recipe v1 compiles only safe read-only work: literal navigation, an exact link
+target with URL proof, and bounded extraction from a complete page map. A
+failed, redacted, incomplete, or unsupported captured operation rejects the
+whole promotion. Replay returns `repair_required` and null output on declared
+page drift; do fresh discovery and validate a new version before activation.
+Do not treat a candidate as active merely because compilation succeeded.
+
 ## Prerequisite
 
 - Browsey ships its package-local `agent-browser` dependency. Do not install or

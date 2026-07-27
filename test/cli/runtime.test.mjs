@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { runRuntimeCli } from "../../src/cli/runtime.mjs";
 
+const CAPTURE_ID = "bcp_0123456789abcdef";
+
 function harness(overrides = {}) {
   const output = [];
   const errors = [];
@@ -65,6 +67,168 @@ test("session start ensures a provider runtime, starts a session, and persists s
     route: { provider: "local", socket_path: "/run/local.sock" },
   }]);
   assert.equal(JSON.parse(h.out()).session_id, "bsn_test");
+});
+
+test("capturable runtime commands forward the capture ID only as an HTTP header", async () => {
+  const cases = [
+    {
+      argv: ["session", "start", "https://example.com", "--capture", CAPTURE_ID, "--json"],
+      path: "/sessions",
+    },
+    {
+      argv: ["page", "bsn_test", "--capture", CAPTURE_ID, "--json"],
+      path: "/sessions/bsn_test/page_map",
+    },
+    {
+      argv: [
+        "action",
+        "bsn_test",
+        "--capture",
+        CAPTURE_ID,
+        "--input",
+        '{"action":{"type":"navigate","url":"https://example.com"}}',
+        "--json",
+      ],
+      path: "/sessions/bsn_test/action",
+    },
+    {
+      argv: ["command", "bsn_test", "--capture", CAPTURE_ID, "--json", "--", "get", "url"],
+      path: "/sessions/bsn_test/command",
+    },
+    {
+      argv: ["screenshot", "bsn_test", "--capture", CAPTURE_ID, "--json"],
+      path: "/sessions/bsn_test/command",
+    },
+    {
+      argv: ["session", "stop", "bsn_test", "--capture", CAPTURE_ID, "--json"],
+      path: "/sessions/bsn_test",
+    },
+  ];
+
+  for (const { argv, path } of cases) {
+    const h = harness();
+    const code = await runRuntimeCli(argv, h.deps);
+
+    assert.equal(code, 0, argv.join(" "));
+    assert.equal(h.requests[0].path, path, argv.join(" "));
+    assert.deepEqual(h.requests[0].headers, {
+      "x-browsey-capture-id": CAPTURE_ID,
+    });
+    assert.equal(
+      Object.hasOwn(h.requests[0].body ?? {}, "capture_id"),
+      false,
+      "capture metadata never enters provider input",
+    );
+  }
+});
+
+test("runtime CLI strips local and provider evidence references from public output", async () => {
+  const h = harness({
+    requestRuntime: async (request) => {
+      h.requests.push(request);
+      return {
+        ok: true,
+        operation: "run_command",
+        session_id: "bsn_test",
+        evidence: {
+          screenshot: {
+            kind: "screenshot",
+            evidence_id: "evd_local",
+            trace_id: "trc_local",
+            content_type: "image/png",
+            ref: { kind: "file", path: "/private/evidence.png" },
+          },
+          provider: {
+            kind: "cdp",
+            ref: "wss://cdp.provider.test/session",
+          },
+          safe: {
+            kind: "screenshot",
+            evidence_id: "evd_safe",
+            trace_id: "trc_safe",
+            content_type: "image/png",
+            ref: "opaque://evd_safe",
+          },
+        },
+      };
+    },
+  });
+
+  const code = await runRuntimeCli(
+    ["screenshot", "bsn_test", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  const result = JSON.parse(h.out());
+  assert.equal(result.evidence.screenshot.ref, null);
+  assert.equal(result.evidence.safe.ref, "opaque://evd_safe");
+  assert.equal(Object.hasOwn(result.evidence, "provider"), false);
+  assert.doesNotMatch(h.out(), /private|cdp\.provider/i);
+});
+
+test("an invalid capture ID is a usage failure before runtime dispatch", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(
+    ["page", "bsn_test", "--capture", "../escape", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 2);
+  assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+  assert.match(JSON.parse(h.out()).error.message, /capture/i);
+  assert.equal(h.requests.length, 0);
+});
+
+test("nested capture failures fail the command without losing session route ownership", async () => {
+  const h = harness({
+    requestRuntime: async (request) => {
+      h.requests.push(request);
+      if (request.method === "POST") {
+        return {
+          ok: true,
+          operation: "start_session",
+          session_id: "bsn_test",
+          provider: "local",
+          capture: {
+            ok: false,
+            label: "capture_failed",
+            capture_id: CAPTURE_ID,
+            phase: "complete",
+          },
+        };
+      }
+      return {
+        ok: true,
+        operation: "stop_session",
+        session_id: "bsn_test",
+        capture: {
+          ok: false,
+          label: "capture_failed",
+          capture_id: CAPTURE_ID,
+          phase: "complete",
+        },
+      };
+    },
+  });
+
+  const startCode = await runRuntimeCli(
+    ["session", "start", "--capture", CAPTURE_ID, "--json"],
+    h.deps,
+  );
+  assert.equal(startCode, 1);
+  assert.equal(JSON.parse(h.out()).ok, true, "the browser start truth is preserved");
+  assert.deepEqual(h.written, [{
+    id: "bsn_test",
+    route: { provider: "local", socket_path: "/run/local.sock" },
+  }]);
+
+  const stopCode = await runRuntimeCli(
+    ["session", "stop", "bsn_test", "--capture", CAPTURE_ID, "--json"],
+    h.deps,
+  );
+  assert.equal(stopCode, 1);
+  assert.deepEqual(h.removed, ["bsn_test"], "confirmed stop still releases the route");
 });
 
 test("session start persists routing for a retained failed-start cleanup handle", async () => {

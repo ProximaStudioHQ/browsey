@@ -361,6 +361,36 @@ test("local commands prepend the package-local agent-browser bin before PATH fal
   const packageBin = join(dirname(dirname(require.resolve("agent-browser/package.json"))), ".bin");
   const open = shell.calls.find((call) => call.code.includes("'open'"));
   assert.equal(open.options.env.PATH, `${packageBin}${delimiter}${fallbackPath}`);
+  assert.equal(
+    open.options.env.AGENT_BROWSER_IDLE_TIMEOUT_MS,
+    String(5 * 60_000),
+    "local Agent Browser daemon has the Browsey idle-lease crash backstop",
+  );
+});
+
+test("local commands preserve an explicit Agent Browser idle timeout", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveBrowserEnvironment: async () => ({
+      env: {
+        PATH: "/fallback/bin",
+        AGENT_BROWSER_IDLE_TIMEOUT_MS: "1250",
+      },
+      source: "agent-browser",
+      executable_path: null,
+      executable: null,
+      error: null,
+    }),
+  });
+
+  await adapter.start_session({ url: "https://example.com" }, { idFactory: ids() });
+
+  assert.equal(
+    shell.calls.find((call) => call.code.includes("'open'"))
+      .options.env.AGENT_BROWSER_IDLE_TIMEOUT_MS,
+    "1250",
+  );
 });
 
 test("start_session honors input.viewport via a viewport command", async () => {

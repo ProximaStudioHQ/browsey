@@ -83,6 +83,25 @@ and command arguments such as passwords, headers, storage state, and CDP URLs.
 Page text and screenshots can still contain application or user data, so treat
 evidence as sensitive unless the target application is known to be public.
 
+### Captured discovery and deterministic Recipes
+
+Pass `--capture <capture-id>` to every command in one complete session to
+journal the safe public result of each operation. Create/finalize the journal
+with `browsey capture start|finish`, then use `browsey recipe promote` with an
+explicit extraction and output contract. Promotion is all-or-nothing.
+
+Recipe v1 supports only:
+
+- literal `navigate`;
+- exact role/name `follow_link` with a passed URL postcondition;
+- bounded `extract_page_map` from an explicitly complete observation.
+
+After promotion, `recipe validate` replays the exact candidate digest.
+`recipe activate` requires that successful validation and a compare-and-swap
+expected active version. Normal `recipe replay` resolves only the active
+version. Healthy replay has no model seam. Drift in a declared target or
+output proof returns `repair_required`, null output, and bounded evidence.
+
 ### Provider choice: local vs Steel
 
 - **`local`** (default) drives local Chromium. It can reach `localhost`, so it
@@ -216,6 +235,22 @@ Routes (all JSON; the `:id` in the path becomes `session_id`):
 | `POST` | `/sessions/:id/prompt` | `run_prompt` (body `{ goal, max_steps? }`) |
 | `DELETE` | `/sessions/:id` | `stop_session` |
 
+Capture and Recipe routes are also enabled by `browsey serve`:
+
+| Method | Path | Maps to |
+|---|---|---|
+| `POST` | `/captures` | start capture |
+| `GET` / `DELETE` | `/captures/:id` | inspect/delete capture |
+| `POST` | `/captures/:id/finish` | finalize capture |
+| `POST` | `/recipes/promote` | promote finalized capture |
+| `GET` | `/recipes` | list Recipes |
+| `GET` | `/recipes/:id[/versions/:n]` | inspect active/exact version |
+| `POST` | `/recipes/:id/versions/:n/validate` | replay and record validation |
+| `POST` | `/recipes/:id/versions/:n/activate` | activate candidate |
+| `POST` | `/recipes/:id/replay` | replay active version |
+| `POST` | `/recipes/:id/versions/:n/rollback` | validated rollback |
+| `POST` | `/recipes/:id/retire` | retire active version |
+
 The server logs one request line per call (method, path, status, ms) and
 **never** logs headers or bodies, so bearer tokens and receipt contents stay out
 of service logs. The JSON response remains application data and should be
@@ -278,10 +313,9 @@ policy (what a given user is allowed to drive), your product-specific fallbacks
 primitives and the loop; it does not decide your product's behavior. That
 separation is what lets one Browsey serve many consumers.
 
-## Follow-on (not built): the replayable suite byproduct
+## Recipe boundary
 
-A natural next step — **not** in this version — is for a `run_prompt` run to emit
-a **replayable suite** as a byproduct: map a flow once with the brain, then
-capture the successful command sequence as a deterministic `*.suite.json` that
-replays with zero LLM tokens. That is the compile-once-replay path (see the
-parking lot); it is out of scope here and noted only so the seam is visible.
+Recipes do not compile arbitrary `run_prompt` output or general browser
+programs. The opt-in capture journal records every operation, but promotion
+accepts only the restricted read-only Recipe v1 vocabulary above. This is what
+keeps healthy replay deterministic, provider-neutral, and honestly provable.
