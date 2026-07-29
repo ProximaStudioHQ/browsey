@@ -19,7 +19,7 @@ Copy and paste this into a chat from the project you want to set up:
 
 <!-- x-release-please-start-version -->
 ```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.3.0/AGENTS-SETUP.md
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.3.1/AGENTS-SETUP.md
 ```
 <!-- x-release-please-end -->
 
@@ -31,7 +31,7 @@ browser-control CLI is installed as a package dependency; no global
 
 <!-- x-release-please-start-version -->
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.3.0
+npm install github:yusuf-jkhan1/browsey#v1.3.1
 npx agent-browser install
 npx browsey doctor
 ```

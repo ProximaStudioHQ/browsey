@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.0...v1.3.1) (2026-07-29)
+
+
+### Bug Fixes
+
+* **docs:** synchronize public release pins ([#37](https://github.com/yusuf-jkhan1/browsey/issues/37)) ([ec62dfb](https://github.com/yusuf-jkhan1/browsey/commit/ec62dfbdb3eca0d27836dc19d1a1b0296a74bc2d))
+
 ## [1.3.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.2.0...v1.3.0) (2026-07-29)
 
 
