@@ -40,7 +40,11 @@ Usage:
   browsey page <session-id> [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
   browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
-  browsey screenshot <session-id> [--capture <capture-id>] [--json]
+  browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]
+    [--region <x,y,width,height> | --full-page] [--format <png|jpeg>]
+    [--quality <1-100>] [--annotate] [--capture <capture-id>] [--json]
+  browsey batch run <session-id> --input <plan.json|json|-> [--json]
+  browsey batch status <ledger-id> [--json]
   browsey capture start|show|finish|delete
   browsey recipe promote|list|inspect|validate|activate|replay|rollback|retire
   browsey self-test [--json]
@@ -57,6 +61,7 @@ Commands:
   action    Run one typed action and prove its outcome.
   command   Run one bounded low-level browser control command.
   screenshot Capture screenshot evidence from a persistent session.
+  batch     Run a bounded batch plan or inspect its durable ledger.
   capture   Manage explicit compile-safe browser captures.
   recipe    Promote, validate, activate, and replay deterministic Recipes.
   self-test Prove Browsey's session, action, evidence, and cleanup path.
@@ -79,7 +84,7 @@ case "$command" in
   inspect)
     exec node "$STACK_ROOT/src/cli/inspect.mjs" "$@"
     ;;
-  session|page|action|command|screenshot)
+  session|page|action|command|screenshot|batch)
     exec node "$STACK_ROOT/src/cli/runtime.mjs" "$command" "$@"
     ;;
   capture)

@@ -84,14 +84,19 @@ export async function runPromptLoop({ client, input, brain, trace = {} } = {}) {
       );
     }
     if (action === "give_up") {
-      const reason = normalizeText(decision?.reason) ?? "Brain gave up on the goal.";
+      const truncated = decision?.label === LABEL.BRAIN_REPLY_TRUNCATED;
+      const label = truncated ? LABEL.BRAIN_REPLY_TRUNCATED : LABEL.TASK_FAILED;
+      const reason =
+        normalizeText(decision?.reason) ??
+        (truncated ? "Brain reply was truncated." : "Brain gave up on the goal.");
       return terminalReceipt(
         {
           ok: false,
           status: STATUS.FAILED,
-          label: LABEL.TASK_FAILED,
+          label,
           summary: reason,
-          error: { label: LABEL.TASK_FAILED, message: reason },
+          error: { label, message: reason },
+          retry_hint: truncated ? normalizeText(decision?.retry_hint) : null,
         },
         { history, currentUrl, provider, sessionId },
         trace,

@@ -28,6 +28,8 @@ export const TRACE_EVENT = Object.freeze({
   ACTION_START: "action.start",
   ACTION_PHASE: "action.phase",
   ACTION_END: "action.end",
+  BATCH_START: "batch.start",
+  BATCH_END: "batch.end",
   PAGE_MAP: "page_map",
   POSTCONDITION: "postcondition",
   CHALLENGE_DETECTED: "challenge.detected",

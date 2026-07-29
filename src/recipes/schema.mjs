@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { validateEntryGuards } from "../batches/schema.mjs";
 import { redactPublicUrl } from "../core/evidence.mjs";
 
 const RECIPE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -79,6 +80,9 @@ export function validateRecipe(value, options = {}) {
 
   const recipe = graph.value;
   const errors = [];
+  const optionalRecipeFields = recipe?.schema_version === 2
+    ? ["entry_guards"]
+    : [];
   if (!expectClosedObject(
     recipe,
     [
@@ -92,15 +96,23 @@ export function validateRecipe(value, options = {}) {
       "nodes",
       "output_contract",
     ],
-    [],
+    optionalRecipeFields,
     "$",
     errors,
   )) {
     return invalidResult(errors);
   }
 
-  if (recipe.schema_version !== 1) {
-    addError(errors, "$.schema_version", "unsupported_schema_version", "schema_version must be 1.");
+  if (![1, 2].includes(recipe.schema_version)) {
+    addError(
+      errors,
+      "$.schema_version",
+      "unsupported_schema_version",
+      "schema_version must be 1 or 2.",
+    );
+  }
+  if (recipe.schema_version === 2) {
+    validateEntryGuards(recipe.entry_guards ?? [], "$.entry_guards", errors);
   }
   requirePattern(
     recipe.recipe_id,
@@ -225,7 +237,7 @@ export function validatePromotionInput(value) {
   if (!expectClosedObject(
     input,
     ["recipe_id", "extractions", "output_contract"],
-    [],
+    ["entry_guards"],
     "$",
     errors,
   )) {
@@ -240,6 +252,10 @@ export function validatePromotionInput(value) {
     "recipe_id must be a path-safe lowercase identifier.",
     errors,
   );
+
+  if (Object.hasOwn(input, "entry_guards")) {
+    validateEntryGuards(input.entry_guards, "$.entry_guards", errors);
+  }
 
   if (!Array.isArray(input.extractions) || input.extractions.length > MAX_NODES) {
     addError(
@@ -304,6 +320,9 @@ export function validatePromotionInput(value) {
     ok: true,
     value: {
       recipe_id: input.recipe_id,
+      ...(Object.hasOwn(input, "entry_guards")
+        ? { entry_guards: input.entry_guards }
+        : {}),
       extractions: input.extractions,
       output_contract: input.output_contract,
     },

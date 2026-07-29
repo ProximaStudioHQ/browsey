@@ -103,6 +103,59 @@ test("serve wires the brain when BROWSEY_BRAIN_API_KEY and BROWSEY_BRAIN_MODEL a
   assert.match(cap.outText(), /brain: openai-compatible \(openai\/gpt-4o\)/);
 });
 
+test("serve validates and passes BROWSEY_BRAIN_MAX_TOKENS to the brain factory", async () => {
+  const { factory } = fakeServerFactory();
+  const cap = createCapture();
+  let brainOptions = null;
+  const configuredBrain = async () => ({ action: "done", summary: "ok" });
+
+  const result = await runServeCli([], {
+    createClient: () => fakeClient(),
+    createServer: factory,
+    createBrain: (options) => {
+      brainOptions = options;
+      return configuredBrain;
+    },
+    env: {
+      BROWSEY_API_KEY: "secret",
+      BROWSEY_BRAIN_API_KEY: "sk-test",
+      BROWSEY_BRAIN_MODEL: "openai/gpt-4o",
+      BROWSEY_BRAIN_MAX_TOKENS: "8192",
+    },
+    stdout: cap.stdout,
+    stderr: cap.stderr,
+  });
+
+  assert.equal(typeof result, "object");
+  assert.equal(brainOptions.maxTokens, 8192);
+});
+
+for (const value of ["0", "-1", "1.5", "not-a-number", "131073"]) {
+  test(`serve rejects invalid BROWSEY_BRAIN_MAX_TOKENS=${value}`, async () => {
+    const cap = createCapture();
+    let clientCreated = false;
+
+    const code = await runServeCli([], {
+      createClient: () => {
+        clientCreated = true;
+        return fakeClient();
+      },
+      env: {
+        BROWSEY_API_KEY: "secret",
+        BROWSEY_BRAIN_API_KEY: "sk-test",
+        BROWSEY_BRAIN_MODEL: "openai/gpt-4o",
+        BROWSEY_BRAIN_MAX_TOKENS: value,
+      },
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 2);
+    assert.equal(clientCreated, false);
+    assert.match(cap.errText(), /BROWSEY_BRAIN_MAX_TOKENS/);
+  });
+}
+
 test("serve wires the brain from OPENROUTER_API_KEY as a fallback credential", async () => {
   const { factory, captured } = fakeServerFactory();
   const cap = createCapture();

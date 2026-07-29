@@ -64,7 +64,7 @@ function failingOpenShell() {
   return { commands: shell.commands, runShell };
 }
 
-test("start_session provisions a Steel session and injects --cdp into every command", async () => {
+test("start_session provisions a Steel session and binds every command to its CDP URL", async () => {
   const client = fakeClient({ id: "sess_a" });
   const shell = fakeShell();
   const adapter = createSteelAdapter({ client, runShell: shell.runShell });
@@ -79,13 +79,89 @@ test("start_session provisions a Steel session and injects --cdp into every comm
   assert.equal(client.calls.create.length, 1);
   assert.deepEqual(client.calls.connect, ["sess_a"]);
 
-  // Every agent-browser command carries --cdp with the session's CDP URL.
+  // Every agent-browser command carries one structural CDP environment binding.
   const agentCmds = shell.commands.filter((c) => c.includes("agent-browser"));
   assert.ok(agentCmds.length > 0, "issued agent-browser commands");
   for (const c of agentCmds) {
-    assert.ok(c.includes("--cdp"), `command carries --cdp: ${c.slice(0, 60)}`);
+    assert.ok(
+      c.includes("export AGENT_BROWSER_CDP='wss://connect.steel.dev/"),
+      `command carries the Steel CDP binding: ${c.slice(0, 100)}`,
+    );
+    assert.equal(c.split("SECRET_KEY").length - 1, 1);
   }
   assert.ok(shell.commands.some((c) => c.includes("'open'")), "open command present");
+});
+
+test("Steel binds batch execution without rewriting submitted input", async () => {
+  const client = fakeClient({ id: "sess_input" });
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client, runShell: shell.runShell });
+  const started = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+  shell.commands.length = 0;
+
+  const value = "-agent-browser marker";
+  const receipt = await adapter.run_command({
+    session_id: started.session_id,
+    command: ["fill", "#target", value],
+  });
+
+  assert.equal(receipt.ok, true);
+  const executable = shell.commands.find((code) => code.includes("batch --bail --json"));
+  assert.ok(executable);
+  const payload = executable.match(
+    / '([A-Za-z0-9+/=]+)' \| agent-browser batch/,
+  )?.[1];
+  assert.ok(payload, executable);
+  const decoded = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+  assert.deepEqual(decoded, [["fill", "#target", value]]);
+  assert.doesNotMatch(JSON.stringify(decoded), /SECRET_KEY/);
+});
+
+test("Steel never decorates ordinary fill selectors or values containing agent-browser text", async () => {
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({
+    client: fakeClient({ id: "sess_ordinary_input" }),
+    runShell: shell.runShell,
+  });
+  const started = await adapter.start_session(
+    { url: "https://example.com" },
+    { idFactory: ids() },
+  );
+  shell.commands.length = 0;
+  const selector = "#agent-browser selector";
+  const value = "ordinary agent-browser value";
+
+  const receipt = await adapter.run_command({
+    session_id: started.session_id,
+    command: ["fill", selector, value],
+  });
+
+  assert.equal(receipt.ok, true);
+  const executable = shell.commands.find((code) => code.includes("'fill'"));
+  assert.ok(executable);
+  assert.equal(executable.split("SECRET_KEY").length - 1, 1);
+  assert.ok(executable.includes(`'${selector}'`));
+  assert.ok(executable.includes(`'${value}'`));
+});
+
+test("Steel never decorates open arguments containing agent-browser text", async () => {
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({
+    client: fakeClient({ id: "sess_open_input" }),
+    runShell: shell.runShell,
+  });
+  const url = "https://example.com/agent-browser path";
+
+  const started = await adapter.start_session({ url }, { idFactory: ids() });
+
+  assert.equal(started.ok, true);
+  const executable = shell.commands.find((code) => code.includes("'open'"));
+  assert.ok(executable);
+  assert.equal(executable.split("SECRET_KEY").length - 1, 1);
+  assert.ok(executable.includes(`'${url}'`));
 });
 
 test("useProxy is forwarded to createSession", async () => {

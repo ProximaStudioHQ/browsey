@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import sharp from "sharp";
 
 import { createBrowsey } from "../../../src/browsey.mjs";
 import { LABEL } from "../../../src/core/labels.mjs";
@@ -1313,6 +1314,66 @@ test("run_command screenshot captures binary and writes evidence without leaking
   assert.equal(fetch.calls.length, 2);
   assert.doesNotMatch(JSON.stringify(screenshot), new RegExp(screenshotBytes.toString("base64")));
   assertNoProviderSecrets(screenshot);
+});
+
+test("typed Firecrawl screenshot uses the shared bounded transform and safe metadata", async () => {
+  const source = await sharp({
+    create: {
+      width: 1_600,
+      height: 900,
+      channels: 3,
+      background: { r: 12, g: 34, b: 56 },
+    },
+  }).png().toBuffer();
+  const evidenceWrites = [];
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_typed_screenshot" }),
+    createJsonResponse(200, {
+      stdout: source.toString("base64"),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["screenshot"],
+      screenshot: {
+        detail: "low",
+        target: null,
+        region: null,
+        full_page: true,
+        format: "jpeg",
+        quality: 60,
+        annotate: true,
+      },
+    },
+    {
+      idFactory: ids(),
+      artifact_store: {
+        async writeEvidenceArtifact(artifact) {
+          evidenceWrites.push(artifact);
+          return { kind: "memory", evidence_id: artifact.evidence_id };
+        },
+      },
+    },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.evidence.screenshot.content_type, "image/jpeg");
+  assert.equal(receipt.evidence.screenshot.detail, "low");
+  assert.equal(receipt.evidence.screenshot.annotated, true);
+  assert.ok(
+    receipt.evidence.screenshot.width * receipt.evidence.screenshot.height <= 500_000,
+  );
+  assert.equal((await sharp(evidenceWrites[0].data).metadata()).format, "jpeg");
+  const code = JSON.parse(fetch.calls[1].init.body).code;
+  assert.match(code, /screenshot --full --annotate/);
+  assert.match(code, /trap cleanup EXIT HUP INT TERM/);
+  assertNoProviderSecrets(receipt);
 });
 
 test("page_map executes agent-browser snapshot and returns a capped provider-neutral element map", async () => {

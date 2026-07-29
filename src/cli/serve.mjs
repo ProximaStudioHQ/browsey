@@ -13,8 +13,8 @@
 // `deps.createServer`/`deps.createClient` and NEVER bind a real port; the owner
 // runs the real service.
 //
-// `deps` (all injectable for tests): createClient, createServer, env, stdout,
-// stderr.
+// `deps` (all injectable for tests): createClient, createServer, createBrain,
+// env, stdout, stderr.
 
 import process from "node:process";
 import { isIP } from "node:net";
@@ -58,16 +58,20 @@ Environment:
                     or openai/gpt-4o. Required to wire the brain.
   BROWSEY_BRAIN_BASE_URL OpenAI-compatible endpoint (default: OpenRouter,
                     https://openrouter.ai/api/v1).
+  BROWSEY_BRAIN_MAX_TOKENS Completion-token limit for each brain reply
+                    (default: 1024; allowed: 1-131072).
   PORT              Default port when --port is omitted.
 `;
 
 const EXIT = Object.freeze({ OK: 0, USAGE: 2 });
 const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = "127.0.0.1";
+const MAX_BRAIN_MAX_TOKENS = 131_072;
 
 export async function runServeCli(argv = [], deps = {}) {
   const createClient = deps.createClient ?? createProviderClient;
   const createServer = deps.createServer ?? createHttpServer;
+  const createBrain = deps.createBrain ?? createOpenAICompatibleBrain;
   const env = deps.env ?? process.env;
   const stdout = deps.stdout ?? ((s) => process.stdout.write(s));
   const stderr = deps.stderr ?? ((s) => process.stderr.write(s));
@@ -88,6 +92,11 @@ export async function runServeCli(argv = [], deps = {}) {
     );
     return EXIT.USAGE;
   }
+  const brainMaxTokens = parseBrainMaxTokens(env.BROWSEY_BRAIN_MAX_TOKENS);
+  if (!brainMaxTokens.ok) {
+    stderr(`${brainMaxTokens.error}\n\n${USAGE}`);
+    return EXIT.USAGE;
+  }
 
   const apiKey = env.BROWSEY_API_KEY || undefined;
   // Provider-neutral brain wiring: a brain is wired only when BOTH a credential
@@ -97,10 +106,11 @@ export async function runServeCli(argv = [], deps = {}) {
   const brainModel = env.BROWSEY_BRAIN_MODEL;
   const brain =
     brainApiKey && brainModel
-      ? createOpenAICompatibleBrain({
+      ? createBrain({
           apiKey: brainApiKey,
           model: brainModel,
           baseURL: env.BROWSEY_BRAIN_BASE_URL || undefined,
+          maxTokens: brainMaxTokens.value,
         })
       : undefined;
 
@@ -280,6 +290,26 @@ function parseArgs(argv, env) {
 function defaultPort(env) {
   const parsed = parsePort(env.PORT);
   return parsed.ok ? parsed.port : DEFAULT_PORT;
+}
+
+function parseBrainMaxTokens(value) {
+  if (value === undefined || value === "") {
+    return { ok: true, value: undefined };
+  }
+  if (!/^\d+$/.test(value)) {
+    return {
+      ok: false,
+      error: `BROWSEY_BRAIN_MAX_TOKENS must be an integer between 1 and ${MAX_BRAIN_MAX_TOKENS}.`,
+    };
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_BRAIN_MAX_TOKENS) {
+    return {
+      ok: false,
+      error: `BROWSEY_BRAIN_MAX_TOKENS must be between 1 and ${MAX_BRAIN_MAX_TOKENS}.`,
+    };
+  }
+  return { ok: true, value: parsed };
 }
 
 function parsePort(value) {

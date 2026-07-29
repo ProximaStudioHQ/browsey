@@ -167,6 +167,26 @@ test("runPromptLoop fails on give_up with the reason surfaced", async () => {
   assert.equal(client.calls.run_command.length, 0);
 });
 
+test("runPromptLoop preserves trusted brain truncation classification and retry guidance", async () => {
+  const client = fakeClient();
+  const brain = scriptedBrain([{
+    action: "give_up",
+    label: LABEL.BRAIN_REPLY_TRUNCATED,
+    reason: "Brain reply was truncated at the configured completion-token limit.",
+    retry_hint: "Increase maxTokens or narrow the goal, then run the prompt again.",
+  }]);
+
+  const receipt = await runPromptLoop({ client, input: baseInput, brain, trace: {} });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.status, STATUS.FAILED);
+  assert.equal(receipt.label, LABEL.BRAIN_REPLY_TRUNCATED);
+  assert.equal(receipt.error.label, LABEL.BRAIN_REPLY_TRUNCATED);
+  assert.match(receipt.summary, /truncated/i);
+  assert.match(receipt.retry_hint, /maxTokens|narrow/i);
+  assert.equal(client.calls.run_command.length, 0);
+});
+
 test("runPromptLoop fails with prompt_step_budget_exhausted when max_steps is reached", async () => {
   const client = fakeClient({ pages: [pageReceipt()], commands: [commandReceipt()] });
   // Brain never finishes — always asks for another command.

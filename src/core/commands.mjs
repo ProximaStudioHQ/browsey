@@ -77,7 +77,6 @@ const ALLOWED_FIND_LOCATORS = new Set([
 const ALLOWED_FIND_ACTIONS = new Set([
   "click",
   "fill",
-  "type",
   "hover",
   "focus",
   "check",
@@ -88,7 +87,9 @@ const ALLOWED_OPEN_PROTOCOLS = new Set(["http:", "https:"]);
 
 // These global options can retarget execution, load local state/code, expose
 // credentials, or escape Browsey's session ownership. Agent Browser accepts
-// global flags in multiple argv positions, so inspect every token.
+// global flags in multiple syntactic positions, so inspect every option token.
+// Submitted fill/type values are not option tokens. Dash-leading values are
+// lowered through Agent Browser's JSON batch input so they remain argv data.
 const BLOCKED_GLOBAL_OPTIONS = new Set([
   "--session",
   "--session-name",
@@ -137,21 +138,27 @@ export function denyFilterCommand(command) {
     );
   }
 
-  const blockedOption = command.find((token) => isBlockedGlobalOption(token));
-  if (blockedOption) {
+  if (!hasValidValueBearingShape(command, verb)) {
     return reject(
       LABEL.COMMAND_REJECTED,
-      `Agent Browser global option is not allowed: ${optionName(blockedOption)}`,
+      "Command form is not part of the public browser-control vocabulary.",
     );
   }
 
-  const unknownOption = command.slice(1).find((token) => (
-    String(token).startsWith("-") && !isAllowedCommandOption(verb, token)
-  ));
+  const optionTokens = commandOptionTokens(command, verb);
+  const blockedOption = optionTokens.find(({ token }) => isBlockedGlobalOption(token));
+  if (blockedOption) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      `Agent Browser global option is not allowed: ${optionName(blockedOption.token)}`,
+    );
+  }
+
+  const unknownOption = optionTokens.find(({ token }) => !isAllowedCommandOption(verb, token));
   if (unknownOption) {
     return reject(
       LABEL.COMMAND_REJECTED,
-      `Command option is not part of the public browser-control vocabulary: ${optionName(unknownOption)}`,
+      "Command option is not part of the public browser-control vocabulary.",
     );
   }
 
@@ -379,6 +386,68 @@ function isSummarizedCommandOutput(output) {
 
 function optionName(token) {
   return String(token).toLowerCase().split("=", 1)[0];
+}
+
+function commandOptionTokens(command, verb) {
+  const opaqueIndexes = opaqueCommandValueIndexes(command, verb);
+  return command
+    .map((token, index) => ({ token, index }))
+    .filter(({ token, index }) => (
+      index > 0 &&
+      !opaqueIndexes.has(index) &&
+      String(token).startsWith("-")
+    ));
+}
+
+function opaqueCommandValueIndexes(command, verb) {
+  const indexes = new Set();
+
+  if (verb === "fill" || verb === "type") {
+    for (let index = 2; index < command.length; index += 1) indexes.add(index);
+  } else if (
+    verb === "keyboard" &&
+    ["type", "inserttext"].includes(String(command[1] ?? "").toLowerCase())
+  ) {
+    for (let index = 2; index < command.length; index += 1) indexes.add(index);
+  } else if (verb === "find") {
+    const actionIndex = String(command[1] ?? "").toLowerCase() === "nth" ? 4 : 3;
+    if (["fill", "type"].includes(String(command[actionIndex] ?? "").toLowerCase())) {
+      for (let index = actionIndex + 1; index < command.length; index += 1) {
+        indexes.add(index);
+      }
+    }
+  }
+  return indexes;
+}
+
+function hasValidValueBearingShape(command, verb) {
+  if (verb === "fill" || verb === "type") {
+    return command.length >= 3;
+  }
+  if (
+    verb === "keyboard" &&
+    ["type", "inserttext"].includes(String(command[1] ?? "").toLowerCase())
+  ) {
+    return command.length >= 3;
+  }
+  if (verb !== "find") return true;
+
+  const actionIndex = String(command[1] ?? "").toLowerCase() === "nth" ? 4 : 3;
+  if (String(command[actionIndex] ?? "").toLowerCase() !== "fill") {
+    return true;
+  }
+  const values = command.slice(actionIndex + 1);
+  return (
+    values.length > 0 &&
+    !values.some((value) => {
+      const token = String(value).toLowerCase();
+      return (
+        token === "--exact" ||
+        token === "--name" ||
+        token.startsWith("--name=")
+      );
+    })
+  );
 }
 
 function isAllowedCommandOption(verb, token) {

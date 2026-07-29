@@ -268,7 +268,7 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
   }
 
   const draft = {
-    schema_version: 1,
+    schema_version: promotion.value.entry_guards ? 2 : 1,
     recipe_id: promotion.value.recipe_id,
     source_capture_id: normalizedCapture.capture_id,
     input_schema: profileRequired
@@ -288,6 +288,9 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
     session: {
       profile_key_input: profileRequired ? "profile_key" : null,
     },
+    ...(promotion.value.entry_guards
+      ? { entry_guards: promotion.value.entry_guards }
+      : {}),
     nodes,
     output_contract: promotion.value.output_contract,
   };

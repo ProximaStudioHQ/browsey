@@ -186,6 +186,50 @@ test("a finalized representable capture promotes atomically to a candidate", asy
   assert.equal((await recipeStore.inspect("golf-friday", { version: 1 })).lifecycle, "candidate");
 });
 
+test("manual entry guards promote to Recipe schema v2 without changing the node vocabulary", async () => {
+  const { captureId, captureStore, recipeStore } = await fixture();
+  await append(
+    captureStore,
+    captureId,
+    "start_session",
+    { url: "https://example.test/golf" },
+    receipt("start_session", { current_url: "https://example.test/golf" }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "page_map",
+    { session_id: "bsn_fixture" },
+    receipt("page_map", { page_map: pageMap() }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "stop_session",
+    { session_id: "bsn_fixture" },
+    receipt("stop_session"),
+  );
+  const capture = await captureStore.finalize(captureId);
+  const spec = {
+    ...promotionSpec(2),
+    entry_guards: [{
+      id: "authenticated",
+      proof: { kind: "text_visible", text: "Tee time" },
+      failure_label: "auth_required",
+    }],
+  };
+
+  const result = await promoteCapture({ capture, spec, recipeStore });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.recipe.schema_version, 2);
+  assert.deepEqual(result.recipe.entry_guards, spec.entry_guards);
+  assert.deepEqual(result.recipe.nodes.map((node) => node.kind), [
+    "navigate",
+    "extract_page_map",
+  ]);
+});
+
 test("unsupported captured work rejects the whole promotion without a candidate", async () => {
   const { captureId, captureStore, recipeStore } = await fixture();
   await append(

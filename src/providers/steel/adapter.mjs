@@ -4,13 +4,14 @@
 // seams:
 //   - lifecycle.onAcquire/onRelease: provision a Steel session on start, release
 //     it on stop.
-//   - execDecorator: inject `--cdp <wss-url>` into EVERY agent-browser command.
+//   - execDecorator: bind EVERY agent-browser command to the Steel CDP URL.
 //
-// Why per-command --cdp (not a one-shot `connect`): agent-browser is a
+// Why a per-command binding (not a one-shot `connect`): agent-browser is a
 // client-daemon CLI and Browsey issues each command as a SEPARATE invocation. A
 // one-shot `connect` does NOT persist the remote attachment across those
-// invocations — the next `open` silently self-launches a LOCAL browser. Passing
-// `--cdp <url>` on every command makes each invocation target the Steel session.
+// invocations — the next `open` silently self-launches a LOCAL browser. Exporting
+// Agent Browser's CDP connection environment on every command makes each
+// invocation target the Steel session without rewriting submitted argv data.
 // Verified live 2026-07-03: egress IP resolves to Steel's cloud, not the host.
 // See .ystack/plans/steel-provider-adapter.md.
 
@@ -98,19 +99,15 @@ export function createSteelAdapter(options = {}) {
     },
   };
 
-  // Insert `--cdp <url>` after every `agent-browser` token. The exec form carries
-  // the real (API-key-bearing) URL; the trace form carries a redaction
-  // placeholder so the secret never reaches the trace log.
+  // Bind the executable through Agent Browser's daemon connection environment.
+  // This is structural: selector, URL, and value text is never searched or
+  // rewritten, even when it contains the literal `agent-browser `.
   const execDecorator = (session, code, safeTrace = code) => {
     const url = session.steel_cdp_url;
     if (!url) return { exec: code, trace: safeTrace };
-    const execInject = `agent-browser --cdp ${shellQuote(url)} `;
-    const traceInject = `agent-browser --cdp ${shellQuote(TRACE_PLACEHOLDER)} `;
     return {
-      exec: code.split("agent-browser ").join(execInject),
-      trace: safeTrace === code
-        ? code.split("agent-browser ").join(traceInject)
-        : { command: safeTrace, remote_target: TRACE_PLACEHOLDER },
+      exec: `export AGENT_BROWSER_CDP=${shellQuote(url)}; ${code}`,
+      trace: { command: safeTrace, remote_target: TRACE_PLACEHOLDER },
     };
   };
 

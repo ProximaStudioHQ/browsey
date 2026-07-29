@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import sharp from "sharp";
 import test from "node:test";
 
 import { createBrowsey } from "../../../src/browsey.mjs";
+import { createFileBatchLedgerStore } from "../../../src/batches/ledger-store.mjs";
+import { readEvidenceArtifact } from "../../../src/core/artifacts.mjs";
 import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
 
 // Opt-in: launches a REAL local agent-browser Chromium. Skipped in fast checks.
@@ -83,8 +86,14 @@ test(
       const shotB = await browsey.run_command({ session_id: sessionB, command: ["screenshot"] });
       assert.equal(shotA.ok, true, JSON.stringify(shotA.error ?? shotA.label));
       assert.equal(shotB.ok, true, JSON.stringify(shotB.error ?? shotB.label));
-      const imageA = await readFile(shotA.evidence.screenshot.ref.path);
-      const imageB = await readFile(shotB.evidence.screenshot.ref.path);
+      const imageA = (await readEvidenceArtifact(
+        {},
+        shotA.evidence.screenshot.evidence_id,
+      )).data;
+      const imageB = (await readEvidenceArtifact(
+        {},
+        shotB.evidence.screenshot.evidence_id,
+      )).data;
       assert.notDeepEqual(imageA, imageB, "each screenshot belongs to its requested session");
 
       const stoppedA = await browsey.stop_session({ session_id: sessionA });
@@ -158,6 +167,53 @@ test(
       );
       assert.ok(shot.evidence?.screenshot, "screenshot produced an evidence ref");
       t.diagnostic(`screenshot evidence: ${JSON.stringify(shot.evidence.screenshot)}`);
+
+      const typedShot = await browsey.screenshot({
+        session_id: sessionId,
+        detail: "low",
+        target: "body",
+        format: "jpeg",
+        quality: 60,
+      });
+      assert.equal(
+        typedShot.ok,
+        true,
+        `typed screenshot failed: ${JSON.stringify(typedShot.error ?? typedShot.label)}`,
+      );
+      assert.equal(typedShot.evidence.screenshot.content_type, "image/jpeg");
+      assert.equal(typedShot.evidence.screenshot.format, "jpeg");
+      assert.equal(typedShot.evidence.screenshot.detail, "low");
+      assert.ok(
+        typedShot.evidence.screenshot.width * typedShot.evidence.screenshot.height <= 500_000,
+      );
+      assert.match(typedShot.evidence.screenshot.ref, /^evidence:evd_/);
+      const typedArtifact = await readEvidenceArtifact(
+        {},
+        typedShot.evidence.screenshot.evidence_id,
+      );
+      assert.equal((await sharp(typedArtifact.data).metadata()).format, "jpeg");
+
+      const annotatedFullShot = await browsey.screenshot({
+        session_id: sessionId,
+        detail: "standard",
+        full_page: true,
+        annotate: true,
+        format: "png",
+      });
+      assert.equal(
+        annotatedFullShot.ok,
+        true,
+        `annotated full-page screenshot failed: ${
+          JSON.stringify(annotatedFullShot.error ?? annotatedFullShot.label)
+        }`,
+      );
+      assert.equal(annotatedFullShot.evidence.screenshot.format, "png");
+      assert.equal(annotatedFullShot.evidence.screenshot.detail, "standard");
+      assert.equal(annotatedFullShot.evidence.screenshot.annotated, true);
+      assert.ok(
+        annotatedFullShot.evidence.screenshot.width *
+          annotatedFullShot.evidence.screenshot.height <= 2_000_000,
+      );
 
       // --- observation hardening: console + network capture, attested -------
       // A page that emits a console.error at load, and fires a failing fetch on
@@ -282,6 +338,82 @@ test(
   },
 );
 
+test(
+  "local provider executes and idempotently replays one real bounded batch",
+  { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
+  async () => {
+    const fixture = await startBatchFixture();
+    const ledgerRoot = await mkdtemp(path.join(tmpdir(), "browsey-live-batch-"));
+    const browsey = createBrowsey({
+      adapter: createLocalAdapter(),
+      batchLedgerStore: createFileBatchLedgerStore({ root: ledgerRoot }),
+      batchRandom: () => 0,
+      batchDelay: async () => {},
+    });
+    let sessionId = null;
+    const plan = {
+      schema_version: 1,
+      batch_id: "local-live-confirm",
+      run_key: `run-${process.pid}-${Date.now()}`,
+      entry_guards: [{
+        id: "right-page",
+        proof: { kind: "url_contains", text: "127.0.0.1" },
+        failure_label: "page_drifted",
+      }, {
+        id: "blocking-spinner-gone",
+        proof: { kind: "gone", target: ".blocking-spinner" },
+        failure_label: "page_drifted",
+      }],
+      collection: {
+        container_selector: ".item",
+        key: {
+          selector: "[data-key]",
+          source: "attribute",
+          attribute: "data-key",
+        },
+      },
+      steps: [{
+        id: "confirm",
+        action: "click",
+        target: { scope: "item", selector: "button" },
+        proof: {
+          kind: "visible",
+          target: { scope: "item", selector: ".confirmed" },
+        },
+      }],
+      policy: {
+        max_items: 3,
+        max_failures: 1,
+        between_items_ms: { min: 0, max: 0 },
+        settle_ms: 0,
+        click_strategy: "direct",
+      },
+    };
+
+    try {
+      const started = await browsey.start_session({ url: fixture.url });
+      assert.equal(started.ok, true, JSON.stringify(started.error ?? started.label));
+      sessionId = started.session_id;
+
+      const first = await browsey.run_batch({ session_id: sessionId, plan });
+      assert.equal(first.ok, true, JSON.stringify(first));
+      assert.equal(first.summary.confirmed, 3);
+      assert.equal(first.summary.skipped_confirmed, 0);
+      assert.equal(first.summary.stop_reason, "completed");
+
+      const second = await browsey.run_batch({ session_id: sessionId, plan });
+      assert.equal(second.ok, true, JSON.stringify(second));
+      assert.equal(second.summary.confirmed, 0);
+      assert.equal(second.summary.skipped_confirmed, 3);
+      assert.equal(second.ledger_id, first.ledger_id);
+    } finally {
+      if (sessionId) await browsey.stop_session({ session_id: sessionId });
+      await fixture.close();
+      await rm(ledgerRoot, { recursive: true, force: true });
+    }
+  },
+);
+
 function processAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -344,6 +476,32 @@ async function startValueEchoFixture() {
   return {
     origin,
     url: `${origin}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startBatchFixture() {
+  const item = (key) =>
+    `<article class="item"><span data-key="${key}">${key}</span>` +
+    `<button onclick="this.nextElementSibling.hidden=false">Confirm</button>` +
+    `<span class="confirmed" hidden>Confirmed</span></article>`;
+  const html = `<!doctype html><html><body><h1>Batch fixture</h1>${
+    ["one", "two", "three"].map(item).join("")
+  }</body></html>`;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(html);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

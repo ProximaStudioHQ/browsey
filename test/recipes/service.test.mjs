@@ -275,7 +275,7 @@ test("capture reads project old evidence through the safe public egress boundary
       trace_id: "trc_fixture",
       kind: "screenshot",
       content_type: "image/png",
-      ref: null,
+      ref: "evidence:evd_local",
     },
     {
       evidence_id: "evd_safe",

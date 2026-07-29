@@ -29,16 +29,20 @@ export function runShell(code, options = {}) {
     let killed = false;
     let settled = false;
     let timer = null;
+    let hardKillTimer = null;
 
     const cleanup = () => {
       if (timer) clearTimeout(timer);
+      if (hardKillTimer) clearTimeout(hardKillTimer);
       options.signal?.removeEventListener("abort", onAbort);
     };
 
     const killOnce = () => {
       if (killed) return;
       killed = true;
-      killTree(child);
+      killTree(child, "SIGTERM");
+      hardKillTimer = setTimeout(() => killTree(child, "SIGKILL"), 500);
+      hardKillTimer.unref?.();
     };
 
     const onAbort = () => killOnce();
@@ -82,14 +86,14 @@ function abortedResult() {
 
 // Kill the whole process group so grandchildren (e.g. `sleep` spawned by the
 // shell) die promptly instead of holding the stdout pipe open until they exit.
-function killTree(child) {
+function killTree(child, signal) {
   try {
     if (typeof child.pid === "number") {
-      process.kill(-child.pid, "SIGKILL");
+      process.kill(-child.pid, signal);
       return;
     }
   } catch {
     // process group already gone; fall through to direct kill
   }
-  child.kill("SIGKILL");
+  child.kill(signal);
 }

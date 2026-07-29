@@ -77,6 +77,52 @@ test("preserves argument tokens verbatim, including spaces", () => {
   assert.deepEqual(result.input.command, ["fill", "@e3", "search query"]);
 });
 
+test("treats dash-prefixed submitted values as opaque values, not command options", () => {
+  const dashValues = Object.freeze([
+    "-SYNTHETIC_FILL_SECRET_21f9",
+    "--session",
+    "--cdp=ws://SYNTHETIC_CDP_VALUE_92ad",
+  ]);
+  const commands = [
+    ["fill", "@e3", dashValues[0]],
+    ["type", "@e3", dashValues[1]],
+    ["find", "label", "Password", "fill", dashValues[1]],
+    ["keyboard", "inserttext", dashValues[2]],
+  ];
+
+  for (const command of commands) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, true, command[0]);
+    assert.deepEqual(result.input.command, command);
+  }
+});
+
+test("rejects unsupported find type and nested find-option value collisions", () => {
+  for (const command of [
+    ["find", "label", "Password", "type", "ordinary"],
+    ["find", "label", "Password", "fill", "--exact"],
+    ["find", "label", "Password", "fill", "--name"],
+    ["find", "label", "Password", "fill", "--name=secret"],
+    ["find", "label", "Password", "fill", "ordinary", "--exact"],
+  ]) {
+    const result = validateCommandInput({ command });
+    assert.equal(result.ok, false);
+    assert.equal(result.label, LABEL.COMMAND_REJECTED);
+    assert.doesNotMatch(JSON.stringify(result), /ordinary|secret/);
+  }
+});
+
+test("command-policy rejection never echoes a dash-prefixed opaque value", () => {
+  const secret = "-synthetic-rejected-option-secret-4c8e";
+  const result = validateCommandInput({
+    command: ["click", "@e1", secret],
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.label, LABEL.COMMAND_REJECTED);
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(secret));
+});
+
 test("accepts an empty string only in exact replacement-value positions", () => {
   for (const command of [
     ["fill", "@e3", ""],
@@ -310,6 +356,22 @@ test("closed policy rejects dangerous Agent Browser global flags anywhere in arg
       assert.equal(result.label, LABEL.COMMAND_REJECTED, command.join(" "));
       assert.doesNotMatch(JSON.stringify(result), new RegExp(secret), command.join(" "));
     }
+  }
+});
+
+test("all replacement-value tokens stay opaque, including valid multi-token values", () => {
+  for (const command of [
+    ["fill", "#target", "--cdp"],
+    ["fill", "#target", "hello", "world"],
+    ["fill", "#target", "hello", "--cdp", "world"],
+    ["type", "#target", "--session"],
+    ["type", "#target", "hello", "world"],
+    ["keyboard", "inserttext", "--profile"],
+    ["keyboard", "type", "hello", "world"],
+    ["find", "label", "Password", "fill", "--provider"],
+    ["find", "label", "Password", "fill", "hello", "world"],
+  ]) {
+    assert.equal(validateCommandInput({ command }).ok, true, command.join(" "));
   }
 });
 

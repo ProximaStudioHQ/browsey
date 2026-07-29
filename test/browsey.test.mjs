@@ -108,6 +108,84 @@ function createActionAdapter({ onOpen } = {}) {
   return adapter;
 }
 
+test("screenshot is a typed SDK wrapper over the proved screenshot command", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.capabilities = () => fakeNativeCapabilities({
+    command: "raw_passthrough",
+  });
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.screenshot({
+    session_id: "bsn_1",
+    detail: "low",
+    format: "jpeg",
+    quality: 60,
+    annotate: true,
+  }, { trace: false });
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(adapter.calls.find(([operation]) => operation === "run_command"), [
+    "run_command",
+    {
+      session_id: "bsn_1",
+      command: ["screenshot"],
+      postcondition: { kind: "none" },
+      screenshot: {
+        detail: "low",
+        target: null,
+        region: null,
+        full_page: false,
+        format: "jpeg",
+        quality: 60,
+        annotate: true,
+      },
+      timeout_ms: 30000,
+      metadata: {},
+    },
+  ]);
+});
+
+test("SDK screenshot receipts expose opaque evidence refs instead of artifact paths", async () => {
+  const adapter = createReceiptAdapter();
+  adapter.capabilities = () => fakeNativeCapabilities({
+    command: "raw_passthrough",
+  });
+  adapter.run_command = async (input, context) => createReceipt(
+    {
+      operation: "run_command",
+      ok: true,
+      session_id: input.session_id,
+      provider: "fake",
+      evidence: {
+        screenshot: {
+          evidence_id: "evd_sdkscreenshot",
+          kind: "screenshot",
+          content_type: "image/png",
+          byte_length: 123,
+          ref: { kind: "file", path: "/private/screenshot.png" },
+        },
+      },
+    },
+    context,
+  );
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.screenshot(
+    { session_id: "bsn_1" },
+    { trace: false },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(receipt.evidence.screenshot, {
+    evidence_id: "evd_sdkscreenshot",
+    kind: "screenshot",
+    content_type: "image/png",
+    byte_length: 123,
+    ref: "evidence:evd_sdkscreenshot",
+  });
+  assert.doesNotMatch(JSON.stringify(receipt), /private|screenshot\.png/);
+});
+
 function navigateAction(sessionId = "bsn_1", url = "https://example.test/done") {
   return {
     session_id: sessionId,
@@ -303,6 +381,15 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
         dialog: "not_watchable",
       },
     },
+    batch_execution: {
+      schema_version: 1,
+      source: "derived",
+      supported: false,
+      actions: [],
+      click_strategies: [],
+      durable_ledger: false,
+      max_items: 0,
+    },
   });
 
   await browsey.start_session(
@@ -375,7 +462,7 @@ test("derived action capabilities are honest and match successful session receip
     },
     context,
   );
-  const browsey = createBrowsey({ adapter });
+  const browsey = createBrowsey({ adapter, batchHelpers: true });
 
   const capabilities = browsey.capabilities();
   const started = await browsey.start_session({ provider: "fake" }, { trace: false });
@@ -390,6 +477,15 @@ test("derived action capabilities are honest and match successful session receip
     "uncheck",
   ]);
   assert.equal(capabilities.action_transaction.effects.navigation, "not_watchable");
+  assert.deepEqual(capabilities.batch_execution, {
+    schema_version: 1,
+    source: "derived",
+    supported: true,
+    actions: ["click"],
+    click_strategies: ["direct", "paced_pointer"],
+    durable_ledger: true,
+    max_items: 100,
+  });
 });
 
 test("run_action owns one redacted outer action and trace identity", async () => {
@@ -703,6 +799,8 @@ test("createBrowsey default Firecrawl start_session does not request viewport", 
       baseUrl: "https://api.firecrawl.test",
     },
   });
+  assert.equal(browsey.capabilities().batch_execution.supported, false);
+  assert.deepEqual(browsey.capabilities().batch_execution.click_strategies, []);
 
   const receipt = await browsey.start_session({}, { trace: false, idFactory: ids() });
 
@@ -994,6 +1092,7 @@ test("package exports expose Browsey's public entrypoints", async () => {
 
   assert.equal(typeof root.createBrowsey, "function");
   assert.equal(typeof core.createFileArtifactStore, "function");
+  assert.equal(typeof core.readEvidenceArtifact, "function");
   assert.equal(typeof core.evaluatePostcondition, "function");
   assert.equal(typeof core.writeEvidenceArtifact, "function");
   assert.equal(typeof core.validateRunCommandInput, "function");

@@ -43,6 +43,7 @@ const NATIVE = Object.freeze({
 const factories = [
   {
     provider: "local",
+    batch_click_strategies: ["direct", "paced_pointer"],
     native_capabilities: NATIVE.local,
     valid_start_input: { live_view: false, timeout_ms: 5_000 },
     supported_start_inputs: supportedLocalStartInputs(),
@@ -54,6 +55,7 @@ const factories = [
   },
   {
     provider: "steel",
+    batch_click_strategies: ["direct", "paced_pointer"],
     native_capabilities: NATIVE.steel,
     valid_start_input: { live_view: false, timeout_ms: 5_000 },
     supported_start_inputs: supportedLocalStartInputs(),
@@ -65,6 +67,7 @@ const factories = [
   },
   {
     provider: "firecrawl",
+    batch_click_strategies: [],
     native_capabilities: NATIVE.firecrawl,
     valid_start_input: { live_view: true, timeout_ms: 5_000 },
     supported_start_inputs: [

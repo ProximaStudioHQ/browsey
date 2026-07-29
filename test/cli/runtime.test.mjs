@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { runRuntimeCli } from "../../src/cli/runtime.mjs";
@@ -122,6 +125,189 @@ test("capturable runtime commands forward the capture ID only as an HTTP header"
   }
 });
 
+test("typed screenshot CLI options use the screenshot route while omitted options preserve legacy command", async () => {
+  const legacy = harness();
+  assert.equal(
+    await runRuntimeCli(["screenshot", "bsn_test", "--json"], legacy.deps),
+    0,
+  );
+  assert.deepEqual(legacy.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions/bsn_test/command",
+    body: { command: ["screenshot"] },
+  });
+
+  const typed = harness();
+  assert.equal(
+    await runRuntimeCli([
+      "screenshot",
+      "bsn_test",
+      "--detail",
+      "low",
+      "--target=-main",
+      "--format",
+      "jpeg",
+      "--quality=55",
+      "--annotate",
+      "--json",
+    ], typed.deps),
+    0,
+  );
+  assert.deepEqual(typed.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions/bsn_test/screenshot",
+    body: {
+      detail: "low",
+      target: "-main",
+      format: "jpeg",
+      quality: 55,
+      annotate: true,
+    },
+  });
+});
+
+test("screenshot CLI rejects malformed closed options before contacting the runtime", async () => {
+  for (const argv of [
+    ["screenshot", "bsn_test", "--detail", "huge", "--json"],
+    ["screenshot", "bsn_test", "--region", "1,2,0,4", "--json"],
+    ["screenshot", "bsn_test", "--quality", "101", "--json"],
+    ["screenshot", "bsn_test", "--quality", "80", "--json"],
+    ["screenshot", "bsn_test", "--target", "main", "--full-page", "--json"],
+  ]) {
+    const h = harness();
+    assert.equal(await runRuntimeCli(argv, h.deps), 2);
+    assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+    assert.equal(h.requests.length, 0);
+  }
+});
+
+test("batch run preserves an envelope carrying plan and timeout_ms", async () => {
+  const h = harness();
+  const input = {
+    plan: {
+      schema_version: 1,
+      batch_id: "fixture-batch",
+      run_key: "run-1",
+    },
+    timeout_ms: 30_000,
+  };
+  const code = await runRuntimeCli([
+    "batch",
+    "run",
+    "bsn_test",
+    "--input",
+    JSON.stringify(input),
+    "--json",
+  ], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions/bsn_test/batches",
+    body: input,
+  });
+});
+
+test("batch run reads the documented raw Batch Plan file and wraps it", async (t) => {
+  const plan = {
+    schema_version: 1,
+    batch_id: "fixture-batch",
+    run_key: "file-run",
+  };
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-batch-cli-"));
+  const planPath = path.join(root, "batch-plan.json");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(planPath, JSON.stringify(plan), "utf8");
+  const h = harness();
+
+  assert.equal(await runRuntimeCli([
+    "batch",
+    "run",
+    "bsn_test",
+    "--input",
+    planPath,
+    "--json",
+  ], h.deps), 0);
+  assert.deepEqual(h.requests[0].body, { plan });
+});
+
+test("batch run reads a raw Batch Plan from stdin and wraps it", async () => {
+  const plan = {
+    schema_version: 1,
+    batch_id: "fixture-batch",
+    run_key: "stdin-run",
+  };
+  const h = harness({
+    readStdin: async () => JSON.stringify(plan),
+  });
+
+  assert.equal(await runRuntimeCli([
+    "batch",
+    "run",
+    "bsn_test",
+    "--input",
+    "-",
+    "--json",
+  ], h.deps), 0);
+  assert.deepEqual(h.requests[0].body, { plan });
+});
+
+test("batch status uses the machine-local ledger runtime without a session route", async () => {
+  const ledgerId = "bld_0123456789abcdef0123456789abcdef";
+  const ensured = [];
+  const h = harness({
+    ensureRuntime: async (provider) => {
+      ensured.push(provider);
+      return { provider, socket_path: "/run/local.sock" };
+    },
+    readSessionRoute: async () => {
+      assert.fail("batch status must not require a live session route");
+    },
+  });
+
+  const code = await runRuntimeCli([
+    "batch",
+    "status",
+    ledgerId,
+    "--json",
+  ], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(ensured, ["local"]);
+  assert.deepEqual(h.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "GET",
+    path: `/batches/${ledgerId}`,
+  });
+});
+
+test("batch CLI rejects missing, malformed, or non-object input before dispatch", async () => {
+  for (const { argv, overrides } of [
+    { argv: ["batch", "run", "bsn_test", "--json"] },
+    { argv: ["batch", "run", "bsn_test", "--input", "{", "--json"] },
+    { argv: ["batch", "run", "bsn_test", "--input", "[]", "--json"] },
+    {
+      argv: ["batch", "run", "bsn_test", "--input", "missing-plan.json", "--json"],
+      overrides: {
+        readFile: async () => {
+          const error = new Error("missing");
+          error.code = "ENOENT";
+          throw error;
+        },
+      },
+    },
+    { argv: ["batch", "status", "not-a-ledger", "--json"] },
+  ]) {
+    const h = harness(overrides);
+    assert.equal(await runRuntimeCli(argv, h.deps), 2, argv.join(" "));
+    assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+    assert.equal(h.requests.length, 0);
+  }
+});
+
 test("runtime CLI strips local and provider evidence references from public output", async () => {
   const h = harness({
     requestRuntime: async (request) => {
@@ -161,7 +347,7 @@ test("runtime CLI strips local and provider evidence references from public outp
 
   assert.equal(code, 0);
   const result = JSON.parse(h.out());
-  assert.equal(result.evidence.screenshot.ref, null);
+  assert.equal(result.evidence.screenshot.ref, "evidence:evd_local");
   assert.equal(result.evidence.safe.ref, "opaque://evd_safe");
   assert.equal(Object.hasOwn(result.evidence, "provider"), false);
   assert.doesNotMatch(h.out(), /private|cdp\.provider/i);

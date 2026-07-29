@@ -4,12 +4,20 @@ export function createInternalActionContext(context = {}, options = {}) {
   const sensitiveValues = Array.isArray(options.sensitive_values)
     ? options.sensitive_values.filter((value) => typeof value === "string" && value !== "")
     : [];
+  const traceCommand = Array.isArray(options.trace_command) &&
+    options.trace_command.length > 0 &&
+    options.trace_command.every((token) => typeof token === "string")
+    ? [...options.trace_command]
+    : null;
   return {
     ...context,
     [INTERNAL_ACTION]: Object.freeze({
       mode: options.mode === "dispatch" ? "dispatch" : "observation",
       suppress_raw_evidence: true,
       sensitive_values: [...new Set(sensitiveValues)],
+      ...(traceCommand === null
+        ? {}
+        : { trace_command: Object.freeze(traceCommand) }),
     }),
   };
 }

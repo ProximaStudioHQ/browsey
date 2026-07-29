@@ -1,13 +1,31 @@
 import { validateRunActionInput } from "./actions/validation.mjs";
 import { validatePrivateActionObservation } from "./actions/observation.mjs";
+import { createInternalActionContext } from "./actions/internal-context.mjs";
 import {
   createQueuedActionTimeoutReceipt,
   runActionTransaction,
 } from "./actions/runner.mjs";
+import {
+  buildDomCollectionDiscoveryCommand,
+  buildDomEntryGuardCommand,
+  buildDomItemExecutionCommand,
+  buildDomPointerProofCommand,
+  buildDomPointerTargetCommand,
+  parseDomHelperOutput,
+  parseDomEntryGuardOutput,
+  parseDomPointerProofOutput,
+  parseDomPointerTargetOutput,
+} from "./batches/dom-helper.mjs";
+import { executeBatch } from "./batches/executor.mjs";
+import { ENTRY_GUARD_INSPECTOR } from "./batches/guards.mjs";
+import { createFileBatchLedgerStore } from "./batches/ledger-store.mjs";
+import { assertValidBatchPlan } from "./batches/schema.mjs";
+import { dispatchPacedPointerClick } from "./actions/pointer.mjs";
 import { runPromptLoop } from "./brain/loop.mjs";
 import { createCaptureRecord } from "./capture/schema.mjs";
 import { createFileCaptureStore } from "./capture/store.mjs";
 import { createSessionId } from "./core/ids.mjs";
+import { sanitizePublicEvidenceOutput } from "./core/evidence.mjs";
 import {
   createOperationRuntimeContext,
   createProviderContext,
@@ -54,6 +72,10 @@ export function createBrowsey(options = {}) {
     clearTimeout: options.clearTimeout,
     captureStore: options.captureStore,
     capture: options.capture,
+    batchLedgerStore: options.batchLedgerStore,
+    batchDelay: options.batchDelay,
+    batchRandom: options.batchRandom,
+    batchHelpers: options.batchHelpers,
   });
 }
 
@@ -70,6 +92,9 @@ export class BrowseyClient {
   #coordinator;
   #captureStore;
   #captureOptions;
+  #batchLedgerStore;
+  #batchDelay;
+  #batchRandom;
   #sessionSensitiveValues = new Map();
 
   constructor(adapter, options = {}) {
@@ -80,6 +105,8 @@ export class BrowseyClient {
     this.#observeActionState = snapshot.observe_action_state;
     this.#capabilities = deriveCapabilities(this.#nativeCapabilities, {
       action_observer: this.#observeActionState !== null,
+      batch_helpers: options.batchHelpers ??
+        ["local", "steel"].includes(this.#provider),
     });
     this.#actionClock = options.actionClock ?? Date.now;
     this.#actionDelay = options.actionDelay;
@@ -92,6 +119,9 @@ export class BrowseyClient {
     });
     this.#captureStore = options.captureStore ?? null;
     this.#captureOptions = options.capture ?? {};
+    this.#batchLedgerStore = options.batchLedgerStore ?? null;
+    this.#batchDelay = options.batchDelay;
+    this.#batchRandom = options.batchRandom;
   }
 
   capabilities() {
@@ -256,6 +286,25 @@ export class BrowseyClient {
     );
   }
 
+  async screenshot(input = {}, context = {}) {
+    if (!input || Object.getPrototypeOf(input) !== Object.prototype) {
+      return this.run_command(input, context);
+    }
+    const {
+      session_id: sessionId,
+      timeout_ms: timeoutMs,
+      metadata,
+      ...screenshot
+    } = input;
+    return this.run_command({
+      session_id: sessionId,
+      command: ["screenshot"],
+      ...(Object.keys(screenshot).length === 0 ? {} : { screenshot }),
+      ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
+      ...(metadata === undefined ? {} : { metadata }),
+    }, context);
+  }
+
   async run_command(input = {}, context = {}) {
     const captureOperation = captureCommandOperation(input);
     return this.#withCapture(captureOperation, input, context, (cleanContext) =>
@@ -333,6 +382,288 @@ export class BrowseyClient {
   async page_map(input = {}, context = {}) {
     return this.#withCapture("page_map", input, context, (cleanContext) =>
       this.#pageMap(input, cleanContext));
+  }
+
+  async run_batch(input = {}, context = {}) {
+    const traceContext = this.#traceContext(context);
+    const validation = validateRunBatchInput(input);
+    if (!validation.ok) {
+      const receipt = createErrorReceipt(
+        "run_batch",
+        LABEL.VALIDATION_FAILED,
+        validation.message,
+        {
+          session_id: authoritativeSessionId(input),
+          provider: this.#provider,
+          retry_hint: "Correct the Batch Plan and retry.",
+        },
+        traceContext,
+      );
+      await traceFinal(
+        traceContext,
+        TRACE_EVENT.BATCH_END,
+        "run_batch",
+        batchTraceInput(input),
+        receipt,
+      );
+      return receipt;
+    }
+
+    if (this.#capabilities.batch_execution.supported !== true) {
+      const receipt = createErrorReceipt(
+        "run_batch",
+        LABEL.UNSUPPORTED_CAPABILITY,
+        "The configured provider cannot run Browsey Batch Plans.",
+        {
+          session_id: validation.input.session_id,
+          provider: this.#provider,
+          retry_hint: "Use a provider with command and action-observation support.",
+        },
+        traceContext,
+      );
+      await traceFinal(
+        traceContext,
+        TRACE_EVENT.BATCH_END,
+        "run_batch",
+        batchTraceInput(validation.input),
+        receipt,
+      );
+      return receipt;
+    }
+
+    const deadlineAt = this.#actionClock() + validation.input.timeout_ms;
+    const finish = async (receipt) => {
+      const safe = sanitizePublicEvidenceOutput(receipt);
+      await traceFinal(
+        traceContext,
+        TRACE_EVENT.BATCH_END,
+        "run_batch",
+        batchTraceInput(validation.input),
+        safe,
+      );
+      return safe;
+    };
+
+    return this.#coordinator.runExclusive(
+      validation.input.session_id,
+      {
+        deadline_at: deadlineAt,
+        onExpired: async () => finish(createErrorReceipt(
+          "run_batch",
+          LABEL.TIMEOUT,
+          "The batch deadline expired while waiting for the session.",
+          {
+            session_id: validation.input.session_id,
+            provider: this.#provider,
+            retry_hint: "Inspect the batch ledger before retrying the same run key.",
+          },
+          traceContext,
+        )),
+      },
+      async () => {
+        await traceStart(
+          traceContext,
+          TRACE_EVENT.BATCH_START,
+          "run_batch",
+          batchTraceInput(validation.input),
+        );
+        try {
+          this.#batchLedgerStore ??= createFileBatchLedgerStore();
+          const internalCommand = (
+            command,
+            mode,
+            sensitiveValues = [],
+            traceCommand = ["eval", "[browsey-batch-helper]"],
+          ) => {
+            const timeoutMs = batchCommandTimeout(deadlineAt, this.#actionClock);
+            return this.#runBatchCommand(
+              {
+                session_id: validation.input.session_id,
+                command,
+                timeout_ms: timeoutMs,
+              },
+              traceContext,
+              mode,
+              sensitiveValues,
+              traceCommand,
+            );
+          };
+          const result = await executeBatch({
+            plan: validation.input.plan,
+            session_id: validation.input.session_id,
+            provider: this.#provider,
+            trace_id: traceContext.trace_id,
+            action_id: traceContext.action_id,
+            ledger_store: this.#batchLedgerStore,
+            inspect_guards: async (guards) => {
+              const receipt = await internalCommand(
+                buildDomEntryGuardCommand(guards),
+                "observation",
+              );
+              if (receipt?.ok !== true) return batchProviderFailure(receipt);
+              return parseDomEntryGuardOutput(receipt);
+            },
+            observe: () => {
+              const timeoutMs = batchCommandTimeout(deadlineAt, this.#actionClock);
+              if (timeoutMs === 0) {
+                return { ok: false, label: LABEL.TIMEOUT };
+              }
+              return this.#observeActionStateSafely(
+                {
+                  session_id: validation.input.session_id,
+                  timeout_ms: timeoutMs,
+                },
+                createInternalActionContext(traceContext, {
+                  mode: "observation",
+                  trace_command: ["page_map", "[browsey-batch-guard]"],
+                }),
+              );
+            },
+            discover: async () => {
+              const receipt = await internalCommand(
+                buildDomCollectionDiscoveryCommand(validation.input.plan),
+                "observation",
+              );
+              if (receipt?.ok !== true) return batchProviderFailure(receipt);
+              return parseDomHelperOutput(receipt);
+            },
+            execute_item: async ({ raw_key: rawKey }) => {
+              const command = buildDomItemExecutionCommand({
+                plan: validation.input.plan,
+                raw_key: rawKey,
+              });
+              const receipt = await internalCommand(
+                command,
+                "dispatch",
+                [rawKey, command[2]],
+              );
+              if (receipt?.ok !== true) {
+                return {
+                  ...batchProviderFailure(receipt),
+                  dispatched: receipt?.details?.dispatch_state === "not_started"
+                    ? false
+                    : null,
+                  proofs: [],
+                };
+              }
+              return parseDomHelperOutput(receipt);
+            },
+            execute_pointer_item: async ({ raw_key: rawKey }) =>
+              this.#executePointerBatchItem({
+                plan: validation.input.plan,
+                rawKey,
+                sessionId: validation.input.session_id,
+                deadlineAt,
+                traceContext,
+                internalCommand,
+              }),
+            deadline_at: deadlineAt,
+            context: {
+              idFactory: traceContext.idFactory,
+              clock: this.#actionClock,
+              ...(this.#batchDelay === undefined ? {} : { delay: this.#batchDelay }),
+              ...(this.#batchRandom === undefined ? {} : { random: this.#batchRandom }),
+            },
+          });
+          return finish(result);
+        } catch (error) {
+          return finish(createErrorReceipt(
+            "run_batch",
+            batchErrorLabel(error),
+            "Browsey could not complete the Batch Plan.",
+            {
+              session_id: validation.input.session_id,
+              provider: this.#provider,
+              retry_hint: "Inspect the batch ledger before retrying the same run key.",
+              details: { code: batchErrorCode(error) },
+            },
+            traceContext,
+          ));
+        }
+      },
+    );
+  }
+
+  async batch_status(input = {}, context = {}) {
+    const traceContext = this.#traceContext(context);
+    if (
+      !isPlainObject(input) ||
+      Object.keys(input).length !== 1 ||
+      typeof input.ledger_id !== "string" ||
+      !/^bld_[a-f0-9]{32}$/.test(input.ledger_id)
+    ) {
+      return createErrorReceipt(
+        "batch_status",
+        LABEL.VALIDATION_FAILED,
+        "ledger_id must be one valid Browsey batch ledger ID.",
+        { provider: this.#provider },
+        traceContext,
+      );
+    }
+    try {
+      this.#batchLedgerStore ??= createFileBatchLedgerStore();
+      const ledger = await this.#batchLedgerStore.read(input.ledger_id);
+      return {
+        ok: true,
+        operation: "batch_status",
+        status: "succeeded",
+        label: LABEL.TASK_SUCCEEDED,
+        provider: this.#provider,
+        action_id: traceContext.action_id,
+        trace_id: traceContext.trace_id,
+        ledger: publicBatchLedger(ledger),
+      };
+    } catch (error) {
+      return createErrorReceipt(
+        "batch_status",
+        LABEL.TASK_FAILED,
+        "Browsey could not read the requested batch ledger.",
+        {
+          provider: this.#provider,
+          details: { code: batchErrorCode(error) },
+        },
+        traceContext,
+      );
+    }
+  }
+
+  async [ENTRY_GUARD_INSPECTOR]({ session_id: sessionId, guards } = {}, context = {}) {
+    const traceContext = this.#traceContext(context);
+    const deadlineAt = this.#actionClock() + 30_000;
+    if (
+      typeof sessionId !== "string" ||
+      !/^bsn_[A-Za-z0-9_-]+$/.test(sessionId)
+    ) {
+      return { ok: false, label: LABEL.VALIDATION_FAILED, proofs: [] };
+    }
+    try {
+      return await this.#coordinator.runExclusive(
+        sessionId,
+        {
+          deadline_at: deadlineAt,
+          onExpired: async () => ({
+            ok: false,
+            label: LABEL.TIMEOUT,
+            proofs: [],
+          }),
+        },
+        async () => {
+          const receipt = await this.#runBatchCommand(
+            {
+              session_id: sessionId,
+              command: buildDomEntryGuardCommand(guards),
+              timeout_ms: batchCommandTimeout(deadlineAt, this.#actionClock),
+            },
+            traceContext,
+            "observation",
+          );
+          if (receipt?.ok !== true) return batchProviderFailure(receipt);
+          return parseDomEntryGuardOutput(receipt);
+        },
+      );
+    } catch {
+      return { ok: false, label: LABEL.PROVIDER_FAILED, proofs: [] };
+    }
   }
 
   async #pageMap(input = {}, context = {}) {
@@ -554,7 +885,9 @@ export class BrowseyClient {
   }
 
   #bound(receipt, expectation, context) {
-    return enforceProviderReceiptBoundary(expectation, receipt, context);
+    return sanitizePublicEvidenceOutput(
+      enforceProviderReceiptBoundary(expectation, receipt, context),
+    );
   }
 
   #rememberSessionValues(sessionId, values) {
@@ -613,6 +946,235 @@ export class BrowseyClient {
       context,
       this.#expectation("run_command", context, validation.input.session_id),
     );
+  }
+
+  async #runBatchCommand(
+    input,
+    context,
+    mode,
+    sensitiveValues,
+    traceCommand = ["eval", "[browsey-batch-helper]"],
+  ) {
+    if (!Number.isInteger(input.timeout_ms) || input.timeout_ms < 1000) {
+      return createErrorReceipt(
+        "run_command",
+        LABEL.TIMEOUT,
+        "The batch command deadline expired before dispatch.",
+        {
+          session_id: input.session_id,
+          provider: this.#provider,
+          details: { dispatch_state: "not_started" },
+        },
+        context,
+      );
+    }
+    const internalContext = createInternalActionContext(context, {
+      mode,
+      sensitive_values: sensitiveValues,
+      trace_command: traceCommand,
+    });
+    const validation = validateRunCommandInput(
+      {
+        ...input,
+        postcondition: { kind: "none" },
+        metadata: {},
+      },
+      internalContext,
+      { trusted_internal: true },
+    );
+    if (!validation.ok) {
+      return this.#boundValidation(
+        "run_command",
+        validation.receipt,
+        input,
+        internalContext,
+      );
+    }
+    return this.#invoke(
+      "run_command",
+      validation.input,
+      internalContext,
+      this.#expectation("run_command", internalContext, input.session_id),
+    );
+  }
+
+  async #executePointerBatchItem({
+    plan,
+    rawKey,
+    sessionId,
+    deadlineAt,
+    traceContext,
+    internalCommand,
+  }) {
+    const proofs = [];
+    let dispatched = false;
+    let previousBounds = null;
+
+    for (const step of plan.steps) {
+      const targetCommand = buildDomPointerTargetCommand({
+        plan,
+        raw_key: rawKey,
+        step_id: step.id,
+      });
+      const targetReceipt = await internalCommand(
+        targetCommand,
+        "observation",
+        [rawKey, targetCommand[2]],
+      );
+      if (targetReceipt?.ok !== true) {
+        return {
+          ...batchProviderFailure(targetReceipt),
+          dispatched,
+          proofs,
+        };
+      }
+      const target = parseDomPointerTargetOutput(targetReceipt);
+      if (!target.ok) {
+        return {
+          ok: false,
+          dispatched,
+          label: target.label,
+          proofs,
+        };
+      }
+
+      const startBounds = previousBounds ?? {
+        x: target.viewport.width / 2,
+        y: target.viewport.height / 2,
+        width: 1,
+        height: 1,
+      };
+      const pointer = await dispatchPacedPointerClick({
+        start_bounds: startBounds,
+        target_bounds: target.bounds,
+        random: this.#batchRandom,
+        viewport: target.viewport,
+        move: async (point) => internalCommand(
+          ["mouse", "move", String(point.x), String(point.y)],
+          "observation",
+          [],
+          ["mouse", "move", "[coordinates]"],
+        ),
+        recheck: async () => {
+          const recheckCommand = buildDomPointerTargetCommand({
+            plan,
+            raw_key: rawKey,
+            step_id: step.id,
+          });
+          const recheckReceipt = await internalCommand(
+            recheckCommand,
+            "observation",
+            [rawKey, recheckCommand[2]],
+          );
+          if (recheckReceipt?.ok !== true) return batchProviderFailure(recheckReceipt);
+          const rechecked = parseDomPointerTargetOutput(recheckReceipt);
+          return rechecked.ok
+            ? rechecked.bounds
+            : { ok: false, label: rechecked.label };
+        },
+        down: async () => internalCommand(
+          ["mouse", "down", "left"],
+          "dispatch",
+          [],
+          ["mouse", "down", "left"],
+        ),
+        up: async () => internalCommand(
+          ["mouse", "up", "left"],
+          "dispatch",
+          [],
+          ["mouse", "up", "left"],
+        ),
+      });
+      if (!pointer.ok) {
+        return {
+          ok: false,
+          dispatched: dispatched || pointer.dispatched,
+          label: pointer.label,
+          proofs,
+        };
+      }
+      dispatched = true;
+      previousBounds = target.bounds;
+
+      if (plan.policy.settle_ms > 0) {
+        const remaining = deadlineAt - this.#actionClock();
+        if (remaining <= plan.policy.settle_ms) {
+          return {
+            ok: false,
+            dispatched: true,
+            label: LABEL.TIMEOUT,
+            proofs,
+          };
+        }
+        let settled;
+        try {
+          settled = await settleBeforeDeadline(
+            () => (this.#batchDelay ?? defaultDelay)(plan.policy.settle_ms),
+            remaining,
+            this.#setTimeout,
+            this.#clearTimeout,
+          );
+        } catch {
+          return {
+            ok: false,
+            dispatched: true,
+            label: LABEL.PROVIDER_FAILED,
+            proofs,
+          };
+        }
+        if (!settled) {
+          return {
+            ok: false,
+            dispatched: true,
+            label: LABEL.TIMEOUT,
+            proofs,
+          };
+        }
+      }
+      if (this.#actionClock() >= deadlineAt) {
+        return {
+          ok: false,
+          dispatched: true,
+          label: LABEL.TIMEOUT,
+          proofs,
+        };
+      }
+
+      const proofCommand = buildDomPointerProofCommand({
+        plan,
+        raw_key: rawKey,
+        step_id: step.id,
+      });
+      const proofReceipt = await internalCommand(
+        proofCommand,
+        "observation",
+        [rawKey, proofCommand[2]],
+      );
+      if (proofReceipt?.ok !== true) {
+        return {
+          ...batchProviderFailure(proofReceipt),
+          dispatched: true,
+          proofs,
+        };
+      }
+      const proved = parseDomPointerProofOutput(proofReceipt);
+      if (!proved.ok) {
+        return {
+          ok: false,
+          dispatched: true,
+          label: proved.label,
+          proofs,
+        };
+      }
+      proofs.push(proved.proof);
+    }
+
+    return {
+      ok: true,
+      dispatched,
+      label: null,
+      proofs,
+    };
   }
 
   #stopTimeoutReceipt(sessionId, context, message) {
@@ -684,6 +1246,136 @@ function isAbortSignalLike(value) {
       typeof value.addEventListener === "function" &&
       typeof value.removeEventListener === "function",
   );
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+function validateRunBatchInput(input) {
+  if (!isPlainObject(input)) {
+    return { ok: false, message: "run_batch input must be an object." };
+  }
+  const allowed = new Set(["session_id", "plan", "timeout_ms"]);
+  const unknown = Object.keys(input).find((key) => !allowed.has(key));
+  if (unknown) {
+    return { ok: false, message: `run_batch input contains unsupported field: ${unknown}.` };
+  }
+  if (
+    typeof input.session_id !== "string" ||
+    input.session_id.trim() === "" ||
+    input.session_id.length > 256
+  ) {
+    return { ok: false, message: "session_id must be a bounded non-empty string." };
+  }
+  let plan;
+  try {
+    plan = assertValidBatchPlan(input.plan);
+  } catch {
+    return { ok: false, message: "plan must be a valid closed Batch Plan v1." };
+  }
+  const timeoutMs = input.timeout_ms ?? 10 * 60_000;
+  if (
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1000 ||
+    timeoutMs > 2 * 60 * 60_000
+  ) {
+    return {
+      ok: false,
+      message: "timeout_ms must be an integer from 1000 to 7200000.",
+    };
+  }
+  return {
+    ok: true,
+    input: {
+      session_id: input.session_id.trim(),
+      plan,
+      timeout_ms: timeoutMs,
+    },
+  };
+}
+
+function batchCommandTimeout(deadlineAt, now) {
+  const remaining = deadlineAt - now();
+  if (remaining < 1000) return 0;
+  return Math.min(120000, remaining);
+}
+
+function batchTraceInput(input) {
+  return {
+    session_id: authoritativeSessionId(input) ?? null,
+    batch_id: typeof input?.plan?.batch_id === "string"
+      ? input.plan.batch_id
+      : null,
+  };
+}
+
+function batchProviderFailure(receipt) {
+  return {
+    ok: false,
+    label: typeof receipt?.label === "string"
+      ? receipt.label
+      : LABEL.PROVIDER_FAILED,
+    ...(receipt?.challenge ? { challenge: receipt.challenge } : {}),
+    ...(typeof receipt?.retry_hint === "string"
+      ? { retry_hint: receipt.retry_hint }
+      : {}),
+  };
+}
+
+function batchErrorLabel(error) {
+  if (error?.code === "ledger_plan_mismatch") return LABEL.PAGE_DRIFTED;
+  return LABEL.TASK_FAILED;
+}
+
+function batchErrorCode(error) {
+  return typeof error?.code === "string" &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,127}$/.test(error.code)
+    ? error.code
+    : "batch_execution_failed";
+}
+
+function publicBatchLedger(ledger) {
+  return {
+    schema_version: ledger.schema_version,
+    ledger_id: ledger.ledger_id,
+    batch_id: ledger.batch_id,
+    plan_digest: ledger.plan_digest,
+    created_at: ledger.created_at,
+    updated_at: ledger.updated_at,
+    items: ledger.items.map((item) => ({
+      item_id: item.item_id,
+      status: item.status,
+      attempts: item.attempts,
+      batch_run_id: item.batch_run_id,
+      label: item.label,
+      proofs: item.proofs,
+      updated_at: item.updated_at,
+    })),
+  };
+}
+
+function defaultDelay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function settleBeforeDeadline(
+  work,
+  timeoutMs,
+  setTimeoutFn,
+  clearTimeoutFn,
+) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(work).then(() => true),
+      new Promise((resolve) => {
+        timer = setTimeoutFn(() => resolve(false), Math.max(1, timeoutMs));
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeoutFn(timer);
+  }
 }
 
 async function traceStart(context, type, operation, input) {

@@ -26,6 +26,7 @@ const STATUSES = new Set([
   "failed",
 ]);
 const PROOF_KINDS = new Set([
+  "entry_guard",
   "navigation",
   "postcondition",
   "page_map_complete",

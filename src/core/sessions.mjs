@@ -121,12 +121,18 @@ const ACTION_TRANSACTION_EFFECTS = Object.freeze({
   dialog: "not_watchable",
 });
 
+const BATCH_CLICK_STRATEGIES = Object.freeze([
+  "direct",
+  "paced_pointer",
+]);
+
 export function deriveCapabilities(capabilities, options = {}) {
   const promptLoop = hasPromptLoopCapability(capabilities);
   const actionSupported =
     promptLoop &&
     capabilities?.command === "raw_passthrough" &&
     options.action_observer === true;
+  const batchSupported = actionSupported && options.batch_helpers === true;
 
   return deepFreeze({
     ...capabilities,
@@ -137,6 +143,15 @@ export function deriveCapabilities(capabilities, options = {}) {
       source: "derived",
       actions: actionSupported ? [...ACTION_TRANSACTION_ACTIONS] : [],
       effects: { ...ACTION_TRANSACTION_EFFECTS },
+    },
+    batch_execution: {
+      schema_version: 1,
+      source: "derived",
+      supported: batchSupported,
+      actions: batchSupported ? ["click"] : [],
+      click_strategies: batchSupported ? [...BATCH_CLICK_STRATEGIES] : [],
+      durable_ledger: batchSupported,
+      max_items: batchSupported ? 100 : 0,
     },
   });
 }

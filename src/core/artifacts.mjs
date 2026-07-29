@@ -1,8 +1,22 @@
-import { mkdir, appendFile, writeFile, readFile, chmod } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 
 const DEFAULT_BROWSEY_HOME = ".browsey";
+const EVIDENCE_ID = /^evd_[a-z0-9]+$/;
+const EVIDENCE_INDEX_SCHEMA_VERSION = 1;
+const MAX_READABLE_EVIDENCE_BYTES = 32 * 1024 * 1024;
 
 export function createFileArtifactStore(options = {}) {
   const root = options.root ?? browseyRoot(options.context ?? {});
@@ -25,12 +39,14 @@ export function createFileArtifactStore(options = {}) {
     },
     async writeEvidenceArtifact(artifact) {
       const filePath = evidenceFilePath({ artifact_root: root }, artifact);
+      const serialized = serializeEvidenceData(artifact);
       await ensurePrivateDirectory(path.dirname(filePath));
-      await writeFile(filePath, serializeEvidenceData(artifact), {
+      await writeFile(filePath, serialized, {
         encoding: writeFileEncoding(artifact),
         mode: 0o600,
       });
       await chmod(filePath, 0o600);
+      await writeEvidenceIndex(root, artifact, filePath, serialized);
       return {
         kind: "file",
         path: filePath,
@@ -38,6 +54,9 @@ export function createFileArtifactStore(options = {}) {
         trace_id: artifact.trace_id ?? null,
         content_type: artifact.content_type,
       };
+    },
+    async readEvidenceArtifact(evidenceId) {
+      return readIndexedEvidence(root, evidenceId);
     },
     async writeProfile(profileKey, state) {
       const filePath = profileFilePath({ artifact_root: root }, profileKey);
@@ -75,6 +94,14 @@ export async function persistEvidenceArtifact(context = {}, artifact = {}) {
     throw new TypeError("Browsey artifact store must implement writeEvidenceArtifact.");
   }
   return store.writeEvidenceArtifact(artifact, context);
+}
+
+export async function readEvidenceArtifact(context = {}, evidenceId) {
+  const store = resolveArtifactStore(context);
+  if (typeof store.readEvidenceArtifact !== "function") {
+    return null;
+  }
+  return store.readEvidenceArtifact(validateEvidenceId(evidenceId), context);
 }
 
 export function resolveArtifactStore(context = {}) {
@@ -142,6 +169,16 @@ function normalizeArtifactStore(store) {
 
   const normalized = { ...store };
 
+  if (typeof store.writeTraceEvent === "function") {
+    normalized.writeTraceEvent = store.writeTraceEvent.bind(store);
+  }
+  if (typeof store.writeEvidenceArtifact === "function") {
+    normalized.writeEvidenceArtifact = store.writeEvidenceArtifact.bind(store);
+  }
+  if (typeof store.readEvidenceArtifact === "function") {
+    normalized.readEvidenceArtifact = store.readEvidenceArtifact.bind(store);
+  }
+
   if (typeof store.appendTraceEvent === "function") {
     normalized.writeTraceEvent = function writeTraceEvent(traceId, event, context) {
       return store.appendTraceEvent(traceId, event, context);
@@ -156,10 +193,11 @@ function normalizeArtifactStore(store) {
 
   if (
     typeof normalized.writeTraceEvent !== "function" &&
-    typeof normalized.writeEvidenceArtifact !== "function"
+    typeof normalized.writeEvidenceArtifact !== "function" &&
+    typeof normalized.readEvidenceArtifact !== "function"
   ) {
     throw new TypeError(
-      "Browsey artifact store must implement trace or evidence writing.",
+      "Browsey artifact store must implement trace writing, evidence writing, or evidence reading.",
     );
   }
 
@@ -215,6 +253,142 @@ function writeFileEncoding(artifact) {
 async function ensurePrivateDirectory(directory) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await chmod(directory, 0o700);
+}
+
+async function writeEvidenceIndex(root, artifact, filePath, serialized) {
+  const evidenceId = validateEvidenceId(artifact.evidence_id);
+  const indexPath = evidenceIndexFilePath(root, evidenceId);
+  const indexRoot = path.dirname(indexPath);
+  const evidenceBase = evidenceRoot({ artifact_root: root });
+  const relativePath = path.relative(evidenceBase, filePath);
+  if (!safeRelativePath(relativePath)) {
+    throw new Error("Browsey evidence path escaped its artifact root.");
+  }
+  await ensurePrivateDirectory(indexRoot);
+  const record = {
+    schema_version: EVIDENCE_INDEX_SCHEMA_VERSION,
+    evidence_id: evidenceId,
+    relative_path: relativePath,
+    content_type: String(artifact.content_type ?? "application/octet-stream"),
+    byte_length: byteLength(serialized),
+  };
+  const temporary = `${indexPath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(record)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(temporary, indexPath);
+    await chmod(indexPath, 0o600);
+  } finally {
+    await safeUnlink(temporary);
+  }
+}
+
+async function readIndexedEvidence(root, evidenceId) {
+  const validatedId = validateEvidenceId(evidenceId);
+  const indexPath = evidenceIndexFilePath(root, validatedId);
+  let record;
+  try {
+    const bytes = await readRegularFile(indexPath, 16 * 1024);
+    record = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  if (
+    !record ||
+    Object.getPrototypeOf(record) !== Object.prototype ||
+    record.schema_version !== EVIDENCE_INDEX_SCHEMA_VERSION ||
+    record.evidence_id !== validatedId ||
+    !safeRelativePath(record.relative_path) ||
+    typeof record.content_type !== "string" ||
+    !Number.isInteger(record.byte_length) ||
+    record.byte_length < 0 ||
+    record.byte_length > MAX_READABLE_EVIDENCE_BYTES
+  ) {
+    return null;
+  }
+
+  const base = evidenceRoot({ artifact_root: root });
+  const filePath = path.resolve(base, record.relative_path);
+  if (!withinDirectory(base, filePath)) return null;
+  let data;
+  try {
+    data = await readRegularFile(filePath, MAX_READABLE_EVIDENCE_BYTES);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  if (data.byteLength !== record.byte_length) return null;
+  return {
+    evidence_id: validatedId,
+    content_type: record.content_type,
+    byte_length: data.byteLength,
+    data,
+  };
+}
+
+function evidenceIndexFilePath(root, evidenceId) {
+  return path.join(
+    evidenceRoot({ artifact_root: root }),
+    ".index",
+    `${validateEvidenceId(evidenceId)}.json`,
+  );
+}
+
+async function readRegularFile(filePath, maximumBytes) {
+  const noFollow = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const handle = await open(filePath, noFollow);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maximumBytes) {
+      const error = new Error("Browsey evidence artifact exceeded its read limit.");
+      error.code = "evidence_unavailable";
+      throw error;
+    }
+    return handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+function validateEvidenceId(value) {
+  if (typeof value !== "string" || !EVIDENCE_ID.test(value)) {
+    throw new TypeError("Browsey evidence ID is invalid.");
+  }
+  return value;
+}
+
+function safeRelativePath(value) {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    !path.isAbsolute(value) &&
+    value !== ".." &&
+    !value.startsWith(`..${path.sep}`) &&
+    !value.split(path.sep).includes("..")
+  );
+}
+
+function withinDirectory(directory, candidate) {
+  const base = path.resolve(directory);
+  return candidate.startsWith(`${base}${path.sep}`);
+}
+
+function byteLength(value) {
+  return typeof value === "string"
+    ? Buffer.byteLength(value, "utf8")
+    : value.byteLength;
+}
+
+async function safeUnlink(filePath) {
+  try {
+    await unlink(filePath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
 }
 
 function extensionForContentType(contentType) {

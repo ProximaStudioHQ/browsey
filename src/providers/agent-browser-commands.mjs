@@ -20,7 +20,15 @@ export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls -
 export const ACTION_OBSERVATION_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls";
 export const ACTION_OBSERVATION_MAX_ELEMENTS = 1000;
 export const SCREENSHOT_COMMAND =
-  'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"; agent-browser screenshot "$tmp" >/dev/null; base64 "$tmp"; rm -f "$tmp"';
+  [
+    'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"',
+    'cleanup(){ rm -f "$tmp"; }',
+    "trap cleanup EXIT HUP INT TERM",
+    'agent-browser screenshot "$tmp" >/dev/null',
+    "status=$?",
+    'if [ "$status" -eq 0 ]; then base64 "$tmp"; status=$?; fi',
+    'exit "$status"',
+  ].join("; ");
 export const PAGE_MAP_SOURCE = "agent-browser-snapshot";
 
 const INTERACTIVE_PAGE_MAP_ROLES = new Set([
@@ -59,14 +67,44 @@ export function commandVerb(command) {
     : null;
 }
 
-export function buildExecuteCode(command) {
+export function buildExecuteCode(command, screenshotOptions = null) {
   const verb = commandVerb(command);
 
   if (verb === "screenshot") {
-    return { code: SCREENSHOT_COMMAND, verb, evidence_kind: "screenshot" };
+    return {
+      code: screenshotOptions === null
+        ? SCREENSHOT_COMMAND
+        : buildScreenshotCommand(screenshotOptions),
+      verb,
+      evidence_kind: "screenshot",
+    };
   }
 
+  const protectedInput = protectDashPrefixedInputValue(command, verb);
+  if (protectedInput) return { code: protectedInput, verb };
   return { code: `agent-browser ${command.map(shellQuote).join(" ")}`, verb };
+}
+
+function buildScreenshotCommand(options) {
+  const args = ["agent-browser", "screenshot"];
+  if (options.full_page) args.push("--full");
+  if (options.annotate) args.push("--annotate");
+  if (options.target) {
+    const target = options.target.startsWith("-")
+      ? `css=${options.target}`
+      : options.target;
+    args.push(shellQuote(target));
+  }
+  args.push('"$tmp"');
+  return [
+    'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"',
+    'cleanup(){ rm -f "$tmp"; }',
+    "trap cleanup EXIT HUP INT TERM",
+    `${args.join(" ")} >/dev/null`,
+    "status=$?",
+    'if [ "$status" -eq 0 ]; then base64 "$tmp"; status=$?; fi',
+    'exit "$status"',
+  ].join("; ");
 }
 
 export function parseOpenUrl(command) {
@@ -81,6 +119,36 @@ export function parseOpenUrl(command) {
 
 export function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
+function protectDashPrefixedInputValue(command, verb) {
+  let valueIndex = null;
+  if (verb === "fill" || verb === "type") {
+    valueIndex = 2;
+  } else if (
+    verb === "keyboard" &&
+    ["type", "inserttext"].includes(String(command[1] ?? "").toLowerCase())
+  ) {
+    valueIndex = 2;
+  } else if (verb === "find") {
+    const actionIndex = String(command[1] ?? "").toLowerCase() === "nth" ? 4 : 3;
+    if (String(command[actionIndex] ?? "").toLowerCase() === "fill") {
+      valueIndex = actionIndex + 1;
+    }
+  }
+
+  const hasDashValue = valueIndex !== null &&
+    command.slice(valueIndex).some((token) => String(token).startsWith("-"));
+  if (valueIndex === null || !hasDashValue) return null;
+
+  // Agent Browser's ordinary CLI parser treats dash-leading input as options.
+  // JSON batch keeps argv boundaries explicit. Encode the JSON before building
+  // shell code so Steel's command decorator can only see and rewrite the one
+  // real `agent-browser` invocation, never a user value containing that text.
+  const payload = Buffer.from(JSON.stringify([command]), "utf8").toString("base64");
+  const decoder = "process.stdout.write(Buffer.from(process.argv[1],'base64'))";
+  return `node -e ${shellQuote(decoder)} ${shellQuote(payload)} | ` +
+    "agent-browser batch --bail --json";
 }
 
 export function decodeScreenshotBytes(stdout) {
