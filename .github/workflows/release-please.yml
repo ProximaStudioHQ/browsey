@@ -29,4 +29,4 @@ jobs:
           RELEASE_PR: ${{ steps.release.outputs.pr }}
         run: |
           head_branch="$(node -e "process.stdout.write(JSON.parse(process.env.RELEASE_PR).headBranchName)")"
-          gh workflow run check.yml --ref "$head_branch"
+          gh workflow run check.yml --repo "$GITHUB_REPOSITORY" --ref "$head_branch"
