@@ -129,7 +129,6 @@ async function request(
     timedOut = true;
     controller.abort();
   }, timeoutMs);
-  timer.unref?.();
   try {
     const response = await fetchImpl(url, { ...init, signal: controller.signal });
     return consume ? await consume(response) : response;
