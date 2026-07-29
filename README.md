@@ -75,6 +75,15 @@ browsey session status <session-id> --json
 browsey session stop <session-id> --json
 ```
 
+For a known long-running workflow, opt that session into longer bounded leases:
+
+```sh
+browsey session start https://example.com \
+  --idle-lease-ms 900000 \
+  --hard-lease-ms 3600000 \
+  --json
+```
+
 Screenshots can be kept small for vision models without changing the browser
 viewport or responsive layout:
 
@@ -123,7 +132,13 @@ Flags:
 
 Persistent local runtimes start automatically over an owner-only Unix socket.
 Sessions have idle and maximum-lifetime leases as a crash backstop, but callers
-should still run `session stop` in cleanup.
+should still run `session stop` in cleanup. Defaults remain five idle minutes
+and thirty total minutes. Per-session values are bounded to one day idle and
+seven days total; a runtime operator can lower those ceilings with
+`BROWSEY_SESSION_MAX_IDLE_MS` and `BROWSEY_SESSION_MAX_HARD_MS`. A provider may
+still end its browser earlier. After Browsey reaps a lease-expired session, a
+later `session_expired` receipt includes the last safe HTTP(S) URL when one was
+observed, as a cheap restart hint—not a claim that destroyed state is resumable.
 
 ## Capture once, replay without a model
 

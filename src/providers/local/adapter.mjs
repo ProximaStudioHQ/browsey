@@ -20,6 +20,7 @@ import {
   createProviderContext,
   getOperationRuntimeContext,
   getProviderContext,
+  getSessionLeaseRuntimeContext,
   getStartRuntimeContext,
   getStopRuntimeContext,
   withoutOperationRuntimeContext,
@@ -109,6 +110,7 @@ const CONSOLE_READ_COMMAND = "agent-browser --json console";
 const PAGE_ERRORS_READ_COMMAND = "agent-browser --json errors";
 const CONSOLE_SOURCE = "agent-browser-console";
 const DEFAULT_AGENT_BROWSER_IDLE_TIMEOUT_MS = 5 * 60_000;
+const AGENT_BROWSER_IDLE_CLEANUP_BUFFER_MS = 60_000;
 
 export function createLocalAdapter(options = {}) {
   return new LocalAdapter(options);
@@ -170,10 +172,15 @@ export class LocalAdapter {
     context = createProviderContext(context, this.#provider);
     const sessionId = getStartRuntimeContext(context)?.session_id ?? createSessionId(context.idFactory);
     const sessionName = createId("abx", context.idFactory);
+    const managedLease = getSessionLeaseRuntimeContext(context);
     const session = {
       session_id: sessionId,
       session_name: sessionName,
       current_url: null,
+      agent_browser_idle_timeout_ms: managedLease
+        ? Math.min(managedLease.idle_ms, managedLease.hard_ms) +
+          AGENT_BROWSER_IDLE_CLEANUP_BUFFER_MS
+        : null,
       profile_key: input.profile_key ?? null,
       lifecycle_state: "active",
       cleanup: {
@@ -790,7 +797,13 @@ export class LocalAdapter {
     // Export rather than prefixing a single shell statement. Screenshot is a
     // compound pipeline, and an assignment before its first `tmp=...` command
     // would not reach the later agent-browser child process.
-    const prefixed = `export AGENT_BROWSER_SESSION=${shellQuote(session.session_name)}; ${exec}`;
+    const idleTimeout = session.agent_browser_idle_timeout_ms === null
+      ? ""
+      : ` export AGENT_BROWSER_IDLE_TIMEOUT_MS=${shellQuote(
+          String(session.agent_browser_idle_timeout_ms),
+        )};`;
+    const prefixed =
+      `export AGENT_BROWSER_SESSION=${shellQuote(session.session_name)};${idleTimeout} ${exec}`;
     const stage = operationStageOptions(timeoutMs, context);
     const runtime = await this.#resolvedBrowserRuntime();
     const raw = await this.#runShell(prefixed, {

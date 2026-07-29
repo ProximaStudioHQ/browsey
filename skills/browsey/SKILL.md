@@ -31,6 +31,14 @@ Always stop the session in cleanup. Browsey also applies an idle and maximum
 lifetime lease as a crash backstop. See [references/driving.md](references/driving.md)
 for the complete runtime command surface.
 
+When a workflow is expected to outlive the defaults, set bounded per-session
+leases at creation rather than keeping the session artificially busy:
+
+```sh
+browsey session start https://example.com \
+  --idle-lease-ms 900000 --hard-lease-ms 3600000 --json
+```
+
 For visual inspection, request only the pixels the agent needs:
 
 ```sh

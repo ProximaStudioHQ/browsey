@@ -4,6 +4,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { createHttpServer, drainHttpServer } from "../http/server.mjs";
+import {
+  MAX_SESSION_HARD_LEASE_MS,
+  MAX_SESSION_IDLE_LEASE_MS,
+} from "../http/session-lifecycle.mjs";
 import { createProviderClient } from "./provider-client.mjs";
 import {
   parseRuntimeOwnerRecord,
@@ -185,9 +189,33 @@ function parseArgs(argv, env) {
 }
 
 function leaseOptions(env) {
+  const idleLeaseMs = numericEnv(
+    env.BROWSEY_SESSION_IDLE_MS,
+    5 * 60_000,
+    1_000,
+    MAX_SESSION_IDLE_LEASE_MS,
+  );
+  const hardLeaseMs = numericEnv(
+    env.BROWSEY_SESSION_HARD_MS,
+    30 * 60_000,
+    1_000,
+    MAX_SESSION_HARD_LEASE_MS,
+  );
   return {
-    idleLeaseMs: numericEnv(env.BROWSEY_SESSION_IDLE_MS, 5 * 60_000, 1_000, 24 * 60 * 60_000),
-    hardLeaseMs: numericEnv(env.BROWSEY_SESSION_HARD_MS, 30 * 60_000, 1_000, 7 * 24 * 60 * 60_000),
+    idleLeaseMs,
+    hardLeaseMs,
+    maxIdleLeaseMs: numericEnv(
+      env.BROWSEY_SESSION_MAX_IDLE_MS,
+      MAX_SESSION_IDLE_LEASE_MS,
+      idleLeaseMs,
+      MAX_SESSION_IDLE_LEASE_MS,
+    ),
+    maxHardLeaseMs: numericEnv(
+      env.BROWSEY_SESSION_MAX_HARD_MS,
+      MAX_SESSION_HARD_LEASE_MS,
+      hardLeaseMs,
+      MAX_SESSION_HARD_LEASE_MS,
+    ),
     reapIntervalMs: numericEnv(env.BROWSEY_SESSION_REAP_MS, 15_000, 250, 60_000),
     stopTimeoutMs: numericEnv(env.BROWSEY_SESSION_STOP_MS, 10_000, 1_000, 120_000),
     drainTimeoutMs: numericEnv(env.BROWSEY_RUNTIME_DRAIN_MS, 15_000, 1_000, 120_000),

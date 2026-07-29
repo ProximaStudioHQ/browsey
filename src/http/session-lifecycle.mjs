@@ -4,14 +4,21 @@
 
 export const DEFAULT_SESSION_IDLE_LEASE_MS = 5 * 60 * 1000;
 export const DEFAULT_SESSION_HARD_LEASE_MS = 30 * 60 * 1000;
+export const MIN_SESSION_LEASE_MS = 1_000;
+export const MAX_SESSION_IDLE_LEASE_MS = 24 * 60 * 60 * 1000;
+export const MAX_SESSION_HARD_LEASE_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_SESSION_REAP_INTERVAL_MS = 15 * 1000;
 export const DEFAULT_SESSION_STOP_TIMEOUT_MS = 10 * 1000;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 15 * 1000;
+
+const MAX_EXPIRED_SESSION_HINTS = 1_000;
 
 export function createSessionLifecycle({
   client,
   idleLeaseMs = DEFAULT_SESSION_IDLE_LEASE_MS,
   hardLeaseMs = DEFAULT_SESSION_HARD_LEASE_MS,
+  maxIdleLeaseMs = MAX_SESSION_IDLE_LEASE_MS,
+  maxHardLeaseMs = MAX_SESSION_HARD_LEASE_MS,
   reapIntervalMs = DEFAULT_SESSION_REAP_INTERVAL_MS,
   stopTimeoutMs = DEFAULT_SESSION_STOP_TIMEOUT_MS,
   now = Date.now,
@@ -23,10 +30,24 @@ export function createSessionLifecycle({
   }
   requirePositive("idleLeaseMs", idleLeaseMs);
   requirePositive("hardLeaseMs", hardLeaseMs);
+  requireLeaseMaximum(
+    "maxIdleLeaseMs",
+    maxIdleLeaseMs,
+    MAX_SESSION_IDLE_LEASE_MS,
+  );
+  requireLeaseMaximum(
+    "maxHardLeaseMs",
+    maxHardLeaseMs,
+    MAX_SESSION_HARD_LEASE_MS,
+  );
+  if (idleLeaseMs > maxIdleLeaseMs || hardLeaseMs > maxHardLeaseMs) {
+    throw new TypeError("Default session leases cannot exceed their server maximums.");
+  }
   requireNonNegative("reapIntervalMs", reapIntervalMs);
   requirePositive("stopTimeoutMs", stopTimeoutMs);
 
   const sessions = new Map();
+  const expiredSessionHints = new Map();
   const activityWaiters = new Set();
   const activeRequestControllers = new Set();
   let activeRequests = 0;
@@ -54,9 +75,40 @@ export function createSessionLifecycle({
     activityWaiters.clear();
   }
 
-  async function trackStartedSession(receipt) {
+  function resolveSessionLease(requestedLease) {
+    if (requestedLease === undefined) {
+      return Object.freeze({
+        idle_ms: idleLeaseMs,
+        hard_ms: hardLeaseMs,
+      });
+    }
+    if (!isPlainObject(requestedLease)) {
+      throw new TypeError("Session lease must be a JSON object.");
+    }
+    const keys = Object.keys(requestedLease);
+    if (keys.some((key) => !["idle_ms", "hard_ms"].includes(key))) {
+      throw new TypeError("Session lease contains an unsupported field.");
+    }
+    return Object.freeze({
+      idle_ms: requestedLeaseValue(
+        requestedLease.idle_ms,
+        idleLeaseMs,
+        maxIdleLeaseMs,
+        "idle_ms",
+      ),
+      hard_ms: requestedLeaseValue(
+        requestedLease.hard_ms,
+        hardLeaseMs,
+        maxHardLeaseMs,
+        "hard_ms",
+      ),
+    });
+  }
+
+  async function trackStartedSession(receipt, requestedLease) {
     const sessionId = ownedSessionId(receipt);
     if (!sessionId) return receipt;
+    const lease = resolveSessionLease(requestedLease);
     const timestamp = now();
     if (!sessions.has(sessionId)) {
       sessions.set(sessionId, {
@@ -65,10 +117,14 @@ export function createSessionLifecycle({
         lifecycleState: receipt.ok === true ? "active" : "cleanup_failed",
         createdAt: timestamp,
         lastActivityAt: timestamp,
+        idleLeaseMs: lease.idle_ms,
+        hardLeaseMs: lease.hard_ms,
+        currentUrl: safeResumeUrl(receipt?.current_url),
         inFlight: 0,
         stopPromise: null,
         stopCaptureId: null,
       });
+      expiredSessionHints.delete(sessionId);
     }
     notifyActivityChanged();
 
@@ -111,12 +167,20 @@ export function createSessionLifecycle({
 
   async function runSessionOperation(sessionId, operation) {
     const record = sessions.get(sessionId);
-    if (!record) return operation();
+    if (!record) {
+      return applyExpiredSessionHint(
+        await operation(),
+        expiredSessionHints.get(sessionId),
+      );
+    }
 
     record.inFlight += 1;
     record.lastActivityAt = now();
     try {
-      return await operation();
+      const receipt = await operation();
+      const currentUrl = safeResumeUrl(receipt?.current_url);
+      if (currentUrl) record.currentUrl = currentUrl;
+      return receipt;
     } finally {
       record.inFlight -= 1;
       record.lastActivityAt = now();
@@ -165,6 +229,13 @@ export function createSessionLifecycle({
       const receipt = await promise;
       if (record) {
         if (receipt?.ok === true || receipt?.label === "session_expired") {
+          if (isLeaseExpirationReason(options.reason)) {
+            retainExpiredSessionHint(
+              expiredSessionHints,
+              sessionId,
+              record.currentUrl,
+            );
+          }
           sessions.delete(sessionId);
         } else {
           record.lifecycleState = "cleanup_failed";
@@ -217,7 +288,7 @@ export function createSessionLifecycle({
       const candidates = [];
       for (const record of sessions.values()) {
         if (record.inFlight > 0 || record.stopPromise) continue;
-        const reason = expirationReason(record, timestamp, idleLeaseMs, hardLeaseMs);
+        const reason = expirationReason(record, timestamp);
         if (reason) candidates.push({ sessionId: record.sessionId, reason });
       }
       await Promise.all(candidates.map(({ sessionId, reason }) =>
@@ -320,12 +391,12 @@ export function createSessionLifecycle({
 
   function getSessionStatus(sessionId) {
     const record = sessions.get(sessionId);
-    return record ? statusSnapshot(record, idleLeaseMs, hardLeaseMs) : null;
+    return record ? statusSnapshot(record) : null;
   }
 
   function listSessionStatuses() {
     return [...sessions.values()]
-      .map((record) => statusSnapshot(record, idleLeaseMs, hardLeaseMs))
+      .map((record) => statusSnapshot(record))
       .sort((a, b) => a.session_id.localeCompare(b.session_id));
   }
 
@@ -339,6 +410,7 @@ export function createSessionLifecycle({
   scheduleReaper();
 
   return Object.freeze({
+    resolveSessionLease,
     trackStartedSession,
     runRequest,
     runSessionOperation,
@@ -367,22 +439,80 @@ function captureIdFromContext(context) {
     : null;
 }
 
-function expirationReason(record, timestamp, idleLeaseMs, hardLeaseMs) {
-  if (timestamp - record.createdAt >= hardLeaseMs) return "hard_lease_expired";
-  if (timestamp - record.lastActivityAt >= idleLeaseMs) return "idle_lease_expired";
+function expirationReason(record, timestamp) {
+  if (timestamp - record.createdAt >= record.hardLeaseMs) return "hard_lease_expired";
+  if (timestamp - record.lastActivityAt >= record.idleLeaseMs) return "idle_lease_expired";
   return null;
 }
 
-function statusSnapshot(record, idleLeaseMs, hardLeaseMs) {
+function statusSnapshot(record) {
   return {
     session_id: record.sessionId,
     provider: record.provider,
     lifecycle_state: record.lifecycleState,
     created_at: new Date(record.createdAt).toISOString(),
     last_activity_at: new Date(record.lastActivityAt).toISOString(),
-    idle_expires_at: new Date(record.lastActivityAt + idleLeaseMs).toISOString(),
-    hard_expires_at: new Date(record.createdAt + hardLeaseMs).toISOString(),
+    idle_expires_at: new Date(record.lastActivityAt + record.idleLeaseMs).toISOString(),
+    hard_expires_at: new Date(record.createdAt + record.hardLeaseMs).toISOString(),
   };
+}
+
+function requestedLeaseValue(value, fallback, maximum, field) {
+  if (value === undefined) return fallback;
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_SESSION_LEASE_MS ||
+    value > maximum
+  ) {
+    throw new TypeError(
+      `Session lease ${field} must be an integer between ${MIN_SESSION_LEASE_MS} and ${maximum}.`,
+    );
+  }
+  return value;
+}
+
+function retainExpiredSessionHint(hints, sessionId, currentUrl) {
+  if (!currentUrl) return;
+  hints.delete(sessionId);
+  hints.set(sessionId, currentUrl);
+  while (hints.size > MAX_EXPIRED_SESSION_HINTS) {
+    hints.delete(hints.keys().next().value);
+  }
+}
+
+function applyExpiredSessionHint(receipt, currentUrl) {
+  if (
+    !currentUrl ||
+    receipt?.label !== "session_expired" ||
+    safeResumeUrl(receipt?.current_url)
+  ) {
+    return receipt;
+  }
+  return {
+    ...receipt,
+    current_url: currentUrl,
+    retry_hint: "Start a new browser session at the last known URL and retry.",
+  };
+}
+
+function safeResumeUrl(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 8_192) {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLeaseExpirationReason(reason) {
+  return reason === "idle_lease_expired" || reason === "hard_lease_expired";
+}
+
+function isPlainObject(value) {
+  return Boolean(value && Object.getPrototypeOf(value) === Object.prototype);
 }
 
 function requirePositive(name, value) {
@@ -394,6 +524,18 @@ function requirePositive(name, value) {
 function requireNonNegative(name, value) {
   if (!Number.isFinite(value) || value < 0) {
     throw new TypeError(`${name} must be a non-negative finite number.`);
+  }
+}
+
+function requireLeaseMaximum(name, value, builtInMaximum) {
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_SESSION_LEASE_MS ||
+    value > builtInMaximum
+  ) {
+    throw new TypeError(
+      `${name} must be an integer between ${MIN_SESSION_LEASE_MS} and ${builtInMaximum}.`,
+    );
   }
 }
 

@@ -1,5 +1,6 @@
 const PROVIDER_CONTEXT = Symbol("browsey.provider-context");
 const OPERATION_RUNTIME_CONTEXT = Symbol("browsey.operation-runtime-context");
+const SESSION_LEASE_RUNTIME_CONTEXT = Symbol("browsey.session-lease-runtime-context");
 const START_RUNTIME_CONTEXT = Symbol("browsey.start-runtime-context");
 const STOP_RUNTIME_CONTEXT = Symbol("browsey.stop-runtime-context");
 
@@ -42,6 +43,40 @@ export function withoutOperationRuntimeContext(context = {}) {
   const copy = { ...context };
   delete copy[OPERATION_RUNTIME_CONTEXT];
   return copy;
+}
+
+export function createSessionLeaseRuntimeContext(
+  context = {},
+  { idle_ms, hard_ms } = {},
+) {
+  if (
+    !Number.isInteger(idle_ms) ||
+    idle_ms <= 0 ||
+    !Number.isInteger(hard_ms) ||
+    hard_ms <= 0
+  ) {
+    throw new TypeError("Browsey session lease runtime is invalid.");
+  }
+
+  return writeInternalRecord(
+    context,
+    SESSION_LEASE_RUNTIME_CONTEXT,
+    Object.freeze({ idle_ms, hard_ms }),
+  );
+}
+
+export function getSessionLeaseRuntimeContext(context = {}) {
+  const runtime = readInternalRecord(context, SESSION_LEASE_RUNTIME_CONTEXT);
+  if (!isExactObject(runtime, ["idle_ms", "hard_ms"])) return null;
+  if (
+    !Number.isInteger(runtime.idle_ms) ||
+    runtime.idle_ms <= 0 ||
+    !Number.isInteger(runtime.hard_ms) ||
+    runtime.hard_ms <= 0
+  ) {
+    return null;
+  }
+  return runtime;
 }
 
 export function createStartRuntimeContext(context = {}, { session_id } = {}) {

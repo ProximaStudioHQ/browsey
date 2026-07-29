@@ -72,6 +72,41 @@ test("session start ensures a provider runtime, starts a session, and persists s
   assert.equal(JSON.parse(h.out()).session_id, "bsn_test");
 });
 
+test("session start forwards bounded lease flags as transport policy", async () => {
+  const h = harness();
+  const code = await runRuntimeCli([
+    "session",
+    "start",
+    "https://example.com",
+    "--idle-lease-ms",
+    "900000",
+    "--hard-lease-ms=3600000",
+    "--json",
+  ], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, {
+    url: "https://example.com",
+    lease: {
+      idle_ms: 900_000,
+      hard_ms: 3_600_000,
+    },
+  });
+});
+
+test("session start rejects malformed lease flags before starting a runtime", async () => {
+  for (const argv of [
+    ["session", "start", "--idle-lease-ms", "999", "--json"],
+    ["session", "start", "--hard-lease-ms=1.5", "--json"],
+    ["session", "start", "--idle-lease-ms", "--json"],
+  ]) {
+    const h = harness();
+    assert.equal(await runRuntimeCli(argv, h.deps), 2);
+    assert.equal(JSON.parse(h.out()).error.code, "usage_error");
+    assert.equal(h.requests.length, 0);
+  }
+});
+
 test("capturable runtime commands forward the capture ID only as an HTTP header", async () => {
   const cases = [
     {

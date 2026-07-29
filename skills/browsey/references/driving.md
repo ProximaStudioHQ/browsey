@@ -56,6 +56,26 @@ filesystem operations, and credential/state export commands are rejected.
 `session list` reports locally tracked routes. Always stop sessions in cleanup;
 idle and hard leases are only a crash backstop.
 
+The defaults are five idle minutes and thirty total minutes. A caller that
+expects a longer workflow can choose bounded leases for that one session:
+
+```sh
+browsey session start https://example.com \
+  --idle-lease-ms 900000 \
+  --hard-lease-ms 3600000 \
+  --json
+```
+
+The same policy is available on `POST /sessions` as
+`{"url":"https://example.com","lease":{"idle_ms":900000,"hard_ms":3600000}}`.
+Only those two integer fields are accepted. Built-in ceilings are one day idle
+and seven days total; managed-runtime operators may lower them with
+`BROWSEY_SESSION_MAX_IDLE_MS` and `BROWSEY_SESSION_MAX_HARD_MS`. Provider
+lifetimes remain an independent upper bound. If Browsey itself reaps an expired
+session, the next `session_expired` receipt can carry its last safely observed
+HTTP(S) `current_url` plus a restart hint. This is bounded best-effort metadata,
+not reconnectable browser state.
+
 Prefer `run_action` for routine state changes. It accepts `navigate`, `click`,
 `fill`, `select`, `check`, and `uncheck`; resolves non-navigation targets by
 portable role + accessible name; serializes the whole transaction per session;

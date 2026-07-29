@@ -47,6 +47,7 @@ import {
   readEvidenceArtifact,
 } from "../core/artifacts.mjs";
 import { sanitizePublicEvidenceOutput } from "../core/evidence.mjs";
+import { createSessionLeaseRuntimeContext } from "../core/provider-context.mjs";
 import { createRecipeService } from "../recipes/service.mjs";
 import { createFileRecipeStore } from "../recipes/store.mjs";
 import {
@@ -68,6 +69,8 @@ export function createHttpServer({
   log,
   idleLeaseMs,
   hardLeaseMs,
+  maxIdleLeaseMs,
+  maxHardLeaseMs,
   reapIntervalMs,
   stopTimeoutMs,
   drainTimeoutMs = DEFAULT_DRAIN_TIMEOUT_MS,
@@ -112,6 +115,8 @@ export function createHttpServer({
     client,
     ...(idleLeaseMs === undefined ? {} : { idleLeaseMs }),
     ...(hardLeaseMs === undefined ? {} : { hardLeaseMs }),
+    ...(maxIdleLeaseMs === undefined ? {} : { maxIdleLeaseMs }),
+    ...(maxHardLeaseMs === undefined ? {} : { maxHardLeaseMs }),
     ...(reapIntervalMs === undefined ? {} : { reapIntervalMs }),
     ...(stopTimeoutMs === undefined ? {} : { stopTimeoutMs }),
   });
@@ -348,11 +353,28 @@ async function handleStartSession({
 }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
+  let lease;
+  try {
+    lease = lifecycle.resolveSessionLease(parsed.value.lease);
+  } catch {
+    return {
+      status: 400,
+      body: errorBody(
+        "invalid_session_lease",
+        "Session lease must contain only bounded integer idle_ms and hard_ms values.",
+      ),
+    };
+  }
+  const input = { ...parsed.value };
+  delete input.lease;
   const receipt = await client.start_session(
-    parsed.value,
-    browserContext(signal, captureId, {}, artifactStore),
+    input,
+    createSessionLeaseRuntimeContext(
+      browserContext(signal, captureId, {}, artifactStore),
+      lease,
+    ),
   );
-  await lifecycle.trackStartedSession(receipt);
+  await lifecycle.trackStartedSession(receipt, lease);
   return { status: 200, body: receipt };
 }
 

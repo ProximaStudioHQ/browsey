@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { LABEL } from "../../../src/core/labels.mjs";
 import {
   createOperationRuntimeContext,
+  createSessionLeaseRuntimeContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
 } from "../../../src/core/provider-context.mjs";
@@ -391,6 +392,23 @@ test("local commands preserve an explicit Agent Browser idle timeout", async () 
     shell.calls.find((call) => call.code.includes("'open'"))
       .options.env.AGENT_BROWSER_IDLE_TIMEOUT_MS,
     "1250",
+  );
+});
+
+test("managed session leases keep Agent Browser's idle backstop beyond Browsey's lease", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const context = createSessionLeaseRuntimeContext(
+    { idFactory: ids() },
+    { idle_ms: 30 * 60_000, hard_ms: 2 * 60 * 60_000 },
+  );
+
+  await adapter.start_session({ url: "https://example.com" }, context);
+
+  const open = shell.calls.find((call) => call.code.includes("'open'"));
+  assert.match(
+    open.code,
+    /AGENT_BROWSER_IDLE_TIMEOUT_MS='1860000'/,
   );
 });
 

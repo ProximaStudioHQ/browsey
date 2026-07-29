@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSessionLifecycle } from "../../src/http/session-lifecycle.mjs";
+import {
+  createSessionLifecycle,
+  MAX_SESSION_HARD_LEASE_MS,
+  MAX_SESSION_IDLE_LEASE_MS,
+} from "../../src/http/session-lifecycle.mjs";
 
 function successfulStart(sessionId) {
   return { ok: true, operation: "start_session", session_id: sessionId };
@@ -114,6 +118,130 @@ test("hard leases are absolute even when activity refreshed the idle lease", asy
 
   assert.equal(client.calls.length, 1);
   assert.equal(client.calls[0].input.reason, "hard_lease_expired");
+});
+
+test("resolves a closed bounded lease per session without changing server defaults", () => {
+  const lifecycle = createSessionLifecycle({
+    client: createClient(),
+    idleLeaseMs: 5_000,
+    hardLeaseMs: 10_000,
+    maxIdleLeaseMs: 20_000,
+    maxHardLeaseMs: 30_000,
+    reapIntervalMs: 0,
+  });
+
+  assert.deepEqual(lifecycle.resolveSessionLease(), {
+    idle_ms: 5_000,
+    hard_ms: 10_000,
+  });
+  assert.deepEqual(lifecycle.resolveSessionLease({ idle_ms: 12_000 }), {
+    idle_ms: 12_000,
+    hard_ms: 10_000,
+  });
+  assert.deepEqual(lifecycle.resolveSessionLease({ hard_ms: 25_000 }), {
+    idle_ms: 5_000,
+    hard_ms: 25_000,
+  });
+
+  for (const invalid of [
+    null,
+    [],
+    { unknown: 5_000 },
+    { idle_ms: 999 },
+    { idle_ms: 20_001 },
+    { hard_ms: 30_001 },
+    { idle_ms: 1_000.5 },
+  ]) {
+    assert.throws(
+      () => lifecycle.resolveSessionLease(invalid),
+      /lease/i,
+    );
+  }
+
+  assert.equal(MAX_SESSION_IDLE_LEASE_MS, 24 * 60 * 60_000);
+  assert.equal(MAX_SESSION_HARD_LEASE_MS, 7 * 24 * 60 * 60_000);
+  assert.throws(
+    () => createSessionLifecycle({
+      client: createClient(),
+      maxIdleLeaseMs: MAX_SESSION_IDLE_LEASE_MS + 1,
+      reapIntervalMs: 0,
+    }),
+    /maxIdleLeaseMs/,
+  );
+  assert.throws(
+    () => createSessionLifecycle({
+      client: createClient(),
+      maxHardLeaseMs: MAX_SESSION_HARD_LEASE_MS + 1,
+      reapIntervalMs: 0,
+    }),
+    /maxHardLeaseMs/,
+  );
+});
+
+test("reaps sessions against their own effective idle and hard leases", async () => {
+  let now = 0;
+  const client = createClient();
+  const lifecycle = createSessionLifecycle({
+    client,
+    idleLeaseMs: 5_000,
+    hardLeaseMs: 10_000,
+    reapIntervalMs: 0,
+    now: () => now,
+  });
+  await lifecycle.trackStartedSession(
+    successfulStart("bsn_short"),
+    { idle_ms: 2_000, hard_ms: 8_000 },
+  );
+  await lifecycle.trackStartedSession(
+    successfulStart("bsn_long"),
+    { idle_ms: 6_000, hard_ms: 12_000 },
+  );
+
+  now = 2_000;
+  await lifecycle.reapExpiredSessions();
+
+  assert.deepEqual(client.calls.map(({ input }) => input.session_id), ["bsn_short"]);
+  assert.equal(lifecycle.getSessionStatus("bsn_short"), null);
+  assert.equal(
+    lifecycle.getSessionStatus("bsn_long").idle_expires_at,
+    "1970-01-01T00:00:06.000Z",
+  );
+  assert.equal(
+    lifecycle.getSessionStatus("bsn_long").hard_expires_at,
+    "1970-01-01T00:00:12.000Z",
+  );
+});
+
+test("lease expiration preserves one bounded safe resume URL hint", async () => {
+  let now = 0;
+  const client = createClient();
+  const lifecycle = createSessionLifecycle({
+    client,
+    idleLeaseMs: 2_000,
+    hardLeaseMs: 10_000,
+    reapIntervalMs: 0,
+    now: () => now,
+  });
+  await lifecycle.trackStartedSession({
+    ...successfulStart("bsn_hint"),
+    current_url: "https://example.test/start",
+  });
+  await lifecycle.runSessionOperation("bsn_hint", async () => ({
+    ok: true,
+    current_url: "https://example.test/last-safe-page",
+  }));
+
+  now = 2_000;
+  await lifecycle.reapExpiredSessions();
+  const expired = await lifecycle.runSessionOperation("bsn_hint", async () => ({
+    ok: false,
+    label: "session_expired",
+    current_url: null,
+    retry_hint: "Start a new browser session.",
+  }));
+
+  assert.equal(expired.current_url, "https://example.test/last-safe-page");
+  assert.match(expired.retry_hint, /last known URL/i);
 });
 
 test("status snapshots expose lifecycle metadata without touching the idle lease", async () => {

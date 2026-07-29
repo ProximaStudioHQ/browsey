@@ -759,6 +759,27 @@ test("a failed local start is recovered on the next attempt after explicit brows
   }
 });
 
+test("session lease policy participates in runtime configuration identity", () => {
+  const baseline = {
+    BROWSEY_SESSION_IDLE_MS: "300000",
+    BROWSEY_SESSION_HARD_MS: "1800000",
+    BROWSEY_SESSION_MAX_IDLE_MS: "86400000",
+    BROWSEY_SESSION_MAX_HARD_MS: "604800000",
+  };
+  for (const [field, value] of [
+    ["BROWSEY_SESSION_IDLE_MS", "600000"],
+    ["BROWSEY_SESSION_HARD_MS", "3600000"],
+    ["BROWSEY_SESSION_MAX_IDLE_MS", "43200000"],
+    ["BROWSEY_SESSION_MAX_HARD_MS", "302400000"],
+  ]) {
+    assert.notEqual(
+      runtimeConfigurationIdentity("local", baseline),
+      runtimeConfigurationIdentity("local", { ...baseline, [field]: value }),
+      field,
+    );
+  }
+});
+
 test("an idle Steel runtime is replaced when its key or provider options change without exposing them", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "browsey-runtime-steel-config-"));
   const oldEnv = {

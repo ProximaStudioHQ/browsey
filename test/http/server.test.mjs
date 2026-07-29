@@ -5,6 +5,7 @@ import test from "node:test";
 import { createBrowsey } from "../../src/browsey.mjs";
 import { writeEvidenceArtifact } from "../../src/core/evidence.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
+import { getSessionLeaseRuntimeContext } from "../../src/core/provider-context.mjs";
 import { createHttpServer, drainHttpServer } from "../../src/http/server.mjs";
 
 const API_KEY = "test-secret-key";
@@ -342,6 +343,91 @@ test("start_session -> command -> stop happy path (path :id becomes session_id)"
     assert.equal(stopCall.input.session_id, sid);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("POST /sessions applies a bounded per-session lease without passing it to the client input", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    idleLeaseMs: 5_000,
+    hardLeaseMs: 10_000,
+    maxIdleLeaseMs: 20_000,
+    maxHardLeaseMs: 30_000,
+    reapIntervalMs: 0,
+  }));
+  try {
+    const started = await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {
+        url: "https://example.test",
+        lease: { idle_ms: 12_000, hard_ms: 25_000 },
+      },
+    });
+    assert.equal(started.status, 200);
+    assert.equal(started.json.ok, true);
+
+    const call = client.calls.find(({ op }) => op === "start_session");
+    assert.deepEqual(call.input, { url: "https://example.test" });
+    assert.deepEqual(getSessionLeaseRuntimeContext(call.ctx), {
+      idle_ms: 12_000,
+      hard_ms: 25_000,
+    });
+
+    const status = await request(server, {
+      method: "GET",
+      path: "/sessions/bsn_fake",
+      headers: auth(),
+    });
+    assert.equal(
+      Date.parse(status.json.idle_expires_at) - Date.parse(status.json.created_at),
+      12_000,
+    );
+    assert.equal(
+      Date.parse(status.json.hard_expires_at) - Date.parse(status.json.created_at),
+      25_000,
+    );
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("POST /sessions rejects malformed or over-cap leases before browser creation", async () => {
+  for (const lease of [
+    null,
+    { unknown: 5_000 },
+    { idle_ms: 999 },
+    { idle_ms: 20_001 },
+    { hard_ms: 30_001 },
+  ]) {
+    const client = createFakeClient();
+    const server = await listen(createHttpServer({
+      client,
+      apiKey: API_KEY,
+      log: () => {},
+      idleLeaseMs: 5_000,
+      hardLeaseMs: 10_000,
+      maxIdleLeaseMs: 20_000,
+      maxHardLeaseMs: 30_000,
+      reapIntervalMs: 0,
+    }));
+    try {
+      const response = await request(server, {
+        method: "POST",
+        path: "/sessions",
+        headers: auth(),
+        body: { lease },
+      });
+      assert.equal(response.status, 400);
+      assert.equal(response.json.error.code, "invalid_session_lease");
+      assert.equal(client.calls.length, 0);
+    } finally {
+      await closeServer(server);
+    }
   }
 });
 

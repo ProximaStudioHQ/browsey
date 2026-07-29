@@ -70,7 +70,13 @@ async function assertMissing(filePath) {
 
 test("runtime daemon owns one private socket and converges signals on bounded drain", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "browsey-daemon-"));
-  const env = { ...process.env, BROWSEY_HOME: root, BROWSEY_RUNTIME_DRAIN_MS: "1234" };
+  const env = {
+    ...process.env,
+    BROWSEY_HOME: root,
+    BROWSEY_RUNTIME_DRAIN_MS: "1234",
+    BROWSEY_SESSION_MAX_IDLE_MS: "3600000",
+    BROWSEY_SESSION_MAX_HARD_MS: "7200000",
+  };
   const paths = runtimePaths("local", env);
   const signals = new EventEmitter();
   const processLike = { pid: 456, exitCode: null };
@@ -112,6 +118,8 @@ test("runtime daemon owns one private socket and converges signals on bounded dr
       runtimeConfigurationIdentity("local", env),
     );
     assert.equal(calls[0].create.idleLeaseMs, 300_000);
+    assert.equal(calls[0].create.maxIdleLeaseMs, 3_600_000);
+    assert.equal(calls[0].create.maxHardLeaseMs, 7_200_000);
     assert.deepEqual(calls.find((call) => call.pidPath), {
       pidPath: paths.pid_path,
       pid: 456,

@@ -10,6 +10,11 @@ import {
 } from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
 import {
+  MAX_SESSION_HARD_LEASE_MS,
+  MAX_SESSION_IDLE_LEASE_MS,
+  MIN_SESSION_LEASE_MS,
+} from "../http/session-lifecycle.mjs";
+import {
   ensureRuntime,
   listSessionRoutes,
   readSessionRoute,
@@ -21,7 +26,9 @@ import {
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const CAPTURABLE_OPERATIONS = new Set(["start", "stop", "page", "action", "command", "screenshot"]);
 const USAGE = `Usage:
-  browsey session start [url] [--provider <local|steel>] [--capture <capture-id>] [--json]
+  browsey session start [url] [--provider <local|steel>]
+    [--idle-lease-ms <milliseconds>] [--hard-lease-ms <milliseconds>]
+    [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
   browsey session list [--json]
   browsey session stop <session-id> [--capture <capture-id>] [--json]
@@ -121,11 +128,15 @@ export async function runRuntimeCli(argv = [], deps = {}) {
 async function execute(parsed, operations) {
   if (parsed.operation === "start") {
     const runtime = await operations.ensureRuntime(parsed.provider);
+    const body = {
+      ...(parsed.url ? { url: parsed.url } : {}),
+      ...(parsed.lease === null ? {} : { lease: parsed.lease }),
+    };
     const result = await operations.requestRuntime({
       socket_path: runtime.socket_path,
       method: "POST",
       path: "/sessions",
-      body: parsed.url ? { url: parsed.url } : {},
+      body,
       ...captureRequestHeaders(parsed.capture_id),
     });
     if (ownsStartedSession(result)) {
@@ -299,6 +310,7 @@ function parseSession(argv) {
       operation: "start",
       provider: "local",
       url: null,
+      lease: null,
       capture_id: null,
       json: false,
     };
@@ -310,6 +322,29 @@ function parseSession(argv) {
         if (!value) return { ok: false, error: "--provider requires local or steel." };
         parsed.provider = value;
       } else if (arg.startsWith("--provider=")) parsed.provider = arg.slice(11);
+      else if (arg === "--idle-lease-ms" || arg.startsWith("--idle-lease-ms=")) {
+        const value = optionValue(arg, rest, i);
+        if (!arg.includes("=")) i += 1;
+        const parsedValue = parseLeaseMilliseconds(
+          value,
+          MAX_SESSION_IDLE_LEASE_MS,
+          "--idle-lease-ms",
+        );
+        if (!parsedValue.ok) return parsedValue;
+        parsed.lease ??= {};
+        parsed.lease.idle_ms = parsedValue.value;
+      } else if (arg === "--hard-lease-ms" || arg.startsWith("--hard-lease-ms=")) {
+        const value = optionValue(arg, rest, i);
+        if (!arg.includes("=")) i += 1;
+        const parsedValue = parseLeaseMilliseconds(
+          value,
+          MAX_SESSION_HARD_LEASE_MS,
+          "--hard-lease-ms",
+        );
+        if (!parsedValue.ok) return parsedValue;
+        parsed.lease ??= {};
+        parsed.lease.hard_ms = parsedValue.value;
+      }
       else if (arg === "--capture") {
         const error = setCaptureId(parsed, rest[++i]);
         if (error) return { ok: false, error };
@@ -472,6 +507,22 @@ function setScreenshotOption(parsed, key, value) {
 function optionValue(arg, argv, index) {
   const separator = arg.indexOf("=");
   return separator === -1 ? argv[index + 1] : arg.slice(separator + 1);
+}
+
+function parseLeaseMilliseconds(value, maximum, option) {
+  if (
+    typeof value !== "string" ||
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(Number(value)) ||
+    Number(value) < MIN_SESSION_LEASE_MS ||
+    Number(value) > maximum
+  ) {
+    return {
+      ok: false,
+      error: `${option} requires an integer from ${MIN_SESSION_LEASE_MS} to ${maximum}.`,
+    };
+  }
+  return { ok: true, value: Number(value) };
 }
 
 function parseScreenshotRegion(value) {

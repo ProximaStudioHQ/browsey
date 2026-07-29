@@ -13,7 +13,7 @@ export const RUNTIME_OWNER_SCHEMA_VERSION = 1;
 export const RUNTIME_BUILD_IDENTITY = captureRuntimeBuildIdentity();
 
 export function runtimeConfigurationIdentity(provider, env = process.env) {
-  const entries = provider === "local"
+  const providerEntries = provider === "local"
     ? [
         ["AGENT_BROWSER_EXECUTABLE_PATH", normalizedPathSetting(env.AGENT_BROWSER_EXECUTABLE_PATH)],
         ["PLAYWRIGHT_BROWSERS_PATH", normalizedPathSetting(env.PLAYWRIGHT_BROWSERS_PATH)],
@@ -25,7 +25,18 @@ export function runtimeConfigurationIdentity(provider, env = process.env) {
           ["STEEL_SOLVE_CAPTCHA", normalizedBooleanSetting(env.STEEL_SOLVE_CAPTCHA)],
         ]
       : null;
-  if (!entries) throw new TypeError(`Unknown runtime configuration provider: ${provider}.`);
+  if (!providerEntries) {
+    throw new TypeError(`Unknown runtime configuration provider: ${provider}.`);
+  }
+  const entries = [
+    ["BROWSEY_SESSION_IDLE_MS", normalizedNumericSetting(env.BROWSEY_SESSION_IDLE_MS)],
+    ["BROWSEY_SESSION_HARD_MS", normalizedNumericSetting(env.BROWSEY_SESSION_HARD_MS)],
+    ["BROWSEY_SESSION_MAX_IDLE_MS", normalizedNumericSetting(env.BROWSEY_SESSION_MAX_IDLE_MS)],
+    ["BROWSEY_SESSION_MAX_HARD_MS", normalizedNumericSetting(env.BROWSEY_SESSION_MAX_HARD_MS)],
+    ["BROWSEY_SESSION_REAP_MS", normalizedNumericSetting(env.BROWSEY_SESSION_REAP_MS)],
+    ["BROWSEY_SESSION_STOP_MS", normalizedNumericSetting(env.BROWSEY_SESSION_STOP_MS)],
+    ...providerEntries,
+  ];
 
   const hash = createHash("sha256");
   hash.update("browsey-runtime-configuration-v1\0");
@@ -77,6 +88,10 @@ function normalizedPathSetting(value) {
 
 function normalizedBooleanSetting(value) {
   return value === "1" || value === "true" ? "true" : "false";
+}
+
+function normalizedNumericSetting(value) {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function captureRuntimeBuildIdentity() {
