@@ -373,3 +373,15 @@ instead of being mislabeled as invalid JSON.
 See [`skills/browsey/references/driving.md`](skills/browsey/references/driving.md)
 for the full rail, the HTTP routes, the `run_prompt` brain contract, and a
 Python example.
+
+## Release policy
+
+Browsey is a private package released from `main` by Release Please. Use
+Conventional Commit titles: `feat:` proposes a minor release, `fix:` proposes a
+patch, and `!` or a `BREAKING CHANGE:` footer proposes a major release.
+
+Release Please keeps one release PR current. That PR updates `CHANGELOG.md` and
+the version in `package.json` and `package-lock.json`; its manifest records the
+last released version. Merging the release PR creates the immutable `vX.Y.Z`
+tag and GitHub release. The workflow never publishes to npm or installs
+packages.
