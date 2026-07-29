@@ -48,10 +48,16 @@ export function registerProviderConformance(factory) {
     assert.equal(final.provider, factory.provider);
     assert.deepEqual(
       Object.keys(final).sort(),
-      [...NATIVE_CAPABILITY_KEYS, "action_transaction", "prompt_loop"].sort(),
+      [
+        ...NATIVE_CAPABILITY_KEYS,
+        "action_transaction",
+        "batch_execution",
+        "prompt_loop",
+      ].sort(),
     );
     assert.ok(Object.isFrozen(final));
     assert.ok(Object.isFrozen(final.action_transaction));
+    assert.ok(Object.isFrozen(final.batch_execution));
     assert.equal(final.prompt_loop, true);
     assert.deepEqual(final.action_transaction.actions, [
       "navigate",
@@ -61,6 +67,10 @@ export function registerProviderConformance(factory) {
       "check",
       "uncheck",
     ]);
+    assert.deepEqual(
+      final.batch_execution.click_strategies,
+      factory.batch_click_strategies,
+    );
   });
 
   test(`${prefix} labels invalid public input with configured identity before transport`, async () => {

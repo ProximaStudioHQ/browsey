@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { ENTRY_GUARD_INSPECTOR } from "../../src/batches/guards.mjs";
 import { replayRecipe } from "../../src/recipes/replay.mjs";
 import { computeRecipeDigest } from "../../src/recipes/schema.mjs";
 
@@ -212,6 +213,111 @@ test("the same healthy Recipe replay contract runs against a Steel-bound client"
   assert.equal(result.provider, "steel");
   assert.equal(result.status, "acquisition_complete");
   assert.equal(result.execution.browsey_model_calls, 0);
+});
+
+test("Recipe v2 entry guards fail before node zero, preserve the label, and still clean up", async () => {
+  const guardedRecipe = recipe({
+    schema_version: 2,
+    entry_guards: [{
+      id: "authenticated",
+      proof: { kind: "text_visible", text: "Account Settings" },
+      failure_label: "auth_required",
+    }],
+  });
+  const client = fakeClient();
+
+  const result = await replayRecipe({
+    client,
+    recipe: guardedRecipe,
+    inputs: {},
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "failed");
+  assert.equal(result.failure.label, "auth_required");
+  assert.equal(result.failure.node_id, "authenticated");
+  assert.equal(result.failure.node_index, -1);
+  assert.equal(result.human_required, true);
+  assert.deepEqual(
+    client.calls.map(([kind]) => kind),
+    ["start_session", "page_map", "run_command", "stop_session"],
+  );
+  assert.ok(
+    result.proofs.some((proof) => (
+      proof.node_id === "authenticated" &&
+      proof.kind === "entry_guard" &&
+      proof.ok === false
+    )),
+  );
+});
+
+test("Recipe v2 evaluates passing entry guards once before ordinary nodes", async () => {
+  const guardedRecipe = recipe({
+    schema_version: 2,
+    entry_guards: [{
+      id: "authenticated",
+      proof: { kind: "text_visible", text: "Tee time 07:30" },
+      failure_label: "auth_required",
+    }],
+  });
+  const client = fakeClient();
+
+  const result = await replayRecipe({
+    client,
+    recipe: guardedRecipe,
+    inputs: {},
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    client.calls.filter(([kind]) => kind === "page_map").length,
+    2,
+  );
+  assert.ok(
+    result.proofs.some((proof) => (
+      proof.node_id === "authenticated" &&
+      proof.kind === "entry_guard" &&
+      proof.ok === true
+    )),
+  );
+});
+
+test("Recipe v2 prefers the fixed direct-DOM guard inspector when available", async () => {
+  const guardedRecipe = recipe({
+    schema_version: 2,
+    entry_guards: [{
+      id: "spinner_gone",
+      proof: { kind: "gone", target: ".spinner" },
+      failure_label: "page_drifted",
+    }],
+  });
+  const client = fakeClient();
+  let inspections = 0;
+  client[ENTRY_GUARD_INSPECTOR] = async ({ guards }) => {
+    inspections += 1;
+    assert.equal(guards[0].proof.target, ".spinner");
+    return {
+      ok: true,
+      proofs: [{
+        guard_id: "spinner_gone",
+        kind: "gone",
+        ok: true,
+      }],
+    };
+  };
+
+  const result = await replayRecipe({
+    client,
+    recipe: guardedRecipe,
+    inputs: {},
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(inspections, 1);
+  assert.equal(
+    client.calls.filter(([kind]) => kind === "page_map").length,
+    1,
+  );
 });
 
 test("deterministic target drift fails closed, captures evidence, and cleans up", async () => {

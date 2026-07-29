@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { runRecipeCli } from "../../src/cli/recipe.mjs";
@@ -166,6 +169,76 @@ test("recipe CLI reads sensitive JSON input from stdin", async () => {
   ]]);
 });
 
+test("recipe CLI reads promotion and activation input from JSON files", async (t) => {
+  const inputDir = await mkdtemp(path.join(tmpdir(), "browsey-recipe-cli-"));
+  t.after(() => rm(inputDir, { recursive: true, force: true }));
+
+  const promotion = {
+    recipe_id: "golf-friday",
+    extractions: [],
+    output_contract: {
+      schema_id: "golf",
+      schema_version: 1,
+      json_schema: {},
+    },
+  };
+  const activation = {
+    validation_id: "val_cli123",
+    expected_active_version: 1,
+  };
+  const promotionPath = path.join(inputDir, "promotion.json");
+  const activationPath = path.join(inputDir, "activation.json");
+  await Promise.all([
+    writeFile(promotionPath, JSON.stringify(promotion)),
+    writeFile(activationPath, JSON.stringify(activation)),
+  ]);
+
+  for (const fixture of [
+    {
+      argv: ["promote", "bcp_cli123", "--input", promotionPath],
+      call: ["promote", { capture_id: "bcp_cli123", spec: promotion }],
+    },
+    {
+      argv: ["activate", "golf-friday", "2", "--input", activationPath],
+      call: ["activateRecipe", {
+        recipe_id: "golf-friday",
+        version: 2,
+        validation_id: "val_cli123",
+        expected_active_version: 1,
+      }],
+    },
+  ]) {
+    const result = await run(fixture.argv);
+    assert.equal(result.code, 0, fixture.argv.join(" "));
+    assert.deepEqual(result.service.calls, [fixture.call]);
+    assert.equal(result.capture.stderrText(), "");
+  }
+});
+
+test("recipe CLI rejects unreadable, malformed, and non-object JSON files before dispatch", async (t) => {
+  const inputDir = await mkdtemp(path.join(tmpdir(), "browsey-recipe-cli-"));
+  t.after(() => rm(inputDir, { recursive: true, force: true }));
+
+  const malformedPath = path.join(inputDir, "malformed.json");
+  const nonObjectPath = path.join(inputDir, "non-object.json");
+  await Promise.all([
+    writeFile(malformedPath, "{"),
+    writeFile(nonObjectPath, "[]"),
+  ]);
+
+  for (const argv of [
+    ["promote", "bcp_cli123", "--input", path.join(inputDir, "missing.json")],
+    ["promote", "bcp_cli123", "--input", malformedPath],
+    ["activate", "golf-friday", "2", "--input", nonObjectPath],
+  ]) {
+    const result = await run(argv);
+    assert.equal(result.code, 2, argv.join(" "));
+    assert.match(result.capture.stderrText(), /Usage:/);
+    assert.equal(result.capture.stdoutText(), "");
+    assert.deepEqual(result.service.calls, []);
+  }
+});
+
 test("recipe CLI constructs a provider client only for validate and replay", async () => {
   for (const fixture of [
     { argv: ["list"], expected: [] },
@@ -291,6 +364,14 @@ test("recipe CLI rejects malformed, non-object, and incomplete input with exit 2
     assert.equal(result.capture.stdoutText(), "");
     assert.deepEqual(result.service.calls, []);
   }
+});
+
+test("recipe CLI required-input diagnostics advertise file support exactly where available", async () => {
+  const promote = await run(["promote", "bcp_cli123"]);
+  assert.match(promote.capture.stderrText(), /--input <json\|path\|->/);
+
+  const retire = await run(["retire", "golf-friday"]);
+  assert.match(retire.capture.stderrText(), /--input <json\|->/);
 });
 
 test("recipe CLI help exits 0 without constructing dependencies", async () => {

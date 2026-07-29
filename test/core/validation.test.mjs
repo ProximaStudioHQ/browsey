@@ -213,6 +213,44 @@ test("validates run_command input and maps command rejection to receipts", () =>
   assert.equal(rejected.receipt.label, LABEL.COMMAND_REJECTED);
 });
 
+test("validates typed screenshot options without changing the legacy command", () => {
+  const legacy = validateRunCommandInput({
+    session_id: "bsn_123",
+    command: ["screenshot"],
+  });
+  assert.equal(legacy.ok, true);
+  assert.equal(Object.hasOwn(legacy.input, "screenshot"), false);
+
+  const typed = validateRunCommandInput({
+    session_id: "bsn_123",
+    command: ["screenshot"],
+    screenshot: {
+      detail: "low",
+      full_page: true,
+      format: "jpeg",
+      quality: 60,
+    },
+  });
+  assert.equal(typed.ok, true);
+  assert.deepEqual(typed.input.screenshot, {
+    detail: "low",
+    target: null,
+    region: null,
+    full_page: true,
+    format: "jpeg",
+    quality: 60,
+    annotate: false,
+  });
+
+  const invalid = validateRunCommandInput({
+    session_id: "bsn_123",
+    command: ["click", "@e1"],
+    screenshot: { detail: "low" },
+  });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.receipt.label, LABEL.VALIDATION_FAILED);
+});
+
 test("validates stop_session input", () => {
   assert.deepEqual(validateStopSessionInput({ session_id: "bsn_123" }).input, {
     session_id: "bsn_123",

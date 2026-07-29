@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -12,13 +13,14 @@ import { createProviderClient } from "./provider-client.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const BROWSER_COMMANDS = new Set(["validate", "replay"]);
+const FILE_INPUT_COMMANDS = new Set(["promote", "activate"]);
 
 const USAGE = `Usage:
-  browsey recipe promote <capture-id> --input <spec-json|->
+  browsey recipe promote <capture-id> --input <spec-json|path|->
   browsey recipe list
   browsey recipe inspect <recipe-id> [--version <n>]
   browsey recipe validate <recipe-id> <version> [--input <inputs-json|->] [--provider <local|steel>]
-  browsey recipe activate <recipe-id> <version> --input <lifecycle-json|->
+  browsey recipe activate <recipe-id> <version> --input <lifecycle-json|path|->
   browsey recipe replay <recipe-id> [--input <inputs-json|->] [--provider <local|steel>]
   browsey recipe rollback <recipe-id> <version> --input <lifecycle-json|->
   browsey recipe retire <recipe-id> --input <lifecycle-json|->
@@ -33,7 +35,10 @@ All successful and operational-failure responses are JSON.
 export async function runRecipeCli(argv = [], deps = {}) {
   const stdout = deps.stdout ?? ((value) => process.stdout.write(value));
   const stderr = deps.stderr ?? ((value) => process.stderr.write(value));
-  const readStdin = deps.readStdin ?? readAllStdin;
+  const inputOperations = {
+    readFile: deps.readFile ?? readFile,
+    readStdin: deps.readStdin ?? readAllStdin,
+  };
   const parsed = parseRecipeArgs(argv);
 
   if (!parsed.ok) {
@@ -47,7 +52,7 @@ export async function runRecipeCli(argv = [], deps = {}) {
 
   let input;
   try {
-    input = await readInput(parsed, readStdin);
+    input = await readInput(parsed, inputOperations);
   } catch (error) {
     stderr(`${error.message}\n\n${USAGE}`);
     return EXIT.USAGE;
@@ -180,7 +185,13 @@ function validateRecipeArgs(parsed) {
   }
 
   if (["promote", "activate", "rollback", "retire"].includes(command) && parsed.input === null) {
-    return { ok: false, error: `recipe ${command} requires --input <json|->.` };
+    const inputForms = FILE_INPUT_COMMANDS.has(command)
+      ? "<json|path|->"
+      : "<json|->";
+    return {
+      ok: false,
+      error: `recipe ${command} requires --input ${inputForms}.`,
+    };
   }
   if (["list", "inspect"].includes(command) && parsed.input !== null) {
     return { ok: false, error: `--input is not valid for recipe ${command}.` };
@@ -222,11 +233,22 @@ function parseVersion(value) {
   return Number.isSafeInteger(version) ? version : null;
 }
 
-async function readInput(parsed, readStdin) {
+async function readInput(parsed, operations) {
   if (parsed.input === null) {
     return BROWSER_COMMANDS.has(parsed.command) ? {} : null;
   }
-  const raw = parsed.input === "-" ? await readStdin() : parsed.input;
+  let raw;
+  if (parsed.input === "-") {
+    raw = await operations.readStdin();
+  } else if (FILE_INPUT_COMMANDS.has(parsed.command) && !/^\s*[\[{]/.test(parsed.input)) {
+    try {
+      raw = await operations.readFile(parsed.input, "utf8");
+    } catch {
+      throw new Error("--input must name a readable JSON file.");
+    }
+  } else {
+    raw = parsed.input;
+  }
   let value;
   try {
     value = JSON.parse(raw);

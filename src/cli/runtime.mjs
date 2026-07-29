@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +28,11 @@ const USAGE = `Usage:
   browsey page <session-id> [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
   browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
-  browsey screenshot <session-id> [--capture <capture-id>] [--json]
+  browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]
+    [--region <x,y,width,height> | --full-page] [--format <png|jpeg>]
+    [--quality <1-100>] [--annotate] [--capture <capture-id>] [--json]
+  browsey batch run <session-id> --input <plan.json|json|-> [--json]
+  browsey batch status <ledger-id> [--json]
 
 The default local runtime starts automatically over an owner-only Unix socket.
 No service process or TCP port is required. Use --input - for sensitive action
@@ -45,6 +50,7 @@ export async function runRuntimeCli(argv = [], deps = {}) {
     listSessionRoutes: deps.listSessionRoutes ?? listSessionRoutes,
     removeSessionRoute: deps.removeSessionRoute ?? removeSessionRoute,
     readStdin: deps.readStdin ?? readAllStdin,
+    readFile: deps.readFile ?? readFile,
   };
 
   const parsed = parseArgs(argv);
@@ -166,6 +172,21 @@ async function execute(parsed, operations) {
     };
   }
 
+  if (parsed.operation === "batch_status") {
+    // Batch ledgers are machine-local Browsey state shared by every managed
+    // provider runtime, so one stable local runtime can serve status without a
+    // session-to-provider route.
+    const runtime = await operations.ensureRuntime("local");
+    return {
+      result: await operations.requestRuntime({
+        socket_path: runtime.socket_path,
+        method: "GET",
+        path: `/batches/${parsed.ledger_id}`,
+      }),
+      kind: "batch_status",
+    };
+  }
+
   const route = await operations.readSessionRoute(parsed.session_id);
   if (!route) throw sessionNotTrackedError(parsed.session_id);
 
@@ -177,11 +198,17 @@ async function execute(parsed, operations) {
   } else if (parsed.operation === "stop") {
     request = { method: "DELETE", path: `/sessions/${parsed.session_id}` };
   } else if (parsed.operation === "screenshot") {
-    request = {
-      method: "POST",
-      path: `/sessions/${parsed.session_id}/command`,
-      body: { command: ["screenshot"] },
-    };
+    request = parsed.screenshot_options === null
+      ? {
+          method: "POST",
+          path: `/sessions/${parsed.session_id}/command`,
+          body: { command: ["screenshot"] },
+        }
+      : {
+          method: "POST",
+          path: `/sessions/${parsed.session_id}/screenshot`,
+          body: parsed.screenshot_options,
+        };
   } else if (parsed.operation === "command") {
     request = {
       method: "POST",
@@ -189,19 +216,17 @@ async function execute(parsed, operations) {
       body: { command: parsed.command },
     };
   } else if (parsed.operation === "action") {
-    const raw = parsed.input === "-" ? await operations.readStdin() : parsed.input;
-    let body;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      throw usageError("--input must contain a valid JSON object.");
-    }
-    if (!body || Object.getPrototypeOf(body) !== Object.prototype) {
-      throw usageError("--input must contain a JSON object.");
-    }
+    const body = await readJsonObjectInput(parsed.input, operations);
     request = {
       method: "POST",
       path: `/sessions/${parsed.session_id}/action`,
+      body,
+    };
+  } else if (parsed.operation === "batch_run") {
+    const body = await readBatchInput(parsed.input, operations);
+    request = {
+      method: "POST",
+      path: `/sessions/${parsed.session_id}/batches`,
       body,
     };
   }
@@ -232,10 +257,37 @@ function parseArgs(argv) {
   if (cliArgs.includes("-h") || cliArgs.includes("--help")) return { ok: true, help: true };
   const [command, ...rest] = argv;
   if (command === "session") return parseSession(rest);
+  if (command === "batch") return parseBatch(rest);
   if (["page", "action", "command", "screenshot"].includes(command)) {
     return parseSessionOperation(command, rest);
   }
   return { ok: false, error: command ? `Unknown runtime command: ${command}` : "A runtime command is required." };
+}
+
+function parseBatch(argv) {
+  const [subcommand, ...rest] = argv;
+  if (subcommand === "run") {
+    return parseSessionOperation("batch_run", rest);
+  }
+  if (subcommand === "status") {
+    const parsed = parseSessionOperation("batch_status", rest, {
+      identifierName: "ledger-id",
+    });
+    if (parsed.ok) {
+      parsed.ledger_id = parsed.session_id;
+      parsed.session_id = null;
+      if (!/^bld_[a-f0-9]{32}$/.test(parsed.ledger_id)) {
+        return { ok: false, error: "batch status requires a valid Browsey ledger-id." };
+      }
+    }
+    return parsed;
+  }
+  return {
+    ok: false,
+    error: subcommand
+      ? `Unknown batch command: ${subcommand}`
+      : "A batch command is required.",
+  };
 }
 
 function parseSession(argv) {
@@ -285,6 +337,7 @@ function parseSession(argv) {
 
 function parseSessionOperation(operation, argv, options = {}) {
   if (operation === "command") return parseCommand(argv);
+  if (operation === "screenshot") return parseScreenshot(argv);
   const parsed = {
     ok: true,
     help: false,
@@ -297,7 +350,7 @@ function parseSessionOperation(operation, argv, options = {}) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--json") parsed.json = true;
-    else if (operation === "action" && arg === "--input") {
+    else if (["action", "batch_run"].includes(operation) && arg === "--input") {
       const value = argv[++i];
       if (value === undefined) return { ok: false, error: "--input requires JSON or -." };
       parsed.input = value;
@@ -312,12 +365,127 @@ function parseSessionOperation(operation, argv, options = {}) {
     else return { ok: false, error: `Unexpected extra argument: ${arg}` };
   }
   if (options.sessionRequired !== false && !parsed.session_id) {
-    return { ok: false, error: `${operation} requires a session-id.` };
+    return {
+      ok: false,
+      error: `${operation} requires a ${options.identifierName ?? "session-id"}.`,
+    };
   }
-  if (operation === "action" && parsed.input === null) {
-    return { ok: false, error: "action requires --input <json|->." };
+  if (["action", "batch_run"].includes(operation) && parsed.input === null) {
+    const noun = operation === "batch_run" ? "batch run" : "action";
+    return { ok: false, error: `${noun} requires --input <json|->.` };
   }
   return parsed;
+}
+
+function parseScreenshot(argv) {
+  const parsed = {
+    ok: true,
+    help: false,
+    operation: "screenshot",
+    session_id: null,
+    capture_id: null,
+    json: false,
+    screenshot_options: null,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--json") {
+      parsed.json = true;
+    } else if (arg === "--capture") {
+      const error = setCaptureId(parsed, argv[++i]);
+      if (error) return { ok: false, error };
+    } else if (arg.startsWith("--capture=")) {
+      const error = setCaptureId(parsed, arg.slice(10));
+      if (error) return { ok: false, error };
+    } else if (arg === "--full-page") {
+      setScreenshotOption(parsed, "full_page", true);
+    } else if (arg === "--annotate") {
+      setScreenshotOption(parsed, "annotate", true);
+    } else if (arg === "--detail" || arg.startsWith("--detail=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      if (!["low", "standard", "high"].includes(value)) {
+        return { ok: false, error: "--detail requires low, standard, or high." };
+      }
+      setScreenshotOption(parsed, "detail", value);
+    } else if (arg === "--target" || arg.startsWith("--target=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      if (typeof value !== "string" || value.trim() === "") {
+        return { ok: false, error: "--target requires a non-empty selector." };
+      }
+      setScreenshotOption(parsed, "target", value);
+    } else if (arg === "--region" || arg.startsWith("--region=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      const region = parseScreenshotRegion(value);
+      if (!region) {
+        return { ok: false, error: "--region requires x,y,width,height as non-negative integers with positive dimensions." };
+      }
+      setScreenshotOption(parsed, "region", region);
+    } else if (arg === "--format" || arg.startsWith("--format=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      if (!["png", "jpeg"].includes(value)) {
+        return { ok: false, error: "--format requires png or jpeg." };
+      }
+      setScreenshotOption(parsed, "format", value);
+    } else if (arg === "--quality" || arg.startsWith("--quality=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      if (!/^\d+$/.test(value ?? "") || Number(value) < 1 || Number(value) > 100) {
+        return { ok: false, error: "--quality requires an integer from 1 to 100." };
+      }
+      setScreenshotOption(parsed, "quality", Number(value));
+    } else if (arg.startsWith("-")) {
+      return { ok: false, error: `Unknown argument: ${arg}` };
+    } else if (!parsed.session_id) {
+      parsed.session_id = arg;
+    } else {
+      return { ok: false, error: `Unexpected extra argument: ${arg}` };
+    }
+  }
+  if (!parsed.session_id) {
+    return { ok: false, error: "screenshot requires a session-id." };
+  }
+  const screenshot = parsed.screenshot_options;
+  if (screenshot) {
+    const targetModes =
+      Number(Object.hasOwn(screenshot, "target")) +
+      Number(Object.hasOwn(screenshot, "region")) +
+      Number(screenshot.full_page === true);
+    if (targetModes > 1) {
+      return { ok: false, error: "--target, --region, and --full-page are mutually exclusive." };
+    }
+    if (Object.hasOwn(screenshot, "quality") && screenshot.format !== "jpeg") {
+      return { ok: false, error: "--quality requires --format jpeg." };
+    }
+  }
+  return parsed;
+}
+
+function setScreenshotOption(parsed, key, value) {
+  parsed.screenshot_options ??= {};
+  parsed.screenshot_options[key] = value;
+}
+
+function optionValue(arg, argv, index) {
+  const separator = arg.indexOf("=");
+  return separator === -1 ? argv[index + 1] : arg.slice(separator + 1);
+}
+
+function parseScreenshotRegion(value) {
+  const parts = typeof value === "string" ? value.split(",") : [];
+  if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) return null;
+  const [x, y, width, height] = parts.map(Number);
+  if (
+    ![x, y, width, height].every(Number.isSafeInteger) ||
+    width < 1 ||
+    height < 1
+  ) {
+    return null;
+  }
+  return { x, y, width, height };
 }
 
 function parseCommand(argv) {
@@ -366,6 +534,41 @@ function writeResult(stdout, result, json, kind) {
     return;
   }
   stdout(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+async function readJsonObjectInput(input, operations) {
+  const raw = input === "-" ? await operations.readStdin() : input;
+  return parseJsonObjectInput(raw);
+}
+
+async function readBatchInput(input, operations) {
+  let raw;
+  if (input === "-") {
+    raw = await operations.readStdin();
+  } else if (/^\s*[\[{]/.test(input)) {
+    raw = input;
+  } else {
+    try {
+      raw = await operations.readFile(input, "utf8");
+    } catch {
+      throw usageError("--input must name a readable Batch Plan JSON file.");
+    }
+  }
+  const body = parseJsonObjectInput(raw);
+  return Object.hasOwn(body, "plan") ? body : { plan: body };
+}
+
+function parseJsonObjectInput(raw) {
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw usageError("--input must contain a valid JSON object.");
+  }
+  if (!body || Object.getPrototypeOf(body) !== Object.prototype) {
+    throw usageError("--input must contain a JSON object.");
+  }
+  return body;
 }
 
 async function cleanupUnroutedSession({ operations, socket_path, session_id, capture_id }) {
@@ -424,6 +627,8 @@ function errorResult({ label, code, message, trace_id = null, retry_hint = null 
 function usageError(message) {
   const error = new Error(message);
   error.usage = true;
+  error.code = "usage_error";
+  error.label = LABEL.VALIDATION_FAILED;
   return error;
 }
 

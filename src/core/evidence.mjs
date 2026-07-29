@@ -296,7 +296,11 @@ function sanitizePublicEvidenceTree(value) {
   }
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
   if (
-    (Object.hasOwn(value, "ref") || Object.hasOwn(value, "path")) &&
+    (
+      Object.hasOwn(value, "ref") ||
+      Object.hasOwn(value, "path") ||
+      Object.hasOwn(value, "evidence_id")
+    ) &&
     (
       typeof value.evidence_id === "string" ||
       typeof value.kind === "string"
@@ -314,15 +318,21 @@ function sanitizePublicEvidenceTree(value) {
 
 function sanitizePublicEvidenceReference(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return null;
+  const evidenceId = nullablePublicEvidenceId("evidence_id", value.evidence_id);
   const candidate = typeof value.ref === "string"
     ? value.ref
     : value.ref && Object.getPrototypeOf(value.ref) === Object.prototype
       ? value.ref.ref ?? value.ref.path
       : value.path;
-  const ref = sanitizePublicEvidenceRef(candidate);
+  const explicitRef = sanitizePublicEvidenceRef(candidate);
+  const ref = explicitRef ?? (
+    typeof evidenceId.evidence_id === "string"
+      ? `evidence:${evidenceId.evidence_id}`
+      : null
+  );
   const kind = publicEvidenceKind(value.kind);
   const output = {
-    ...nullablePublicEvidenceId("evidence_id", value.evidence_id),
+    ...evidenceId,
     ...nullablePublicEvidenceId("trace_id", value.trace_id),
     ...nullablePublicEvidenceId("action_id", value.action_id),
     ...nullablePublicEvidenceId("session_id", value.session_id),
@@ -332,7 +342,23 @@ function sanitizePublicEvidenceReference(value) {
       : typeof value.content_type === "string" && value.content_type.length <= 256
         ? { content_type: value.content_type }
         : {}),
-    ...(Object.hasOwn(value, "ref") || Object.hasOwn(value, "path")
+    ...boundedPublicInteger("byte_length", value.byte_length, 0, 32 * 1024 * 1024),
+    ...boundedPublicInteger("width", value.width, 1, 100_000),
+    ...boundedPublicInteger("height", value.height, 1, 100_000),
+    ...(value.format === "png" || value.format === "jpeg"
+      ? { format: value.format }
+      : {}),
+    ...(value.detail === null
+      ? { detail: null }
+      : value.detail === "low" || value.detail === "standard" || value.detail === "high"
+        ? { detail: value.detail }
+        : {}),
+    ...(typeof value.annotated === "boolean"
+      ? { annotated: value.annotated }
+      : {}),
+    ...(Object.hasOwn(value, "ref") ||
+      Object.hasOwn(value, "path") ||
+      typeof evidenceId.evidence_id === "string"
       ? { ref }
       : {}),
   };
@@ -343,6 +369,12 @@ function sanitizePublicEvidenceReference(value) {
       ...output,
       ...(Object.hasOwn(output, "kind") ? {} : { kind: "artifact" }),
     };
+}
+
+function boundedPublicInteger(key, value, minimum, maximum) {
+  return Number.isInteger(value) && value >= minimum && value <= maximum
+    ? { [key]: value }
+    : {};
 }
 
 function nullablePublicEvidenceId(key, value) {

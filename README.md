@@ -18,17 +18,17 @@ current sessionful CLI surface.
 Copy and paste this into a chat from the project you want to set up:
 
 ```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.1.0/AGENTS-SETUP.md
+Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.2.0/AGENTS-SETUP.md
 ```
 
 ## Install
 
-Browsey currently supports macOS and Linux with Node.js 18 or newer. Its
+Browsey currently supports macOS and Linux with Node.js 20.9 or newer. Its
 browser-control CLI is installed as a package dependency; no global
 `agent-browser` install is required.
 
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.1.0
+npm install github:yusuf-jkhan1/browsey#v1.2.0
 npx agent-browser install
 npx browsey doctor
 ```
@@ -74,6 +74,20 @@ browsey screenshot <session-id> --json
 browsey session status <session-id> --json
 browsey session stop <session-id> --json
 ```
+
+Screenshots can be kept small for vision models without changing the browser
+viewport or responsive layout:
+
+```sh
+browsey screenshot <session-id> --detail low --format jpeg --quality 60 --json
+browsey screenshot <session-id> --target "main" --detail standard --json
+browsey screenshot <session-id> --full-page --annotate --detail low --json
+```
+
+`low`, `standard`, and `high` are post-capture pixel budgets. The receipt
+returns an opaque `evidence:<id>` reference and image metadata, never a local
+path or base64 blob. An authenticated server consumer retrieves the bytes with
+`GET /evidence/:id`.
 
 Routine mutations use the typed action rail. Read sensitive JSON from stdin so
 values do not appear in the process list:
@@ -149,6 +163,84 @@ run a fresh discovery, validate a new candidate, and atomically activate it.
 Library consumers can import capture and Recipe APIs from `browsey/capture`
 and `browsey/recipes`. The authenticated HTTP service exposes the same
 capture, lifecycle, validation, and replay nouns.
+
+Recipe schema v2 adds only optional entry guards. A guard checks current state
+after the session starts and before node zero—for example, that the expected
+account UI is visible—and returns `auth_required` or `page_drifted` before
+replay can do work. Selector guards use a fixed direct-DOM check; an
+accessibility snapshot is never treated as proof that a selector is absent.
+Recipe v1 remains valid and immutable.
+
+## Repeat a bounded action safely
+
+For a visible list where the same proved click must happen once per item,
+`run_batch` avoids making an agent rediscover and reason through every click.
+Browsey discovers a bounded collection, derives opaque item IDs, checkpoints
+each item before dispatch, proves the declared result, and records the outcome
+in a durable ledger under `~/.browsey/batches/`.
+
+```json
+{
+  "schema_version": 1,
+  "batch_id": "confirm-visible-items",
+  "run_key": "job-2026-07-29-001",
+  "entry_guards": [
+    {
+      "id": "expected-page",
+      "proof": { "kind": "url_contains", "text": "/items" },
+      "failure_label": "page_drifted"
+    }
+  ],
+  "collection": {
+    "container_selector": ".item",
+    "key": {
+      "selector": "[data-item-id]",
+      "source": "attribute",
+      "attribute": "data-item-id"
+    }
+  },
+  "steps": [
+    {
+      "id": "confirm",
+      "action": "click",
+      "target": { "scope": "item", "selector": "button.confirm" },
+      "proof": {
+        "kind": "visible",
+        "target": { "scope": "item", "selector": ".confirmed" }
+      }
+    }
+  ],
+  "policy": {
+    "max_items": 50,
+    "max_failures": 2,
+    "between_items_ms": { "min": 250, "max": 750 },
+    "settle_ms": 100,
+    "click_strategy": "direct"
+  }
+}
+```
+
+```sh
+browsey batch run <session-id> --input batch-plan.json --json
+browsey batch status <ledger-id> --json
+```
+
+Repeating the same `batch_id` and `run_key` with the same plan skips confirmed
+items. Reusing the key with changed behavior fails closed. A transport failure
+after dispatch begins marks the item `uncertain` and stops the batch; Browsey
+will not blindly repeat it. One deadline covers queueing, ledger-lock waits,
+browser work, and pacing, and any post-ledger failure returns the recovery
+ledger ID. V1.2 is deliberately limited to low-risk,
+click-only work on one current visible collection. It does not support
+purchases, offers, deletion, pagination, a general DAG, automatic repair, or
+automatic demonstration-to-Batch-Plan compilation.
+
+The optional `paced_pointer` click strategy adds bounded inter-item timing and
+curved pointer movement beneath the same click/proof contract. It is an
+operating style, not a bot-detection guarantee. Library consumers can validate
+Batch Plans and ledger receipts through `browsey/batches`. Local and Steel
+advertise this capability; Firecrawl reports it unsupported until its trusted
+fixed-helper path has equivalent proof.
 
 ### Remote provider (Steel)
 
@@ -243,10 +335,12 @@ escape-hatch work. Beyond `verify`, Browsey exposes both rails so a product can
 use it as a runtime browser-automation tool (in place of a hosted browser
 tool). Three ways in:
 
-- **CLI** — `session`, `page`, `action`, `command`, and `screenshot` commands
+- **CLI** — `session`, `page`, `action`, `command`, `screenshot`, and `batch`
+  commands
   provide the complete direct-agent loop without a separately managed service.
 - **Library** — `import { BrowseyClient } from "browsey"`: `start_session`,
-  `run_action`, `run_command`, `page_map`, `run_prompt`, `stop_session`.
+  `run_action`, `run_command`, `screenshot`, `run_batch`, `batch_status`,
+  `page_map`, `run_prompt`, `stop_session`.
 - **HTTP service** — `browsey serve` exposes those same primitives over HTTP for
   non-Node consumers, behind Bearer auth (`BROWSEY_API_KEY`).
 
@@ -255,6 +349,11 @@ adds a **bring-your-own-model brain** (goal in, receipt out) that loops
 `page_map → decide → run_command` for you — the model is injected, so you point
 it at OpenRouter or any OpenAI-compatible endpoint; Browsey ships no model of
 its own.
+
+When `browsey serve` hosts that optional brain,
+`BROWSEY_BRAIN_MAX_TOKENS` sets its validated completion-token limit. A model
+response stopped for length returns `brain_reply_truncated` with retry guidance
+instead of being mislabeled as invalid JSON.
 
 See [`skills/browsey/references/driving.md`](skills/browsey/references/driving.md)
 for the full rail, the HTTP routes, the `run_prompt` brain contract, and a

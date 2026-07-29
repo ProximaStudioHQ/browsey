@@ -25,6 +25,10 @@ run_command(input)    ->  drive it with agent-browser verbs (open, click,
                           fill, find, wait, screenshot, ...)
 page_map(input)       ->  a compact, redacted map of the current page
                           (url, visible text, actionable elements with @refs)
+screenshot(input)     ->  capture typed, size-bounded image evidence
+run_batch(input)      ->  execute one bounded, proved item collection with a
+                          durable per-item ledger
+batch_status(input)   ->  inspect that ledger by its opaque ID
 stop_session(input)   ->  end the session
 ```
 
@@ -39,6 +43,8 @@ browsey page <session-id> --json
 browsey action <session-id> --input - --json
 browsey command <session-id> --json -- get title
 browsey screenshot <session-id> --json
+browsey batch run <session-id> --input plan.json --json
+browsey batch status <ledger-id> --json
 browsey session status <session-id> --json
 browsey session stop <session-id> --json
 ```
@@ -83,6 +89,14 @@ and command arguments such as passwords, headers, storage state, and CDP URLs.
 Page text and screenshots can still contain application or user data, so treat
 evidence as sensitive unless the target application is known to be public.
 
+`screenshot` preserves the old no-option capture and also accepts typed
+`detail` (`low`, `standard`, `high`), viewport/element/region/full-page target,
+PNG/JPEG format, JPEG quality, and annotation controls. Detail is a
+post-capture pixel budget: it never changes the viewport or upscales. Receipts
+return an opaque evidence ID and bounded image metadata, not base64 or a
+machine-local path. SDK callers may read bytes from a readable artifact store;
+HTTP callers use authenticated `GET /evidence/:id`.
+
 ### Captured discovery and deterministic Recipes
 
 Pass `--capture <capture-id>` to every command in one complete session to
@@ -101,6 +115,33 @@ After promotion, `recipe validate` replays the exact candidate digest.
 expected active version. Normal `recipe replay` resolves only the active
 version. Healthy replay has no model seam. Drift in a declared target or
 output proof returns `repair_required`, null output, and bounded evidence.
+
+Recipe schema v2 adds only optional bounded entry guards, checked after session
+start and before node zero. Local/Steel selector guards use a fixed direct-DOM
+inspection; Browsey never treats accessibility-snapshot absence as proof that a
+CSS selector is gone. Recipe v1 remains valid and immutable.
+
+### Bounded repeated actions
+
+Use `run_batch` when one current page contains a bounded visible collection and
+the same proved click should run once per item. A Batch Plan declares entry
+guards, a collection selector and stable item key, one or more click steps with
+required postconditions, and bounded execution/pacing policy.
+
+Browsey discovers at most 100 items, derives ledger-scoped opaque IDs, writes a
+`dispatching` checkpoint before each mutation, and stores only bounded status
+and proof summaries under `~/.browsey/batches/`. Confirmed items skip on replay
+of the same `run_key` and plan digest. Transport ambiguity after dispatch
+becomes `uncertain` and blocks automatic replay; retryable failures are limited
+and never turn a partial run into success. The overall deadline covers
+queueing, ledger-lock acquisition, browser work, and pacing.
+
+The optional `paced_pointer` strategy adds bounded timing and curved pointer
+movement without changing click semantics or claiming stealth. This is a
+linear micro-batch primitive, not a workflow/DAG engine: it does not infer
+plans, repair drift, reconcile uncertain mutations, or promote a demonstration
+automatically. Firecrawl reports batch unsupported until its fixed helper path
+has equivalent proof.
 
 ### Provider choice: local vs Steel
 
@@ -215,12 +256,16 @@ Environment:
 - `BROWSEY_BRAIN_API_KEY` (or `OPENROUTER_API_KEY` as a fallback) **and**
   `BROWSEY_BRAIN_MODEL` — set **both** to wire the optional OpenAI-compatible
   brain so `/prompt` works out of the box. `BROWSEY_BRAIN_BASE_URL` overrides the
-  endpoint (default OpenRouter, `https://openrouter.ai/api/v1`). All optional;
+  endpoint (default OpenRouter, `https://openrouter.ai/api/v1`).
+  `BROWSEY_BRAIN_MAX_TOKENS` sets a validated completion-token limit; a provider
+  length stop returns `brain_reply_truncated` instead of a false invalid-JSON
+  diagnosis. All optional;
   with no brain wired, `/prompt` returns a clean `brain_required` receipt.
 - `PORT` — default port when `--port` is omitted (else 3000). Host defaults to
   `127.0.0.1`.
 
-Routes (all JSON; the `:id` in the path becomes `session_id`):
+Routes (JSON except authenticated evidence bytes; session-scoped `:id` paths
+supply `session_id`):
 
 | Method | Path | Maps to |
 |---|---|---|
@@ -232,8 +277,12 @@ Routes (all JSON; the `:id` in the path becomes `session_id`):
 | `POST` | `/sessions/:id/action` | `run_action` (body `{ action, postcondition?, timeout_ms? }`) |
 | `POST` | `/sessions/:id/command` | `run_command` (body `{ command:[...] }`) |
 | `POST` | `/sessions/:id/page_map` | `page_map` |
+| `POST` | `/sessions/:id/screenshot` | typed `screenshot` |
+| `POST` | `/sessions/:id/batches` | `run_batch` |
 | `POST` | `/sessions/:id/prompt` | `run_prompt` (body `{ goal, max_steps? }`) |
 | `DELETE` | `/sessions/:id` | `stop_session` |
+| `GET` | `/batches/:id` | `batch_status` |
+| `GET` | `/evidence/:id` | authenticated binary evidence |
 
 Capture and Recipe routes are also enabled by `browsey serve`:
 

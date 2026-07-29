@@ -10,6 +10,7 @@ export const LABEL = Object.freeze({
   UNKNOWN: "unknown",
 
   BRAIN_REQUIRED: "brain_required",
+  BRAIN_REPLY_TRUNCATED: "brain_reply_truncated",
 
   VALIDATION_FAILED: "validation_failed",
   COMMAND_REJECTED: "command_rejected",

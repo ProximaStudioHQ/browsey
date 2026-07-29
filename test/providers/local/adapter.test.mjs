@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import sharp from "sharp";
 
 import { LABEL } from "../../../src/core/labels.mjs";
 import {
@@ -673,6 +674,51 @@ test("run_command screenshot writes evidence without leaking base64", async () =
   assert.match(screenshotCall, /; agent-browser screenshot /);
   assert.doesNotMatch(JSON.stringify(receipt), new RegExp(screenshotBase64));
   assert.ok(evidence.writes.some((w) => w.kind === "screenshot"));
+});
+
+test("typed screenshot transforms stored bytes and reports bounded image metadata", async () => {
+  const source = await sharp({
+    create: {
+      width: 1_200,
+      height: 800,
+      channels: 3,
+      background: { r: 10, g: 20, b: 30 },
+    },
+  }).png().toBuffer();
+  const shell = createShell({ base64: { stdout: source.toString("base64") } });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, {
+    idFactory: ids(),
+    artifact_store: evidence.store,
+  });
+
+  const screenshot = {
+    detail: "low",
+    target: "-main",
+    region: null,
+    full_page: false,
+    format: "jpeg",
+    quality: 55,
+    annotate: true,
+  };
+  const receipt = await adapter.run_command(
+    { session_id: start.session_id, command: ["screenshot"], screenshot },
+    { idFactory: ids(), artifact_store: evidence.store },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.evidence.screenshot.content_type, "image/jpeg");
+  assert.equal(receipt.evidence.screenshot.format, "jpeg");
+  assert.equal(receipt.evidence.screenshot.detail, "low");
+  assert.equal(receipt.evidence.screenshot.annotated, true);
+  assert.ok(
+    receipt.evidence.screenshot.width * receipt.evidence.screenshot.height <= 500_000,
+  );
+  const written = evidence.writes.find((artifact) => artifact.kind === "screenshot");
+  assert.equal((await sharp(written.data).metadata()).format, "jpeg");
+  const code = codesOf(shell).find((value) => value.includes("browsey-screenshot"));
+  assert.match(code, /screenshot --annotate 'css=-main' "\$tmp"/);
 });
 
 test("run_command evaluates a url_contains postcondition", async () => {

@@ -47,6 +47,7 @@ import {
   getInternalActionContext,
   scrubInternalActionValue,
 } from "../../actions/internal-context.mjs";
+import { transformScreenshot } from "../../screenshots/transform.mjs";
 
 const PROVIDER = "firecrawl";
 const FIRECRAWL_LIFECYCLE_CAPABILITIES = DEFAULT_FIRECRAWL_CAPABILITIES;
@@ -290,13 +291,13 @@ export class FirecrawlAdapter {
       );
     }
 
-    const command = buildExecuteCode(input.command);
+    const command = buildExecuteCode(input.command, input.screenshot ?? null);
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.execute",
       method: "POST",
       session_id: sessionId,
-      request: executeRequestSummary(input),
+      request: executeRequestSummary(input, internalAction),
     });
 
     try {
@@ -371,7 +372,12 @@ export class FirecrawlAdapter {
       }
 
       if (command.evidence_kind === "screenshot") {
-        const screenshot = await writeScreenshotEvidence(raw, session, context);
+        const screenshot = await writeScreenshotEvidence(
+          raw,
+          session,
+          context,
+          input.screenshot ?? null,
+        );
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
       }
@@ -916,9 +922,10 @@ function timeoutRequestSummary(input = {}) {
   };
 }
 
-function executeRequestSummary(input = {}) {
+function executeRequestSummary(input = {}, internalAction = null) {
   return {
-    command: summarizeCommandForTrace(input.command ?? null),
+    command: internalAction?.trace_command ??
+      summarizeCommandForTrace(input.command ?? null),
     timeout_ms: numberOrNull(input.timeout_ms),
   };
 }
@@ -1044,20 +1051,26 @@ function normalizeExecuteOutput(raw, session) {
   };
 }
 
-async function writeScreenshotEvidence(raw, session, context) {
+async function writeScreenshotEvidence(raw, session, context, options = null) {
   const bytes = decodeScreenshotBytes(raw?.stdout);
+  const transformed = await transformScreenshot(bytes, options);
   const artifact = await writeEvidenceArtifact(context, {
     kind: "screenshot",
     name: "screenshot",
     session_id: session.session_id,
-    content_type: "image/png",
-    data: bytes,
+    content_type: transformed.content_type,
+    data: transformed.data,
     metadata: {
       provider: PROVIDER,
       source: "agent-browser-screenshot",
+      ...transformed.metadata,
     },
   });
-  return { ...artifact, byte_length: bytes.byteLength };
+  return {
+    ...artifact,
+    byte_length: transformed.data.byteLength,
+    ...transformed.metadata,
+  };
 }
 
 function numberOrNull(value) {

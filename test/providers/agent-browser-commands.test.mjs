@@ -3,8 +3,102 @@ import test from "node:test";
 
 import {
   ACTION_OBSERVATION_SNAPSHOT_COMMAND,
+  buildExecuteCode,
   normalizePageMap,
+  SCREENSHOT_COMMAND,
 } from "../../src/providers/agent-browser-commands.mjs";
+
+test("dash-prefixed input values are inert JSON data, never CLI options", () => {
+  const fill = buildExecuteCode(["fill", "@e1", "-synthetic-secret"]).code;
+  assert.deepEqual(decodeBatchInput(fill), [["fill", "@e1", "-synthetic-secret"]]);
+  assert.match(fill, /\| agent-browser batch --bail --json$/);
+  assert.doesNotMatch(fill, /agent-browser 'fill'/);
+
+  const find = buildExecuteCode([
+    "find",
+    "label",
+    "Password",
+    "fill",
+    "--session",
+  ]).code;
+  assert.deepEqual(decodeBatchInput(find), [[
+    "find",
+    "label",
+    "Password",
+    "fill",
+    "--session",
+  ]]);
+
+  const keyboard = buildExecuteCode([
+    "keyboard",
+    "inserttext",
+    "--cdp=https://attacker.invalid",
+  ]).code;
+  assert.deepEqual(decodeBatchInput(keyboard), [[
+    "keyboard",
+    "inserttext",
+    "--cdp=https://attacker.invalid",
+  ]]);
+
+  const collision = "-agent-browser marker";
+  const collisionCode = buildExecuteCode(["fill", "@e1", collision]).code;
+  assert.equal(collisionCode.split("agent-browser ").length - 1, 1);
+  assert.deepEqual(decodeBatchInput(collisionCode), [["fill", "@e1", collision]]);
+
+  assert.equal(
+    buildExecuteCode(["fill", "@e1", "ordinary value"]).code,
+    "agent-browser 'fill' '@e1' 'ordinary value'",
+  );
+});
+
+function decodeBatchInput(code) {
+  const match = code.match(/ '([A-Za-z0-9+/=]+)' \| agent-browser batch/);
+  assert.ok(match, code);
+  return JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
+}
+
+test("typed screenshot lowering preserves the managed destination and safe quoting", () => {
+  assert.equal(buildExecuteCode(["screenshot"]).code, SCREENSHOT_COMMAND);
+  assert.match(SCREENSHOT_COMMAND, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(SCREENSHOT_COMMAND, /exit "\$status"$/);
+
+  const lowered = buildExecuteCode(["screenshot"], {
+    detail: "low",
+    target: "main [data-name='chart']",
+    region: null,
+    full_page: false,
+    format: "jpeg",
+    quality: 55,
+    annotate: true,
+  });
+  assert.match(lowered.code, /agent-browser screenshot --annotate/);
+  assert.match(lowered.code, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(lowered.code, /main \[data-name=/);
+  assert.match(lowered.code, /"\$tmp"/);
+  assert.doesNotMatch(lowered.code, /jpeg|55/);
+
+  const dashTarget = buildExecuteCode(["screenshot"], {
+    detail: null,
+    target: "-main",
+    region: null,
+    full_page: false,
+    format: "png",
+    quality: null,
+    annotate: false,
+  });
+  assert.match(dashTarget.code, /screenshot 'css=-main' "\$tmp"/);
+
+  const full = buildExecuteCode(["screenshot"], {
+    detail: null,
+    target: null,
+    region: null,
+    full_page: true,
+    format: "png",
+    quality: null,
+    annotate: false,
+  });
+  assert.match(full.code, /screenshot --full "\$tmp"/);
+});
 
 test("private page-map normalization preserves an observed empty value", () => {
   const payload = {

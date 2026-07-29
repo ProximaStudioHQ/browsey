@@ -67,6 +67,41 @@ test("brain POSTs to <baseURL>/chat/completions with bearer auth, model, and mes
   assert.equal(body.messages[0].role, "system");
   assert.equal(body.messages[1].role, "user");
   assert.match(body.messages[1].content, /buy milk/);
+  assert.equal(body.max_tokens, 1024);
+});
+
+test("brain sends the caller's configured completion-token limit", async () => {
+  const { fetchImpl, calls } = recordingFetch(
+    fakeResponse({
+      json: { choices: [{ message: { content: '{"action":"done","summary":"ok"}' } }] },
+    }),
+  );
+  const brain = createOpenAICompatibleBrain({
+    apiKey: "sk-x",
+    model: "openai/gpt-4o",
+    maxTokens: 8192,
+    fetch: fetchImpl,
+  });
+
+  await brain(SAMPLE_STATE);
+
+  assert.equal(JSON.parse(calls[0].options.body).max_tokens, 8192);
+});
+
+test("brain rejects an invalid completion-token limit before any request", () => {
+  for (const maxTokens of [0, 1.5, 131_073]) {
+    assert.throws(
+      () => createOpenAICompatibleBrain({
+        apiKey: "sk-x",
+        model: "openai/gpt-4o",
+        maxTokens,
+        fetch: async () => {
+          throw new Error("must not request");
+        },
+      }),
+      /maxTokens/,
+    );
+  }
 });
 
 test("brain defaults its baseURL to OpenRouter", async () => {
@@ -85,6 +120,57 @@ test("brain parses choices[0].message.content into a decision", async () => {
   const brain = createOpenAICompatibleBrain({ apiKey: "sk-x", model: "openai/gpt-4o", fetch: fetchImpl });
   const decision = await brain(SAMPLE_STATE);
   assert.deepEqual(decision, { action: "done", summary: "all set" });
+});
+
+test("brain classifies a length-finished reply as truncated before parsing its JSON", async () => {
+  const { fetchImpl } = recordingFetch(
+    fakeResponse({
+      json: {
+        choices: [{
+          finish_reason: "length",
+          message: { content: '{"action":"done","summary":"truncated mid-value' },
+        }],
+      },
+    }),
+  );
+  const brain = createOpenAICompatibleBrain({
+    apiKey: "sk-x",
+    model: "openai/gpt-4o",
+    fetch: fetchImpl,
+  });
+
+  const decision = await brain(SAMPLE_STATE);
+
+  assert.equal(decision.action, "give_up");
+  assert.equal(decision.label, "brain_reply_truncated");
+  assert.match(decision.reason, /truncated/i);
+  assert.match(decision.retry_hint, /maxTokens|narrow/i);
+  assert.doesNotMatch(decision.reason, /not valid JSON/i);
+});
+
+test("brain retains invalid-JSON behavior for an untruncated malformed reply", async () => {
+  const { fetchImpl } = recordingFetch(
+    fakeResponse({
+      json: {
+        choices: [{
+          finish_reason: "stop",
+          message: { content: '{"action":"done","summary":' },
+        }],
+      },
+    }),
+  );
+  const brain = createOpenAICompatibleBrain({
+    apiKey: "sk-x",
+    model: "openai/gpt-4o",
+    fetch: fetchImpl,
+  });
+
+  const decision = await brain(SAMPLE_STATE);
+
+  assert.deepEqual(decision, {
+    action: "give_up",
+    reason: "Brain reply was not valid JSON.",
+  });
 });
 
 test("a non-2xx response throws with the status but never leaks the apiKey", async () => {

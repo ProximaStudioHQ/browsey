@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { access, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { runShell } from "../../../src/providers/local/exec.mjs";
@@ -56,4 +59,21 @@ test("runShell abort kills the process group and settles promptly", async () => 
   assert.equal(result.killed, true);
   assert.notEqual(result.exit_code, 0);
   assert.ok(Date.now() - startedAt < 1000, "aborted shell command settled promptly");
+});
+
+test("runShell gives an interrupted shell time to remove sensitive temporary files", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-shell-cleanup-"));
+  const sensitive = path.join(root, "screenshot.png");
+  const command = [
+    `tmp='${sensitive}'`,
+    'cleanup(){ rm -f "$tmp"; }',
+    "trap cleanup EXIT HUP INT TERM",
+    'printf sensitive > "$tmp"',
+    "sleep 5",
+  ].join("; ");
+
+  const result = await runShell(command, { timeout_ms: 50 });
+
+  assert.equal(result.killed, true);
+  await assert.rejects(access(sensitive), (error) => error?.code === "ENOENT");
 });

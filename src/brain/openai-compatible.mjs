@@ -5,11 +5,18 @@
 // `fetch` — no SDK, and no baked-in model (provider flexibility is the point).
 // Callers opt in via `browsey/brain`, or inject their own brain(state) function.
 
+import { LABEL } from "../core/labels.mjs";
+
 const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 const DEFAULT_MAX_TOKENS = 1024;
 const DEFAULT_TEMPERATURE = 0;
+const MAX_COMPLETION_TOKENS = 131_072;
 // Cap the error-body snippet so a large provider error page cannot flood a log.
 const ERROR_SNIPPET_LIMIT = 200;
+const TRUNCATED_REASON =
+  "Brain reply was truncated at the configured completion-token limit.";
+const TRUNCATED_RETRY_HINT =
+  "Increase maxTokens or narrow the goal, then run the prompt again.";
 
 export const SYSTEM_PROMPT = [
   "You drive a web browser one step at a time to accomplish a goal.",
@@ -50,11 +57,20 @@ export function createOpenAICompatibleBrain({
         'for example "anthropic/claude-3.5-sonnet" or "openai/gpt-4o".',
     );
   }
+  if (
+    !Number.isInteger(maxTokens) ||
+    maxTokens < 1 ||
+    maxTokens > MAX_COMPLETION_TOKENS
+  ) {
+    throw new Error(
+      `createOpenAICompatibleBrain maxTokens must be an integer from 1 to ${MAX_COMPLETION_TOKENS}.`,
+    );
+  }
 
   const doFetch = fetchImpl ?? globalThis.fetch;
   if (typeof doFetch !== "function") {
     throw new Error(
-      "createOpenAICompatibleBrain needs a fetch implementation. Node 18+ provides a global fetch, " +
+      "createOpenAICompatibleBrain needs a fetch implementation. Supported Node versions provide global fetch, " +
         "or pass { fetch }.",
     );
   }
@@ -93,8 +109,17 @@ export function createOpenAICompatibleBrain({
     }
 
     const data = await response.json();
+    const choice = data?.choices?.[0];
+    if (choice?.finish_reason === "length") {
+      return {
+        action: "give_up",
+        label: LABEL.BRAIN_REPLY_TRUNCATED,
+        reason: TRUNCATED_REASON,
+        retry_hint: TRUNCATED_RETRY_HINT,
+      };
+    }
     // Defensive: a missing/non-string content degrades to give_up in parseBrainReply.
-    return parseBrainReply(data?.choices?.[0]?.message?.content);
+    return parseBrainReply(choice?.message?.content);
   };
 }
 

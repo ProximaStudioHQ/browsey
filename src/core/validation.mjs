@@ -5,6 +5,7 @@ import {
   createUnsupportedCapabilityReceipt,
   createValidationErrorReceipt,
 } from "./receipts.mjs";
+import { normalizeScreenshotOptions } from "../screenshots/schema.mjs";
 
 export function validateStartSessionInput(input = {}, context = {}, options = {}) {
   const object = requirePlainObject("start_session", input, context);
@@ -151,11 +152,28 @@ export function validateRunCommandInput(input, context = {}, options = {}) {
   const metadata = normalizeObject(input.metadata, {}, "metadata");
   if (!metadata.ok) return invalid("run_command", metadata.message, context);
 
+  let screenshotOptions;
+  if (command.input.command[0].toLowerCase() === "screenshot") {
+    screenshotOptions = normalizeScreenshotOptions(input.screenshot);
+    if (!screenshotOptions.ok) {
+      return invalid("run_command", screenshotOptions.message, context);
+    }
+  } else if (Object.hasOwn(input, "screenshot")) {
+    return invalid(
+      "run_command",
+      "screenshot options are valid only for the screenshot command.",
+      context,
+    );
+  }
+
   return {
     ok: true,
     input: {
       session_id: sessionId.value,
       ...command.input,
+      ...(screenshotOptions?.value === null || screenshotOptions === undefined
+        ? {}
+        : { screenshot: screenshotOptions.value }),
       timeout_ms: timeout.value,
       metadata: metadata.value,
     },

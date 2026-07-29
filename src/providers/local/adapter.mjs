@@ -60,6 +60,7 @@ import {
   shapeObserverReport,
 } from "../../core/browser-observer.mjs";
 import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
+import { transformScreenshot } from "../../screenshots/transform.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
 import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
 import {
@@ -447,7 +448,7 @@ export class LocalAdapter {
       );
     }
 
-    const command = buildExecuteCode(input.command);
+    const command = buildExecuteCode(input.command, input.screenshot ?? null);
     const suppressRawEvidence = internalAction?.suppress_raw_evidence === true;
     const commandSensitiveValues = internalAction
       ? []
@@ -476,7 +477,18 @@ export class LocalAdapter {
         await this.#resetObserver(session, input.timeout_ms, context);
       }
 
-      const output = await this.#exec(session, input.command, input.timeout_ms, context, command);
+      const output = await this.#exec(
+        session,
+        input.command,
+        input.timeout_ms,
+        context,
+        command,
+        {
+          ...(internalAction?.trace_command
+            ? { trace_command: internalAction.trace_command }
+            : {}),
+        },
+      );
       let receiptOutput =
         command.evidence_kind === "screenshot"
           ? summarizeScreenshotExecuteOutput(output)
@@ -520,7 +532,12 @@ export class LocalAdapter {
           await this.#injectObserver(session, input.timeout_ms, context);
         }
       } else if (command.evidence_kind === "screenshot") {
-        const screenshot = await this.#writeScreenshotEvidence(output, session, context);
+        const screenshot = await this.#writeScreenshotEvidence(
+          output,
+          session,
+          context,
+          input.screenshot ?? null,
+        );
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
       } else {
@@ -752,7 +769,7 @@ export class LocalAdapter {
       command.code,
       timeoutMs,
       context,
-      summarizeCommandForTrace(argv),
+      execution.trace_command ?? summarizeCommandForTrace(argv),
       execution,
     );
   }
@@ -1095,17 +1112,26 @@ export class LocalAdapter {
     return { ok: result.ok, result };
   }
 
-  async #writeScreenshotEvidence(output, session, context) {
+  async #writeScreenshotEvidence(output, session, context, options = null) {
     const bytes = decodeScreenshotBytes(output.stdout);
+    const transformed = await transformScreenshot(bytes, options);
     const artifact = await writeEvidenceArtifact(context, {
       kind: "screenshot",
       name: "screenshot",
       session_id: session.session_id,
-      content_type: "image/png",
-      data: bytes,
-      metadata: { provider: providerFromContext(context), source: "agent-browser-screenshot" },
+      content_type: transformed.content_type,
+      data: transformed.data,
+      metadata: {
+        provider: providerFromContext(context),
+        source: "agent-browser-screenshot",
+        ...transformed.metadata,
+      },
     });
-    return { ...artifact, byte_length: bytes.byteLength };
+    return {
+      ...artifact,
+      byte_length: transformed.data.byteLength,
+      ...transformed.metadata,
+    };
   }
 
   // --- profile / storage_state -------------------------------------------

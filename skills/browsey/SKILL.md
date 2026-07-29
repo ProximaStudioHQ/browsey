@@ -31,6 +31,31 @@ Always stop the session in cleanup. Browsey also applies an idle and maximum
 lifetime lease as a crash backstop. See [references/driving.md](references/driving.md)
 for the complete runtime command surface.
 
+For visual inspection, request only the pixels the agent needs:
+
+```sh
+browsey screenshot <session-id> --target "main" --detail low --format jpeg --quality 60 --json
+```
+
+Detail is applied after capture and does not change the browser viewport.
+Receipts contain an opaque evidence ID; managed HTTP callers fetch image bytes
+from authenticated `GET /evidence/:id`.
+
+For one low-risk proved click repeated across a bounded rendered collection,
+use a closed Batch Plan instead of an agent loop:
+
+```sh
+browsey batch run <session-id> --input <plan.json|-> --json
+browsey batch status <ledger-id> --json
+```
+
+Each click step requires a postcondition. Reusing the same `batch_id` and
+`run_key` skips confirmed items; an uncertain post-dispatch outcome stops and
+must be reconciled rather than retried. Batch v1 is click-only, single-page,
+and bounded. Do not use it for purchases, offers, deletion, pagination, or
+other consequential workflows. Do not invent caller JavaScript, and do not
+claim that pacing or `paced_pointer` defeats bot detection.
+
 ## Compile stable read-only work into a Recipe
 
 When the same browser acquisition will run repeatedly, capture the successful
@@ -53,6 +78,8 @@ failed, redacted, incomplete, or unsupported captured operation rejects the
 whole promotion. Replay returns `repair_required` and null output on declared
 page drift; do fresh discovery and validate a new version before activation.
 Do not treat a candidate as active merely because compilation succeeded.
+Recipe schema v2 adds explicit current-state entry guards; v1 stays valid.
+There is no automatic capture-to-Batch-Plan promotion.
 
 ## Prerequisite
 

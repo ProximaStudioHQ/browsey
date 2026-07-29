@@ -141,6 +141,11 @@ test("public evidence output projects evidence refs to the provider-neutral clos
         content_type: "application/json",
         ref: "opaque://evd_safe",
       },
+      {
+        kind: "screenshot",
+        evidence_id: "evd_idonly",
+        content_type: "image/png",
+      },
     ],
     evidence: {
       local: {
@@ -148,6 +153,12 @@ test("public evidence output projects evidence refs to the provider-neutral clos
         evidence_id: "evd_nested",
         trace_id: "trc_fixture",
         content_type: null,
+        byte_length: 345,
+        width: 640,
+        height: 360,
+        format: "jpeg",
+        detail: "low",
+        annotated: true,
         ref: { kind: "file", path: "/private/nested.png" },
       },
       provider: {
@@ -163,7 +174,7 @@ test("public evidence output projects evidence refs to the provider-neutral clos
       trace_id: "trc_fixture",
       kind: "screenshot",
       content_type: "image/png",
-      ref: null,
+      ref: "evidence:evd_fixture",
     },
     {
       evidence_id: "evd_safe",
@@ -172,6 +183,12 @@ test("public evidence output projects evidence refs to the provider-neutral clos
       content_type: "application/json",
       ref: "opaque://evd_safe",
     },
+    {
+      evidence_id: "evd_idonly",
+      kind: "screenshot",
+      content_type: "image/png",
+      ref: "evidence:evd_idonly",
+    },
   ]);
   assert.deepEqual(output.evidence, {
     local: {
@@ -179,7 +196,13 @@ test("public evidence output projects evidence refs to the provider-neutral clos
       trace_id: "trc_fixture",
       kind: "screenshot",
       content_type: null,
-      ref: null,
+      byte_length: 345,
+      width: 640,
+      height: 360,
+      format: "jpeg",
+      detail: "low",
+      annotated: true,
+      ref: "evidence:evd_nested",
     },
   });
   assert.doesNotMatch(JSON.stringify(output), /private|provider|cdp/i);

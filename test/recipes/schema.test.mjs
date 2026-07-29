@@ -223,7 +223,7 @@ test("hostile objects fail without invoking accessors or accepting cycles/protot
 });
 
 test("assertValidRecipe throws a bounded TypeError with structured errors", () => {
-  const invalid = recipe({ schema_version: 2 });
+  const invalid = recipe({ schema_version: 3 });
   invalid.digest = computeRecipeDigest(invalid);
 
   assert.throws(
@@ -233,6 +233,47 @@ test("assertValidRecipe throws a bounded TypeError with structured errors", () =
       Array.isArray(error.errors) &&
       error.errors[0].path.startsWith("$")
     ),
+  );
+});
+
+test("Recipe v2 adds only bounded current-state entry guards while v1 stays immutable", () => {
+  const guard = {
+    id: "authenticated",
+    proof: { kind: "text_visible", text: "My Closet" },
+    failure_label: "auth_required",
+  };
+  const guarded = recipe({
+    schema_version: 2,
+    entry_guards: [guard],
+  });
+
+  assert.equal(validateRecipe(guarded).ok, true);
+
+  const v1WithGuard = recipe({ entry_guards: [guard] });
+  assert.ok(
+    validateRecipe(v1WithGuard).errors.some((error) => error.code === "unknown_field"),
+  );
+
+  const changeRelative = recipe({
+    schema_version: 2,
+    entry_guards: [{
+      ...guard,
+      proof: { kind: "page_changed" },
+    }],
+  });
+  assert.ok(
+    validateRecipe(changeRelative).errors.some((error) => error.code === "invalid_guard"),
+  );
+
+  const inventedMeaning = recipe({
+    schema_version: 2,
+    entry_guards: [{
+      ...guard,
+      failure_label: "logged_out",
+    }],
+  });
+  assert.ok(
+    validateRecipe(inventedMeaning).errors.some((error) => error.code === "invalid_guard"),
   );
 });
 
@@ -330,4 +371,16 @@ test("validatePromotionInput closes extraction declarations and output contracts
   });
   assert.equal(legacyBinding.ok, false);
   assert.ok(legacyBinding.errors.some((error) => error.code === "unknown_field"));
+
+  const guarded = validatePromotionInput({
+    recipe_id: "golf",
+    entry_guards: [{
+      id: "authenticated",
+      proof: { kind: "text_visible", text: "My Closet" },
+      failure_label: "auth_required",
+    }],
+    extractions: [],
+    output_contract: recipe().output_contract,
+  });
+  assert.equal(guarded.ok, true);
 });

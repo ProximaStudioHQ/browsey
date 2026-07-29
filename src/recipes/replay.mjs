@@ -1,5 +1,9 @@
 import { createRecipeRunId, createTraceId } from "../core/ids.mjs";
 import { sanitizePublicEvidenceRef } from "../core/evidence.mjs";
+import {
+  ENTRY_GUARD_INSPECTOR,
+  evaluateEntryGuards,
+} from "../batches/guards.mjs";
 import { extractPageMap } from "./extract.mjs";
 import {
   assertValidRecipe,
@@ -120,6 +124,77 @@ export async function replayRecipe({
     sessionId = ownedSessionId(start);
     if (start?.ok !== true || !sessionId) {
       terminal = fromOperationFailure(start, null, -1, false);
+    }
+
+    if (terminal === null && normalizedRecipe.entry_guards?.length > 0) {
+      let guardTraceId = traceId;
+      const directInspector = client?.[ENTRY_GUARD_INSPECTOR];
+      const guarded = await evaluateEntryGuards({
+        guards: normalizedRecipe.entry_guards,
+        ...(typeof directInspector === "function"
+          ? {
+              inspect: (guards) => directInspector.call(
+                client,
+                { session_id: sessionId, guards },
+                callContext,
+              ),
+            }
+          : {}),
+        observe: async () => {
+          const receipt = await client.page_map(
+            {
+              session_id: sessionId,
+              include_bounds: true,
+              include_selectors: true,
+              max_elements: 200,
+            },
+            callContext,
+          );
+          collectEvidence(evidenceRefs, receipt);
+          guardTraceId = receipt?.trace_id ?? traceId;
+          if (receipt?.ok !== true) return receipt;
+          return {
+            ok: true,
+            state: guardStateFromPageMap(receipt.page_map),
+          };
+        },
+      });
+      proofs.push(...guarded.proofs.map((proof) => ({
+        node_id: proof.guard_id,
+        kind: "entry_guard",
+        ok: proof.ok,
+        trace_id: guardTraceId,
+        details: { proof_kind: proof.kind },
+      })));
+      if (!guarded.ok) {
+        const humanRequired = guarded.human_required === true;
+        terminal = {
+          ok: false,
+          status: humanRequired
+            ? "failed"
+            : guarded.label === "page_drifted" ? "repair_required" : "failed",
+          output: null,
+          failure: {
+            node_id: guarded.guard_id,
+            node_index: -1,
+            label: guarded.label,
+            message: guarded.guard_id
+              ? "The Recipe entry guard did not match the current browser state."
+              : "Browsey could not observe the browser state required by the Recipe entry guards.",
+            retry_hint: humanRequired
+              ? "Restore the required browser session state before replaying."
+              : guarded.label === "page_drifted"
+                ? "Inspect the page and deliberately version the Recipe guard if the entry state changed."
+                : "Retry only after checking the normalized failure label.",
+            details: guarded.guard_id === null
+              ? null
+              : { guard_id: guarded.guard_id },
+          },
+          challenge: null,
+          human_required: humanRequired,
+        };
+        await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+      }
     }
 
     for (let index = 0; terminal === null && index < normalizedRecipe.nodes.length; index += 1) {
@@ -556,6 +631,26 @@ function cleanupRecovery(sessionId) {
   return /^bsn_[A-Za-z0-9_-]{1,128}$/.test(sessionId)
     ? { operation: "stop_session", session_id: sessionId }
     : null;
+}
+
+function guardStateFromPageMap(pageMap) {
+  const source = pageMap && Object.getPrototypeOf(pageMap) === Object.prototype
+    ? pageMap
+    : {};
+  const elements = Array.isArray(source.elements) ? source.elements : [];
+  return {
+    url: typeof source.url === "string" ? source.url : null,
+    url_observed: typeof source.url === "string",
+    text: typeof source.text === "string" ? source.text : "",
+    text_observed: typeof source.text === "string",
+    text_truncated: source.text_truncated === true,
+    content: Array.isArray(source.content) ? source.content : [],
+    content_complete: source.content_complete === true,
+    elements,
+    enumeration_complete:
+      source.truncated === false &&
+      elements.length === source.element_count,
+  };
 }
 
 function asDate(value) {

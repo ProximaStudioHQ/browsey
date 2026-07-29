@@ -163,11 +163,15 @@ test("derives the prompt_loop capability without flipping native prompt flags", 
   }));
   assert.equal(withoutPromptLoop.prompt_loop, false);
   assert.deepEqual(withoutPromptLoop.action_transaction.actions, []);
+  assert.equal(withoutPromptLoop.batch_execution.supported, false);
 });
 
 test("derives an honest action transaction capability without mutating provider facts", () => {
   const capabilities = Object.freeze(nativeCapabilities({ provider: "local" }));
-  const derived = deriveCapabilities(capabilities, { action_observer: true });
+  const derived = deriveCapabilities(capabilities, {
+    action_observer: true,
+    batch_helpers: true,
+  });
 
   assert.deepEqual(derived.action_transaction, {
     schema_version: 1,
@@ -181,6 +185,16 @@ test("derives an honest action transaction capability without mutating provider 
     },
   });
   assert.equal("action_transaction" in capabilities, false);
+  assert.equal("batch_execution" in capabilities, false);
+  assert.deepEqual(derived.batch_execution, {
+    schema_version: 1,
+    source: "derived",
+    supported: true,
+    actions: ["click"],
+    click_strategies: ["direct", "paced_pointer"],
+    durable_ledger: true,
+    max_items: 100,
+  });
 
   assert.deepEqual(
     deriveCapabilities(nativeCapabilities(), { action_observer: false })

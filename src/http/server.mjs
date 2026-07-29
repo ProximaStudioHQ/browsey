@@ -13,12 +13,16 @@
 //   GET    /sessions/:id               -> one tracked lifecycle snapshot
 //   POST   /sessions                   -> start_session (body is the input)
 //   POST   /sessions/:id/command       -> run_command  (body { command:[...] })
+//   POST   /sessions/:id/screenshot    -> typed screenshot capture
 //   POST   /sessions/:id/action        -> run_action   (body { action, postcondition? })
 //   POST   /sessions/:id/page_map      -> page_map
+//   POST   /sessions/:id/batches       -> run_batch    (body { plan, timeout_ms? })
 //   POST   /sessions/:id/prompt        -> run_prompt   (body { goal, max_steps? };
 //                                          the server's configured brain is passed
 //                                          via the call context)
 //   DELETE /sessions/:id               -> stop_session
+//   GET    /batches/:id                -> batch_status
+//   GET    /evidence/:id               -> authenticated binary evidence
 // When `recipeService` is injected, authenticated `/captures` and `/recipes`
 // routes mirror its capture, promotion, lifecycle, validation, and replay nouns.
 // The path `:id` becomes `session_id` on the input.
@@ -38,6 +42,10 @@ import { readFileSync } from "node:fs";
 
 import { validateCaptureId } from "../capture/schema.mjs";
 import { createFileCaptureStore } from "../capture/store.mjs";
+import {
+  createFileArtifactStore,
+  readEvidenceArtifact,
+} from "../core/artifacts.mjs";
 import { sanitizePublicEvidenceOutput } from "../core/evidence.mjs";
 import { createRecipeService } from "../recipes/service.mjs";
 import { createFileRecipeStore } from "../recipes/store.mjs";
@@ -55,6 +63,7 @@ export function createHttpServer({
   recipes = false,
   apiKey,
   brain,
+  artifactStore,
   insecure = false,
   log,
   idleLeaseMs,
@@ -80,6 +89,7 @@ export function createHttpServer({
   // Auth is enforced whenever a key exists. It is skipped only in the explicit
   // keyless-insecure mode, where there is nothing to compare against.
   const requireAuth = Boolean(apiKey);
+  const activeArtifactStore = artifactStore ?? createFileArtifactStore();
   const activeRecipeService = recipeService ?? (recipes
     ? createRecipeService({
         client,
@@ -119,6 +129,7 @@ export function createHttpServer({
         requireAuth,
         logLine,
         lifecycle,
+        artifactStore: activeArtifactStore,
         signal,
         health,
       }), { signal: caller.signal }).catch((error) => {
@@ -177,6 +188,7 @@ async function handleRequest({
   requireAuth,
   logLine,
   lifecycle,
+  artifactStore,
   signal,
   health,
 }) {
@@ -212,19 +224,24 @@ async function handleRequest({
     if (!params) continue;
     pathMatched = true;
     if (route.method !== method) continue;
-    const { status, body } = await route.handler({
+    const result = await route.handler({
       req,
       params,
       client,
       recipeService,
       brain,
       lifecycle,
+      artifactStore,
       signal,
       health,
       captureId: capture.captureId,
     });
-    sendJson(res, status, body);
-    finish(status);
+    if (result.binary) {
+      sendBinary(res, result.status, result.binary);
+    } else {
+      sendJson(res, result.status, result.body);
+    }
+    finish(result.status);
     return;
   }
 
@@ -246,10 +263,14 @@ const ROUTES = [
   { method: "GET", segments: ["sessions", ":id"], handler: handleSessionStatus },
   { method: "POST", segments: ["sessions"], handler: handleStartSession },
   { method: "POST", segments: ["sessions", ":id", "command"], handler: handleCommand },
+  { method: "POST", segments: ["sessions", ":id", "screenshot"], handler: handleScreenshot },
   { method: "POST", segments: ["sessions", ":id", "action"], handler: handleAction },
   { method: "POST", segments: ["sessions", ":id", "page_map"], handler: handlePageMap },
+  { method: "POST", segments: ["sessions", ":id", "batches"], handler: handleBatch },
   { method: "POST", segments: ["sessions", ":id", "prompt"], handler: handlePrompt },
   { method: "DELETE", segments: ["sessions", ":id"], handler: handleStopSession },
+  { method: "GET", segments: ["batches", ":id"], handler: handleBatchStatus },
+  { method: "GET", segments: ["evidence", ":id"], handler: handleEvidence },
 ];
 
 const RECIPE_ROUTES = [
@@ -317,15 +338,33 @@ async function handleSessionStatus({ params, lifecycle }) {
   return { status: 200, body: status };
 }
 
-async function handleStartSession({ req, client, lifecycle, signal, captureId }) {
+async function handleStartSession({
+  req,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
-  const receipt = await client.start_session(parsed.value, browserContext(signal, captureId));
+  const receipt = await client.start_session(
+    parsed.value,
+    browserContext(signal, captureId, {}, artifactStore),
+  );
   await lifecycle.trackStartedSession(receipt);
   return { status: 200, body: receipt };
 }
 
-async function handleCommand({ req, params, client, lifecycle, signal, captureId }) {
+async function handleCommand({
+  req,
+  params,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
@@ -333,12 +372,41 @@ async function handleCommand({ req, params, client, lifecycle, signal, captureId
     body: await lifecycle.runSessionOperation(params.id, () =>
       client.run_command(
         { ...parsed.value, session_id: params.id },
-        browserContext(signal, captureId),
+        browserContext(signal, captureId, {}, artifactStore),
       )),
   };
 }
 
-async function handleAction({ req, params, client, lifecycle, signal, captureId }) {
+async function handleScreenshot({
+  req,
+  params,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return {
+    status: 200,
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.screenshot(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId, {}, artifactStore),
+      )),
+  };
+}
+
+async function handleAction({
+  req,
+  params,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
@@ -346,12 +414,20 @@ async function handleAction({ req, params, client, lifecycle, signal, captureId 
     body: await lifecycle.runSessionOperation(params.id, () =>
       client.run_action(
         { ...parsed.value, session_id: params.id },
-        browserContext(signal, captureId),
+        browserContext(signal, captureId, {}, artifactStore),
       )),
   };
 }
 
-async function handlePageMap({ req, params, client, lifecycle, signal, captureId }) {
+async function handlePageMap({
+  req,
+  params,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   return {
@@ -359,12 +435,52 @@ async function handlePageMap({ req, params, client, lifecycle, signal, captureId
     body: await lifecycle.runSessionOperation(params.id, () =>
       client.page_map(
         { ...parsed.value, session_id: params.id },
-        browserContext(signal, captureId),
+        browserContext(signal, captureId, {}, artifactStore),
       )),
   };
 }
 
-async function handlePrompt({ req, params, client, brain, lifecycle, signal, captureId }) {
+async function handleBatch({
+  req,
+  params,
+  client,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return {
+    status: 200,
+    body: await lifecycle.runSessionOperation(params.id, () =>
+      client.run_batch(
+        { ...parsed.value, session_id: params.id },
+        browserContext(signal, captureId, {}, artifactStore),
+      )),
+  };
+}
+
+async function handleBatchStatus({ params, client, signal, artifactStore }) {
+  return {
+    status: 200,
+    body: await client.batch_status(
+      { ledger_id: params.id },
+      browserContext(signal, null, {}, artifactStore),
+    ),
+  };
+}
+
+async function handlePrompt({
+  req,
+  params,
+  client,
+  brain,
+  lifecycle,
+  signal,
+  captureId,
+  artifactStore,
+}) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
   // The server's configured brain is injected via the call context; run_prompt
@@ -374,18 +490,45 @@ async function handlePrompt({ req, params, client, brain, lifecycle, signal, cap
     body: await lifecycle.runSessionOperation(params.id, () =>
       client.run_prompt(
         { ...parsed.value, session_id: params.id },
-        browserContext(signal, captureId, { brain }),
+        browserContext(signal, captureId, { brain }, artifactStore),
       )),
   };
 }
 
-async function handleStopSession({ params, lifecycle, captureId }) {
+async function handleStopSession({ params, lifecycle, captureId, artifactStore }) {
   return {
     status: 200,
     body: await lifecycle.stopSession(params.id, {
-      context: browserContext(undefined, captureId),
+      context: browserContext(undefined, captureId, {}, artifactStore),
     }),
   };
+}
+
+async function handleEvidence({ params, artifactStore }) {
+  try {
+    const artifact = await readEvidenceArtifact(
+      { artifact_store: artifactStore },
+      params.id,
+    );
+    const data = artifact?.data;
+    if (
+      !artifact ||
+      !(data instanceof Uint8Array) ||
+      !["image/png", "image/jpeg"].includes(artifact.content_type) ||
+      data.byteLength > MAX_BINARY_EVIDENCE_BYTES
+    ) {
+      return evidenceNotFound();
+    }
+    return {
+      status: 200,
+      binary: {
+        data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+        content_type: artifact.content_type,
+      },
+    };
+  } catch {
+    return evidenceNotFound();
+  }
 }
 
 async function handleStartCapture({ req, recipeService }) {
@@ -671,9 +814,10 @@ function readCaptureHeader(req) {
   }
 }
 
-function browserContext(signal, captureId, extra = {}) {
+function browserContext(signal, captureId, extra = {}, artifactStore) {
   return {
     ...extra,
+    ...(artifactStore === undefined ? {} : { artifact_store: artifactStore }),
     ...(signal === undefined ? {} : { signal }),
     ...(captureId === null || captureId === undefined
       ? {}
@@ -735,6 +879,7 @@ async function parseJsonBody(req) {
 // body that streams past the cap is rejected mid-stream. Either way we stop
 // buffering (memory stays bounded) and drain the rest so the socket can close.
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_BINARY_EVIDENCE_BYTES = 20 * 1024 * 1024;
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -777,8 +922,26 @@ function sendJson(res, status, body) {
   res.end(payload);
 }
 
+function sendBinary(res, status, binary) {
+  const data = Buffer.from(binary.data);
+  res.writeHead(status, {
+    "content-type": binary.content_type,
+    "content-length": String(data.byteLength),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(data);
+}
+
 function errorBody(code, message) {
   return { ok: false, error: { code, message } };
+}
+
+function evidenceNotFound() {
+  return {
+    status: 404,
+    body: errorBody("not_found", "Evidence was not found."),
+  };
 }
 
 // --- routing helpers -------------------------------------------------------

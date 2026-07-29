@@ -3,6 +3,7 @@ import http from "node:http";
 import test from "node:test";
 
 import { createBrowsey } from "../../src/browsey.mjs";
+import { writeEvidenceArtifact } from "../../src/core/evidence.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
 import { createHttpServer, drainHttpServer } from "../../src/http/server.mjs";
 
@@ -40,6 +41,23 @@ function createFakeClient(overrides = {}) {
         current_url: "https://example.test/after",
       };
     },
+    async screenshot(input, ctx) {
+      calls.push({ op: "screenshot", input, ctx });
+      return {
+        ok: true,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        label: "task_succeeded",
+        evidence: {
+          screenshot: {
+            evidence_id: "evd_httpfixture",
+            kind: "screenshot",
+            content_type: "image/jpeg",
+          },
+        },
+      };
+    },
     async run_action(input, ctx) {
       calls.push({ op: "run_action", input, ctx });
       return {
@@ -75,6 +93,31 @@ function createFakeClient(overrides = {}) {
         steps: [],
       };
     },
+    async run_batch(input, ctx) {
+      calls.push({ op: "run_batch", input, ctx });
+      return {
+        ok: true,
+        operation: "run_batch",
+        provider: "fake",
+        session_id: input.session_id,
+        ledger_id: "bld_0123456789abcdef0123456789abcdef",
+        label: "task_succeeded",
+        summary: { total: 1, confirmed: 1, uncertain: 0 },
+      };
+    },
+    async batch_status(input, ctx) {
+      calls.push({ op: "batch_status", input, ctx });
+      return {
+        ok: true,
+        operation: "batch_status",
+        provider: "fake",
+        label: "task_succeeded",
+        ledger: {
+          ledger_id: input.ledger_id,
+          items: [],
+        },
+      };
+    },
     async stop_session(input, ctx) {
       calls.push({ op: "stop_session", input, ctx });
       return { ok: true, operation: "stop_session", provider: "fake", session_id: input.session_id };
@@ -107,14 +150,15 @@ function request(server, { method = "GET", path = "/", headers = {}, body } = {}
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
+        const raw = Buffer.concat(chunks);
+        const text = raw.toString("utf8");
         let json = null;
         try {
           json = text ? JSON.parse(text) : null;
         } catch {
           json = null;
         }
-        resolve({ status: res.statusCode, text, json });
+        resolve({ status: res.statusCode, headers: res.headers, raw, text, json });
       });
     });
     req.on("error", reject);
@@ -296,6 +340,238 @@ test("start_session -> command -> stop happy path (path :id becomes session_id)"
     assert.equal(cmdCall.input.session_id, sid);
     const stopCall = client.calls.find((c) => c.op === "stop_session");
     assert.equal(stopCall.input.session_id, sid);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("POST /sessions/:id/screenshot maps typed options to the SDK", async () => {
+  const client = createFakeClient();
+  const artifacts = {
+    async readEvidenceArtifact() {
+      return null;
+    },
+  };
+  const server = await listen(createHttpServer({
+    client,
+    artifactStore: artifacts,
+    apiKey: API_KEY,
+    log: () => {},
+  }));
+  try {
+    await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {},
+    });
+    const response = await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/screenshot",
+      headers: auth(),
+      body: {
+        detail: "low",
+        format: "jpeg",
+        quality: 55,
+        annotate: true,
+      },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.json.evidence.screenshot.ref, "evidence:evd_httpfixture");
+    const call = client.calls.find(({ op }) => op === "screenshot");
+    assert.deepEqual(call.input, {
+      session_id: "bsn_fake",
+      detail: "low",
+      format: "jpeg",
+      quality: 55,
+      annotate: true,
+    });
+    assert.equal(call.ctx.artifact_store, artifacts);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("batch HTTP routes map path IDs to the SDK and preserve domain receipts", async () => {
+  const client = createFakeClient();
+  const artifacts = {
+    async readEvidenceArtifact() {
+      return null;
+    },
+  };
+  const server = await listen(createHttpServer({
+    client,
+    artifactStore: artifacts,
+    apiKey: API_KEY,
+    log: () => {},
+  }));
+  const ledgerId = "bld_0123456789abcdef0123456789abcdef";
+  try {
+    await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {},
+    });
+    const run = await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/batches",
+      headers: auth(),
+      body: {
+        session_id: "bsn_body_is_ignored",
+        plan: { schema_version: 1 },
+        timeout_ms: 30_000,
+      },
+    });
+    const status = await request(server, {
+      method: "GET",
+      path: `/batches/${ledgerId}`,
+      headers: auth(),
+    });
+
+    assert.equal(run.status, 200);
+    assert.equal(run.json.operation, "run_batch");
+    assert.equal(status.status, 200);
+    assert.equal(status.json.operation, "batch_status");
+    const runCall = client.calls.find(({ op }) => op === "run_batch");
+    assert.deepEqual(runCall.input, {
+      session_id: "bsn_fake",
+      plan: { schema_version: 1 },
+      timeout_ms: 30_000,
+    });
+    assert.equal(runCall.ctx.artifact_store, artifacts);
+    const statusCall = client.calls.find(({ op }) => op === "batch_status");
+    assert.deepEqual(statusCall.input, { ledger_id: ledgerId });
+    assert.equal(statusCall.ctx.artifact_store, artifacts);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("GET /evidence/:id serves only authenticated bounded image bytes", async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const oversizedImage = new Uint8Array(20 * 1024 * 1024 + 1);
+  const artifacts = {
+    async readEvidenceArtifact(id) {
+      if (id === "evd_oversized") {
+        return {
+          evidence_id: id,
+          content_type: "image/png",
+          data: oversizedImage,
+        };
+      }
+      if (id !== "evd_httpfixture") return null;
+      return {
+        evidence_id: id,
+        content_type: "image/jpeg",
+        data: image,
+      };
+    },
+  };
+  const server = await listen(createHttpServer({
+    client: createFakeClient(),
+    artifactStore: artifacts,
+    apiKey: API_KEY,
+    log: () => {},
+  }));
+  try {
+    const unauthorized = await request(server, {
+      path: "/evidence/evd_httpfixture",
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const response = await request(server, {
+      path: "/evidence/evd_httpfixture",
+      headers: auth(),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.raw, image);
+    assert.equal(response.headers["content-type"], "image/jpeg");
+    assert.equal(response.headers["content-length"], String(image.byteLength));
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(response.headers["x-content-type-options"], "nosniff");
+
+    for (const id of ["evd_missing", "evd_oversized", "..%2Fsecret"]) {
+      const missing = await request(server, {
+        path: `/evidence/${id}`,
+        headers: auth(),
+      });
+      assert.equal(missing.status, 404);
+      assert.equal(missing.json.error.code, "not_found");
+      assert.equal(missing.json.error.message, "Evidence was not found.");
+    }
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("screenshot evidence written during an HTTP call is retrievable by its opaque ID", async () => {
+  const records = new Map();
+  const artifacts = {
+    async writeEvidenceArtifact(artifact) {
+      records.set(artifact.evidence_id, artifact);
+      return { kind: "memory", evidence_id: artifact.evidence_id };
+    },
+    async readEvidenceArtifact(id) {
+      const artifact = records.get(id);
+      return artifact
+        ? {
+            evidence_id: id,
+            content_type: artifact.content_type,
+            data: artifact.data,
+          }
+        : null;
+    },
+  };
+  const client = createFakeClient({
+    async screenshot(input, ctx) {
+      this.calls.push({ op: "screenshot", input, ctx });
+      const evidence = await writeEvidenceArtifact(ctx, {
+        evidence_id: "evd_roundtrip",
+        kind: "screenshot",
+        name: "screenshot",
+        session_id: input.session_id,
+        content_type: "image/png",
+        data: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      });
+      return {
+        ok: true,
+        operation: "run_command",
+        provider: "fake",
+        session_id: input.session_id,
+        evidence: { screenshot: evidence },
+      };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    artifactStore: artifacts,
+    apiKey: API_KEY,
+    log: () => {},
+  }));
+  try {
+    await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {},
+    });
+    const shot = await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_fake/screenshot",
+      headers: auth(),
+      body: {},
+    });
+    assert.equal(shot.status, 200);
+    assert.equal(shot.json.evidence.screenshot.ref, "evidence:evd_roundtrip");
+
+    const image = await request(server, {
+      path: "/evidence/evd_roundtrip",
+      headers: auth(),
+    });
+    assert.equal(image.status, 200);
+    assert.deepEqual(image.raw, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   } finally {
     await closeServer(server);
   }

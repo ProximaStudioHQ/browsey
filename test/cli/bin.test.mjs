@@ -24,6 +24,10 @@ test("package bin resolves npm's node_modules/.bin symlink", async () => {
     assert.match(stdout, /browsey session start/);
     assert.match(stdout, /browsey page/);
     assert.match(stdout, /browsey action/);
+    assert.match(
+      stdout,
+      /browsey batch run <session-id> --input <plan\.json\|json\|-> \[--json\]/,
+    );
     assert.match(stdout, /browsey capture/);
     assert.match(stdout, /browsey recipe/);
 
