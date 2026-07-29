@@ -7,7 +7,21 @@
   "include-v-in-tag": true,
   "packages": {
     ".": {
-      "changelog-path": "CHANGELOG.md"
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "README.md"
+        },
+        {
+          "type": "generic",
+          "path": "AGENTS-SETUP.md"
+        },
+        {
+          "type": "generic",
+          "path": "examples/github-actions-verify.yml"
+        }
+      ]
     }
   }
 }

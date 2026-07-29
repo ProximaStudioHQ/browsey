@@ -7,12 +7,14 @@ a small suite library checked into this repo.
 
 ## 1. Install
 
+<!-- x-release-please-start-version -->
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.2.0
+npm install github:yusuf-jkhan1/browsey#v1.3.0
 npx agent-browser install
 npx browsey doctor
 npx browsey self-test
 ```
+<!-- x-release-please-end -->
 
 Browsey ships its exact `agent-browser` dependency; do not install a separate
 global copy. `doctor` checks the installation and launches an isolated browser.
@@ -31,7 +33,8 @@ runtime and provide its URL.
 
 ## 3. Set up auth, if the app needs it
 
-Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.2.0/skills/browsey/references/auth.md)
+<!-- x-release-please-start-version -->
+Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.3.0/skills/browsey/references/auth.md)
 (also shipped at `node_modules/browsey/skills/browsey/references/auth.md`
 after step 1) for the general principle: figure out the login path for this
 app's auth provider ONCE, then compile it into a reusable artifact — either a
@@ -39,6 +42,7 @@ suite prologue (login-in-suite) or a stored session (capture-and-reseed /
 mint-and-inject). You may need one exchange with the human to get a test
 credential or a dev-instance URL; after that, every future verification run
 reuses what you worked out for free.
+<!-- x-release-please-end -->
 
 Skip this step for apps with no auth.
 
@@ -80,11 +84,13 @@ changing anything, then fix and re-run.
 
 The same suites double as a CI gate — no rewrite. A copy-paste starting point
 for GitHub Actions lives at
-[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.2.0/examples/github-actions-verify.yml):
+<!-- x-release-please-start-version -->
+[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.3.0/examples/github-actions-verify.yml):
 it installs Browsey + headless Chrome, starts your app, and runs
 `browsey verify` so the exit code gates the build. Credentials flow from GitHub
 Actions secrets → env → `${VAR}` in the suite (a missing secret fails the run
 loudly instead of logging in blank).
+<!-- x-release-please-end -->
 
 ## Notes worth knowing up front
 
@@ -103,5 +109,7 @@ loudly instead of logging in blank).
   takes longer, chain multiple `wait-for-*` steps instead of one long wait.
 
 For the full suite schema, assertion vocabulary, and CLI flags, see
-[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.2.0/skills/browsey/SKILL.md)
-and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.2.0/README.md).
+<!-- x-release-please-start-version -->
+[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.3.0/skills/browsey/SKILL.md)
+and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.3.0/README.md).
+<!-- x-release-please-end -->
