@@ -2,17 +2,18 @@
 
 You are an agent setting up **Browsey** (real-browser frontend verification)
 for the project you're currently in. Follow these steps in order. By the end,
-`browsey verify` should be a routine part of the frontend edit loop, backed by
-a small suite library checked into this repo.
+`npm run --silent browsey -- verify` should be a routine part of the frontend
+edit loop, backed by a small suite library checked into this repo.
 
 ## 1. Install
 
 <!-- x-release-please-start-version -->
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.3.1
+npm install --save-dev github:yusuf-jkhan1/browsey#v1.3.1
+npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
 npx agent-browser install
-npx browsey doctor
-npx browsey self-test
+npm run --silent browsey -- doctor
+npm run --silent browsey -- self-test
 ```
 <!-- x-release-please-end -->
 
@@ -20,6 +21,14 @@ Browsey ships its exact `agent-browser` dependency; do not install a separate
 global copy. `doctor` checks the installation and launches an isolated browser.
 `self-test` then proves the persistent session, page map, typed action,
 screenshot evidence, and cleanup path. Fix either failure before continuing.
+
+After steps 4 and 5, commit `package.json`, `package-lock.json`, `verify/`, and
+the project-local agent/skill instructions created by this setup. Do not commit
+`node_modules`, credentials, browser profiles, or Browsey runtime artifacts. A
+new git worktree contains only committed files: run `npm ci`, then
+`npm run --silent browsey -- doctor`. Do not substitute `npx browsey`; when the
+local dependency is absent, npm can fetch an unrelated public package with
+that name.
 
 ## 2. Learn the app
 
@@ -54,7 +63,7 @@ using the session from step 3), and assert `no_console_errors` and
 `no_failed_requests`. Run it:
 
 ```sh
-npx browsey verify verify/smoke.suite.json
+npm run --silent browsey -- verify verify/smoke.suite.json
 ```
 
 Iterate on the suite until it's green. A red run prints the failing
@@ -64,7 +73,8 @@ changing anything, then fix and re-run.
 ## 5. Bake it into the loop
 
 - Add a short line to this project's `CLAUDE.md`/`AGENTS.md`: after changing
-  frontend code, run `browsey verify <suite>` before claiming the work done.
+  frontend code, run `npm run --silent browsey -- verify <suite>` before
+  claiming the work done.
 - Install the shipped `browsey` skill as a project-local skill. For Claude Code:
 
   ```sh
@@ -87,9 +97,9 @@ for GitHub Actions lives at
 <!-- x-release-please-start-version -->
 [`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.3.1/examples/github-actions-verify.yml):
 it installs Browsey + headless Chrome, starts your app, and runs
-`browsey verify` so the exit code gates the build. Credentials flow from GitHub
-Actions secrets → env → `${VAR}` in the suite (a missing secret fails the run
-loudly instead of logging in blank).
+the local Browsey npm script so the exit code gates the build. Credentials flow
+from GitHub Actions secrets → env → `${VAR}` in the suite (a missing secret
+fails the run loudly instead of logging in blank).
 <!-- x-release-please-end -->
 
 ## Notes worth knowing up front

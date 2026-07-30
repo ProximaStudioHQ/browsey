@@ -31,14 +31,24 @@ browser-control CLI is installed as a package dependency; no global
 
 <!-- x-release-please-start-version -->
 ```sh
-npm install github:yusuf-jkhan1/browsey#v1.3.1
+npm install --save-dev github:yusuf-jkhan1/browsey#v1.3.1
+npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
 npx agent-browser install
-npx browsey doctor
+npm run --silent browsey -- doctor
 ```
 <!-- x-release-please-end -->
 
 Release tags are immutable. For a later build, replace it with another release tag
 or an exact commit SHA; do not install a floating branch in an agent runtime.
+
+Commit the resulting `package.json` and `package-lock.json` together with the
+project's `verify/` suites and relevant agent instructions. Do not commit
+`node_modules`, credentials, browser profiles, or Browsey runtime artifacts.
+A fresh git worktree receives only committed files, so run `npm ci` in that
+worktree and then `npm run --silent browsey -- doctor`. The local npm script
+names the installed package exactly and fails when Browsey is absent;
+`npx browsey` can instead download an unrelated public package with the same
+name.
 
 The local provider needs a Chromium/Chrome runtime. The usual install is:
 
@@ -62,27 +72,31 @@ dependencies, and the Browsey skill into the available Claude/Codex catalogs.
 
 ## Usage
 
+The examples below use the project-local dependency installed above. If you
+used `npm run install-local` for a shared agent environment, the shorter bare
+`browsey` command is also available.
+
 First prove the complete local path:
 
 ```sh
-browsey doctor
-browsey self-test
+npm run --silent browsey -- doctor
+npm run --silent browsey -- self-test
 ```
 
 Then use a persistent browser session:
 
 ```sh
-browsey session start https://example.com --json
-browsey page <session-id> --json
-browsey screenshot <session-id> --json
-browsey session status <session-id> --json
-browsey session stop <session-id> --json
+npm run --silent browsey -- session start https://example.com --json
+npm run --silent browsey -- page <session-id> --json
+npm run --silent browsey -- screenshot <session-id> --json
+npm run --silent browsey -- session status <session-id> --json
+npm run --silent browsey -- session stop <session-id> --json
 ```
 
 For a known long-running workflow, opt that session into longer bounded leases:
 
 ```sh
-browsey session start https://example.com \
+npm run --silent browsey -- session start https://example.com \
   --idle-lease-ms 900000 \
   --hard-lease-ms 3600000 \
   --json
@@ -92,9 +106,9 @@ Screenshots can be kept small for vision models without changing the browser
 viewport or responsive layout:
 
 ```sh
-browsey screenshot <session-id> --detail low --format jpeg --quality 60 --json
-browsey screenshot <session-id> --target "main" --detail standard --json
-browsey screenshot <session-id> --full-page --annotate --detail low --json
+npm run --silent browsey -- screenshot <session-id> --detail low --format jpeg --quality 60 --json
+npm run --silent browsey -- screenshot <session-id> --target "main" --detail standard --json
+npm run --silent browsey -- screenshot <session-id> --full-page --annotate --detail low --json
 ```
 
 `low`, `standard`, and `high` are post-capture pixel budgets. The receipt
@@ -107,23 +121,23 @@ values do not appear in the process list:
 
 ```sh
 printf '%s' '{"action":{"type":"fill","target":{"role":"textbox","name":"Email"},"value":"person@example.com"}}' \
-  | browsey action <session-id> --input - --json
+  | npm run --silent browsey -- action <session-id> --input - --json
 ```
 
 A click must say how Browsey should prove the effect:
 
 ```sh
 printf '%s' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
-  | browsey action <session-id> --input - --json
+  | npm run --silent browsey -- action <session-id> --input - --json
 ```
 
 Other entry points:
 
 ```sh
-browsey verify path/to/x.suite.json     # repeatable frontend verification
-browsey inspect https://example.com     # one-shot page inspection
-browsey serve                           # authenticated HTTP API
-browsey --help
+npm run --silent browsey -- verify path/to/x.suite.json  # repeatable frontend verification
+npm run --silent browsey -- inspect https://example.com  # one-shot page inspection
+npm run --silent browsey -- serve                        # authenticated HTTP API
+npm run --silent browsey -- --help
 ```
 
 `verify` exit codes: **0** pass · **1** a step/assertion failed · **2** usage,
@@ -153,22 +167,22 @@ Browsey-side model calls, and returns a proved Acquisition Receipt.
 
 ```sh
 # Start an empty journal.
-browsey capture start --json
+npm run --silent browsey -- capture start --json
 
 # Join one complete browser session to it.
-browsey session start --capture <capture-id> --json
-browsey action <session-id> --capture <capture-id> --input - --json
-browsey page <session-id> --capture <capture-id> --json
-browsey session stop <session-id> --capture <capture-id> --json
+npm run --silent browsey -- session start --capture <capture-id> --json
+npm run --silent browsey -- action <session-id> --capture <capture-id> --input - --json
+npm run --silent browsey -- page <session-id> --capture <capture-id> --json
+npm run --silent browsey -- session stop <session-id> --capture <capture-id> --json
 
 # Finalize and compile it using an explicit extraction/output declaration.
-browsey capture finish <capture-id> --json
-browsey recipe promote <capture-id> --input promotion.json
+npm run --silent browsey -- capture finish <capture-id> --json
+npm run --silent browsey -- recipe promote <capture-id> --input promotion.json
 
 # A candidate must prove itself before it can become active.
-browsey recipe validate <recipe-id> <version> --provider local
-browsey recipe activate <recipe-id> <version> --input activation.json
-browsey recipe replay <recipe-id> --provider local
+npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
+npm run --silent browsey -- recipe activate <recipe-id> <version> --input activation.json
+npm run --silent browsey -- recipe replay <recipe-id> --provider local
 ```
 
 Recipe v1 is intentionally narrow: literal navigation, exact semantic link
@@ -240,8 +254,8 @@ in a durable ledger under `~/.browsey/batches/`.
 ```
 
 ```sh
-browsey batch run <session-id> --input batch-plan.json --json
-browsey batch status <ledger-id> --json
+npm run --silent browsey -- batch run <session-id> --input batch-plan.json --json
+npm run --silent browsey -- batch status <ledger-id> --json
 ```
 
 Repeating the same `batch_id` and `run_key` with the same plan skips confirmed
@@ -264,16 +278,16 @@ fixed-helper path has equivalent proof.
 ### Remote provider (Steel)
 
 ```sh
-STEEL_API_KEY=... browsey verify path/to/x.suite.json --provider steel
+STEEL_API_KEY=... npm run --silent browsey -- verify path/to/x.suite.json --provider steel
 ```
 
 The same direct session loop works remotely:
 
 ```sh
-STEEL_API_KEY=... browsey session start https://example.com --provider steel --json
-browsey page <session-id> --json
-browsey screenshot <session-id> --json
-browsey session stop <session-id> --json
+STEEL_API_KEY=... npm run --silent browsey -- session start https://example.com --provider steel --json
+npm run --silent browsey -- page <session-id> --json
+npm run --silent browsey -- screenshot <session-id> --json
+npm run --silent browsey -- session stop <session-id> --json
 ```
 
 Optional: `STEEL_USE_PROXY=1`, `STEEL_SOLVE_CAPTCHA=1`. Steel is a **remote**

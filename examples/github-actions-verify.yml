@@ -9,6 +9,7 @@
 # x-release-please-start-version
 #   npm install --save-dev github:yusuf-jkhan1/browsey#v1.3.1
 # x-release-please-end
+#   npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
 # and commit at least one suite (e.g. verify/smoke.suite.json).
 
 name: frontend-verification
@@ -29,7 +30,7 @@ jobs:
           node-version: "20"
 
       # Installs your project deps. With Browsey in devDependencies (see prereq
-      # above), `npm ci` brings it in; `npx browsey` then resolves.
+      # above), `npm ci` brings it in; the npm script then resolves locally.
       - name: Install dependencies
         run: npm ci
 
@@ -40,7 +41,7 @@ jobs:
 
       # Fail fast if the browser or CLI isn't ready.
       - name: Doctor
-        run: npx browsey doctor
+        run: npm run --silent browsey -- doctor
 
       # TODO: start YOUR app in the background and wait until it answers.
       # Swap the build/start commands and the port for your own. Use 127.0.0.1
@@ -65,4 +66,4 @@ jobs:
           # TODO: map your own test-user secrets (names must match your suite's ${VAR}s).
           CLERK_TEST_EMAIL: ${{ secrets.CLERK_TEST_EMAIL }}
           CLERK_TEST_PASSWORD: ${{ secrets.CLERK_TEST_PASSWORD }}
-        run: npx browsey verify verify/smoke.suite.json
+        run: npm run --silent browsey -- verify verify/smoke.suite.json

@@ -13,6 +13,10 @@ Browsey does not encode your product's decisions. See `SKILL.md` and the
 product boundary for the framing: Browsey is the reusable core, not any one
 consumer's shape.
 
+Commands below use the pinned project-local installation:
+`npm run --silent browsey -- <args>`. A shared agent installation may
+substitute the shorter `browsey <args>` command. Never use `npx browsey`.
+
 ## The primitive rail
 
 The Browsey client exposes the same provider-neutral contract over every
@@ -38,15 +42,15 @@ The default local path is sessionful and starts its private runtime
 automatically; do not start a separate service or call Agent Browser directly:
 
 ```sh
-browsey session start https://example.com --json
-browsey page <session-id> --json
-browsey action <session-id> --input - --json
-browsey command <session-id> --json -- get title
-browsey screenshot <session-id> --json
-browsey batch run <session-id> --input plan.json --json
-browsey batch status <ledger-id> --json
-browsey session status <session-id> --json
-browsey session stop <session-id> --json
+npm run --silent browsey -- session start https://example.com --json
+npm run --silent browsey -- page <session-id> --json
+npm run --silent browsey -- action <session-id> --input - --json
+npm run --silent browsey -- command <session-id> --json -- get title
+npm run --silent browsey -- screenshot <session-id> --json
+npm run --silent browsey -- batch run <session-id> --input plan.json --json
+npm run --silent browsey -- batch status <ledger-id> --json
+npm run --silent browsey -- session status <session-id> --json
+npm run --silent browsey -- session stop <session-id> --json
 ```
 
 `action --input -` reads one JSON object from stdin, which is preferred for
@@ -60,7 +64,7 @@ The defaults are five idle minutes and thirty total minutes. A caller that
 expects a longer workflow can choose bounded leases for that one session:
 
 ```sh
-browsey session start https://example.com \
+npm run --silent browsey -- session start https://example.com \
   --idle-lease-ms 900000 \
   --hard-lease-ms 3600000 \
   --json
@@ -121,7 +125,7 @@ HTTP callers use authenticated `GET /evidence/:id`.
 
 Pass `--capture <capture-id>` to every command in one complete session to
 journal the safe public result of each operation. Create/finalize the journal
-with `browsey capture start|finish`, then use `browsey recipe promote` with an
+with the `capture start|finish` command, then use `recipe promote` with an
 explicit extraction and output contract. Promotion is all-or-nothing.
 
 Recipe v1 supports only:
@@ -260,11 +264,11 @@ The receipt shape:
 ## The HTTP surface (for non-Node consumers)
 
 A Python (or any-language) consumer talks to Browsey over HTTP. Start it with
-`browsey serve`; it wraps **one** `BrowseyClient` behind a small JSON API. The
-responses are the same raw, already-redacted receipts.
+the `serve` command; it wraps **one** `BrowseyClient` behind a small JSON API.
+The responses are the same raw, already-redacted receipts.
 
 ```
-browsey serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
+npm run --silent browsey -- serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
 ```
 
 Environment:

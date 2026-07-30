@@ -69,7 +69,75 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
       { cwd: consumer },
     );
     assert.equal(imported.stderr, "");
+
+    await execFileAsync(
+      "npm",
+      ["pkg", "set", "scripts.browsey=./node_modules/browsey/bin/browsey"],
+      { cwd: consumer },
+    );
+    const packageJson = JSON.parse(
+      await readFile(path.join(projectRoot, "package.json"), "utf8"),
+    );
+    const consumerPackageJson = JSON.parse(
+      await readFile(path.join(consumer, "package.json"), "utf8"),
+    );
+    assert.equal(
+      consumerPackageJson.scripts.browsey,
+      "./node_modules/browsey/bin/browsey",
+    );
+    const localScript = await execFileAsync(
+      "npm",
+      ["run", "--silent", "browsey", "--", "--version"],
+      { cwd: consumer },
+    );
+    assert.equal(localScript.stderr, "");
+    assert.equal(localScript.stdout, `browsey ${packageJson.version}\n`);
   } finally {
     await rm(stage, { recursive: true, force: true });
+  }
+});
+
+test("consumer setup is pinned and cannot fall through to the public npm package", async () => {
+  const files = [
+    "README.md",
+    "AGENTS-SETUP.md",
+    "examples/github-actions-verify.yml",
+    "skills/browsey/SKILL.md",
+    "skills/browsey/references/driving.md",
+  ];
+  const contents = await Promise.all(
+    files.map((file) => readFile(path.join(projectRoot, file), "utf8")),
+  );
+
+  for (const [index, content] of contents.entries()) {
+    assert.doesNotMatch(
+      content,
+      /(?:^|\n)[ \t]*(?:run:[ \t]*)?npx browsey(?:[ \t]|$)/,
+      files[index],
+    );
+    assert.doesNotMatch(
+      content,
+      /(?:^|\n)[ \t]*(?:(?:[A-Z_][A-Z0-9_]*=\S+)[ \t]+)*browsey(?:[ \t]|$)/,
+      files[index],
+    );
+    assert.doesNotMatch(content, /\|\s*browsey(?:[ \t]|$)/, files[index]);
+  }
+  for (const content of contents.slice(0, 2)) {
+    assert.match(content, /github:yusuf-jkhan1\/browsey#v\d+\.\d+\.\d+/);
+    assert.match(
+      content,
+      /npm pkg set scripts\.browsey=['"]\.\/node_modules\/browsey\/bin\/browsey['"]/,
+    );
+    assert.match(content, /npm run --silent browsey -- doctor/);
+  }
+  assert.match(contents[2], /npm run --silent browsey -- doctor/);
+  assert.match(contents[2], /npm run --silent browsey -- verify/);
+  assert.match(
+    contents[1],
+    /npm run --silent browsey -- verify <suite>/,
+  );
+  for (const content of contents.slice(3)) {
+    assert.match(content, /Never use `npx browsey`/);
+    assert.match(content, /npm run --silent browsey -- session start/);
   }
 });

@@ -8,10 +8,23 @@ import path from "node:path";
 // neither exists, allowing its normal managed/system-browser discovery to run.
 export async function resolveLocalBrowserEnvironment(options = {}) {
   const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
   const canExecute = options.canExecute ?? defaultCanExecute;
   const explicit = nonEmpty(env.AGENT_BROWSER_EXECUTABLE_PATH);
 
   if (explicit) {
+    const candidatePlatform = knownBrowserPlatform(explicit);
+    if (candidatePlatform && candidatePlatform !== platform) {
+      return {
+        env,
+        source: "environment",
+        executable_path: explicit,
+        executable: false,
+        error:
+          `AGENT_BROWSER_EXECUTABLE_PATH is configured for ${candidatePlatform}, ` +
+          `but the current platform is ${platform}: ${explicit}`,
+      };
+    }
     const executable = await canExecute(explicit);
     return {
       env,
@@ -28,7 +41,11 @@ export async function resolveLocalBrowserEnvironment(options = {}) {
     const loadPlaywright = options.loadPlaywright ?? (() => import("playwright-core"));
     const playwright = await loadPlaywright();
     const executablePath = playwright?.chromium?.executablePath?.();
-    if (nonEmpty(executablePath) && await canExecute(executablePath)) {
+    if (
+      nonEmpty(executablePath) &&
+      isCandidateForPlatform(executablePath, platform) &&
+      await canExecute(executablePath)
+    ) {
       return {
         env: { ...env, AGENT_BROWSER_EXECUTABLE_PATH: executablePath },
         source: "playwright",
@@ -44,7 +61,11 @@ export async function resolveLocalBrowserEnvironment(options = {}) {
 
   const discoverBrowserPaths = options.discoverBrowserPaths ?? (() => defaultBrowserPaths({ env }));
   for (const executablePath of await discoverBrowserPaths()) {
-    if (nonEmpty(executablePath) && await canExecute(executablePath)) {
+    if (
+      nonEmpty(executablePath) &&
+      isCandidateForPlatform(executablePath, platform) &&
+      await canExecute(executablePath)
+    ) {
       return {
         env: { ...env, AGENT_BROWSER_EXECUTABLE_PATH: executablePath },
         source: "shared",
@@ -103,4 +124,32 @@ async function defaultCanExecute(filePath) {
 
 function nonEmpty(value) {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function isCandidateForPlatform(filePath, platform) {
+  const candidatePlatform = knownBrowserPlatform(filePath);
+  return candidatePlatform === null || candidatePlatform === platform;
+}
+
+function knownBrowserPlatform(filePath) {
+  const segments = String(filePath).split(/[\\/]+/);
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index];
+    if (segment === "chrome-linux" || segment === "chrome-linux64") return "linux";
+    if (
+      segment === "chrome-mac" ||
+      segment === "chrome-mac-x64" ||
+      segment === "chrome-mac-arm64"
+    ) {
+      return "darwin";
+    }
+    if (
+      segment === "chrome-win" ||
+      segment === "chrome-win32" ||
+      segment === "chrome-win64"
+    ) {
+      return "win32";
+    }
+  }
+  return null;
 }

@@ -5,6 +5,18 @@ description: Use Browsey for browser automation, website interaction, page inspe
 
 # Browsey
 
+## Resolve the CLI once
+
+When the current project has the pinned Browsey dependency and `browsey` npm
+script from `AGENTS-SETUP.md`, use `npm run --silent browsey -- <args>`. This
+exact project-local path fails if the dependency is missing and keeps JSON
+stdout clean. Never use `npx browsey`.
+
+When Browsey was installed into a shared agent environment with
+`npm run install-local` and the current project has no local Browsey
+dependency, use the shorter shared `browsey <args>` command instead. The
+examples below show the project-local form.
+
 ## Default browser automation path
 
 For ordinary browser work, use Browsey's sessionful CLI. Do not call Agent
@@ -12,11 +24,11 @@ Browser, Playwright, CDP, Steel, or Firecrawl directly unless you are debugging
 Browsey itself.
 
 ```sh
-browsey session start https://example.com --json
-browsey page <session-id> --json
-browsey action <session-id> --input '{"action":{"type":"navigate","url":"https://example.com"}}' --json
-browsey screenshot <session-id> --json
-browsey session stop <session-id> --json
+npm run --silent browsey -- session start https://example.com --json
+npm run --silent browsey -- page <session-id> --json
+npm run --silent browsey -- action <session-id> --input '{"action":{"type":"navigate","url":"https://example.com"}}' --json
+npm run --silent browsey -- screenshot <session-id> --json
+npm run --silent browsey -- session stop <session-id> --json
 ```
 
 Typed actions read one JSON envelope. Use stdin for values, and give every
@@ -24,7 +36,7 @@ click an observable postcondition:
 
 ```sh
 printf '%s\n' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
-  | browsey action <session-id> --input - --json
+  | npm run --silent browsey -- action <session-id> --input - --json
 ```
 
 Always stop the session in cleanup. Browsey also applies an idle and maximum
@@ -35,14 +47,14 @@ When a workflow is expected to outlive the defaults, set bounded per-session
 leases at creation rather than keeping the session artificially busy:
 
 ```sh
-browsey session start https://example.com \
+npm run --silent browsey -- session start https://example.com \
   --idle-lease-ms 900000 --hard-lease-ms 3600000 --json
 ```
 
 For visual inspection, request only the pixels the agent needs:
 
 ```sh
-browsey screenshot <session-id> --target "main" --detail low --format jpeg --quality 60 --json
+npm run --silent browsey -- screenshot <session-id> --target "main" --detail low --format jpeg --quality 60 --json
 ```
 
 Detail is applied after capture and does not change the browser viewport.
@@ -53,8 +65,8 @@ For one low-risk proved click repeated across a bounded rendered collection,
 use a closed Batch Plan instead of an agent loop:
 
 ```sh
-browsey batch run <session-id> --input <plan.json|-> --json
-browsey batch status <ledger-id> --json
+npm run --silent browsey -- batch run <session-id> --input <plan.json|-> --json
+npm run --silent browsey -- batch status <ledger-id> --json
 ```
 
 Each click step requires a postcondition. Reusing the same `batch_id` and
@@ -70,14 +82,14 @@ When the same browser acquisition will run repeatedly, capture the successful
 discovery instead of spending model context rediscovering it every time:
 
 ```sh
-browsey capture start --json
-browsey session start --capture <capture-id> --json
+npm run --silent browsey -- capture start --json
+npm run --silent browsey -- session start --capture <capture-id> --json
 # Drive proved typed actions and collect the final page map with the same capture ID.
-browsey capture finish <capture-id> --json
-browsey recipe promote <capture-id> --input <promotion-json|->
-browsey recipe validate <recipe-id> <version> --provider local
-browsey recipe activate <recipe-id> <version> --input <activation-json|->
-browsey recipe replay <recipe-id> --provider local
+npm run --silent browsey -- capture finish <capture-id> --json
+npm run --silent browsey -- recipe promote <capture-id> --input <promotion-json|->
+npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
+npm run --silent browsey -- recipe activate <recipe-id> <version> --input <activation-json|->
+npm run --silent browsey -- recipe replay <recipe-id> --provider local
 ```
 
 Recipe v1 compiles only safe read-only work: literal navigation, an exact link
@@ -92,9 +104,10 @@ There is no automatic capture-to-Batch-Plan promotion.
 ## Prerequisite
 
 - Browsey ships its package-local `agent-browser` dependency. Do not install or
-  invoke a separate global copy. Run `browsey doctor` to verify installation and
-  browser launch, then `browsey self-test` to prove the complete session/action/
-  evidence/cleanup path.
+  invoke a separate global copy. Run `npm run --silent browsey -- doctor` to
+  verify installation and browser launch, then
+  `npm run --silent browsey -- self-test` to prove the complete session/action/
+  evidence/cleanup path when using the project-local installation.
 - The app under test must already be **running locally** at the target URL.
   Browsey does not start your dev server for you.
 
@@ -102,10 +115,10 @@ There is no automatic capture-to-Batch-Plan promotion.
 
 Suites are durable artifacts, not throwaway scratch files: check them into
 the repo (e.g. `verify/*.suite.json`), one suite per meaningful flow
-(sign-in, a form, a dashboard page). The loop is: edit code → `browsey
-verify <suite>` → green means proceed, red means read the screenshot and
-the observed facts in the failure output and fix — no human round-trip
-required to know what broke or why.
+(sign-in, a form, a dashboard page). The loop is: edit code →
+`npm run --silent browsey -- verify <suite>` → green means proceed, red means
+read the screenshot and the observed facts in the failure output and fix — no
+human round-trip required to know what broke or why.
 
 Grow the suite library by real need. A new flow gets a new suite. A
 reported bug gets a suite that reproduces it — write the suite first, watch
@@ -121,7 +134,7 @@ confirm the expected.
 ## How
 
 1. Write a suite file, e.g. `my-change.suite.json`.
-2. Run: `browsey verify path/to/my-change.suite.json`
+2. Run: `npm run --silent browsey -- verify path/to/my-change.suite.json`
 3. Read the exit code and the per-step PASS/FAIL summary.
 
 ### Suite schema
@@ -229,7 +242,7 @@ paper over an inactive watcher:
 ## Running the CLI
 
 ```
-browsey verify <path-to-suite.json> [--headed] [--json] [--provider <local|steel>]
+npm run --silent browsey -- verify <path-to-suite.json> [--headed] [--json] [--provider <local|steel>]
 ```
 
 - `--headed` — accepted but currently a **no-op**; agent-browser doesn't
@@ -262,7 +275,7 @@ issue in `yusuf-jkhan1/browsey`. Include only:
 - the Browsey command;
 - the exact error or incorrect output;
 - the expected behavior; and
-- `browsey doctor` output.
+- resolved Browsey `doctor` output.
 
 Do not file Browsey issues for failures in the application being tested. Do not
 paste full logs, screenshots, page content, credentials, or tokens; reference a
