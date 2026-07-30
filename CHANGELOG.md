@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.2](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.1...v1.3.2) (2026-07-30)
+
+
+### Bug Fixes
+
+* harden cold-start browser and consumer setup ([#41](https://github.com/yusuf-jkhan1/browsey/issues/41)) ([9c6dc26](https://github.com/yusuf-jkhan1/browsey/commit/9c6dc2608afa3643f0bdc02b00ced5ec7547e3d1))
+
 ## [1.3.1](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.0...v1.3.1) (2026-07-29)
 
 
