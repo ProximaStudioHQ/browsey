@@ -92,12 +92,53 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     );
     assert.equal(localScript.stderr, "");
     assert.equal(localScript.stdout, `browsey ${packageJson.version}\n`);
+
+    await mkdir(path.join(consumer, ".git"));
+    const nested = path.join(consumer, "packages", "app");
+    await mkdir(nested, { recursive: true });
+    const initialized = await execFileAsync(
+      path.join(consumer, "node_modules", "browsey", "bin", "browsey"),
+      ["init", "--json"],
+      { cwd: nested },
+    );
+    assert.equal(initialized.stderr, "");
+    assert.deepEqual(JSON.parse(initialized.stdout), {
+      ok: true,
+      operation: "init",
+      project_root: consumer,
+      config_path: path.join(consumer, ".browsey", "config.json"),
+      created: true,
+    });
+    assert.equal(
+      await readFile(path.join(consumer, ".browsey", "config.json"), "utf8"),
+      '{\n  "schema_version": 1\n}\n',
+    );
+    await mkdir(path.join(consumer, "verify"));
+    await writeFile(
+      path.join(consumer, "verify", "bad.suite.json"),
+      "{ deliberately invalid",
+    );
+    await assert.rejects(
+      execFileAsync(
+        path.join(consumer, "node_modules", "browsey", "bin", "browsey"),
+        ["verify", "verify/bad.suite.json"],
+        { cwd: nested },
+      ),
+      (error) =>
+        error?.code === 2 &&
+        /valid JSON/i.test(error.stderr),
+    );
+    await assert.rejects(access(path.join(packed, ".browsey")));
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
 });
 
 test("consumer setup is pinned and cannot fall through to the public npm package", async () => {
+  const packageJson = JSON.parse(
+    await readFile(path.join(projectRoot, "package.json"), "utf8"),
+  );
+  const releaseTag = `v${packageJson.version}`;
   const files = [
     "README.md",
     "AGENTS-SETUP.md",
@@ -123,11 +164,18 @@ test("consumer setup is pinned and cannot fall through to the public npm package
     assert.doesNotMatch(content, /\|\s*browsey(?:[ \t]|$)/, files[index]);
   }
   for (const content of contents.slice(0, 2)) {
-    assert.match(content, /github:yusuf-jkhan1\/browsey#v\d+\.\d+\.\d+/);
+    const pinnedTags = [
+      ...content.matchAll(
+        /(?:github:yusuf-jkhan1\/browsey#|github\.com\/yusuf-jkhan1\/browsey\/blob\/)(v\d+\.\d+\.\d+)/g,
+      ),
+    ].map((match) => match[1]);
+    assert.ok(pinnedTags.length > 0);
+    assert.deepEqual([...new Set(pinnedTags)], [releaseTag]);
     assert.match(
       content,
       /npm pkg set scripts\.browsey=['"]\.\/node_modules\/browsey\/bin\/browsey['"]/,
     );
+    assert.match(content, /npm run --silent browsey -- init/);
     assert.match(content, /npm run --silent browsey -- doctor/);
   }
   assert.match(contents[2], /npm run --silent browsey -- doctor/);

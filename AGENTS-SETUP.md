@@ -11,6 +11,7 @@ edit loop, backed by a small suite library checked into this repo.
 ```sh
 npm install --save-dev github:yusuf-jkhan1/browsey#v1.3.2
 npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
+npm run --silent browsey -- init --json
 npx agent-browser install
 npm run --silent browsey -- doctor
 npm run --silent browsey -- self-test
@@ -22,10 +23,15 @@ global copy. `doctor` checks the installation and launches an isolated browser.
 `self-test` then proves the persistent session, page map, typed action,
 screenshot evidence, and cleanup path. Fix either failure before continuing.
 
-After steps 4 and 5, commit `package.json`, `package-lock.json`, `verify/`, and
-the project-local agent/skill instructions created by this setup. Do not commit
-`node_modules`, credentials, browser profiles, or Browsey runtime artifacts. A
-new git worktree contains only committed files: run `npm ci`, then
+`init` creates only `.browsey/config.json`. It is the committed project marker,
+so a relative verification suite and relative `storage_state` path resolve from
+the same root even when an agent runs Browsey from a nested directory.
+
+After steps 4 and 5, commit `package.json`, `package-lock.json`,
+`.browsey/config.json`, `verify/`, and the project-local agent/skill
+instructions created by this setup. Do not commit `node_modules`, credentials,
+browser profiles, or Browsey runtime artifacts. A new git worktree contains
+only committed files: run `npm ci`, then
 `npm run --silent browsey -- doctor`. Do not substitute `npx browsey`; when the
 local dependency is absent, npm can fetch an unrelated public package with
 that name.

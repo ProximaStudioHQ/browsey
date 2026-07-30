@@ -20,6 +20,7 @@ test("package bin resolves npm's node_modules/.bin symlink", async () => {
 
     const { stdout } = await execFileAsync(linkedBin, ["--help"], { cwd: root });
     assert.match(stdout, /browsey verify/);
+    assert.match(stdout, /browsey init \[directory\] \[--json\]/);
     assert.match(stdout, /browsey doctor/);
     assert.match(stdout, /browsey session start/);
     assert.match(stdout, /browsey page/);
@@ -38,6 +39,33 @@ test("package bin resolves npm's node_modules/.bin symlink", async () => {
     const doctorHelp = await execFileAsync(linkedBin, ["doctor", "--help"], { cwd: root });
     assert.match(doctorHelp.stdout, /browsey doctor/);
     assert.doesNotMatch(doctorHelp.stdout, /browser:\s+ok/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("package bin routes init and writes only to the containing checkout", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-bin-init-"));
+  try {
+    const nested = path.join(root, "packages", "app");
+    await mkdir(path.join(root, ".git"));
+    await mkdir(nested, { recursive: true });
+
+    const { stdout, stderr } = await execFileAsync(
+      path.join(ROOT, "bin", "browsey"),
+      ["init", "--json"],
+      { cwd: nested },
+    );
+
+    assert.equal(stderr, "");
+    const result = JSON.parse(stdout);
+    assert.equal(result.ok, true);
+    assert.equal(result.project_root, root);
+    assert.equal(result.created, true);
+    assert.equal(
+      await readFile(path.join(root, ".browsey", "config.json"), "utf8"),
+      '{\n  "schema_version": 1\n}\n',
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

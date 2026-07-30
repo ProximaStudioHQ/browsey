@@ -15,10 +15,12 @@
 // The default builds a local-adapter-backed BrowseyClient.
 
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
+import { resolveBrowseyProjectPath } from "../core/project.mjs";
 import { createProviderClient } from "./provider-client.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { parseSuite, SuiteError } from "../verify/suite.mjs";
@@ -68,7 +70,15 @@ export async function runVerifyCli(argv = [], deps = {}) {
   // Load + parse the suite (usage-class failure -> exit 2).
   let plan;
   try {
-    plan = await loadSuite(parsedArgs.path);
+    const resolveProjectPath = deps.resolveProjectPath ?? resolveBrowseyProjectPath;
+    const resolved = await resolveProjectPath(parsedArgs.path, {
+      cwd: deps.cwd ?? process.cwd(),
+      home_directory: deps.home_directory,
+    });
+    plan = resolvePlanProjectPaths(
+      await loadSuite(resolved.path),
+      resolved.project_root,
+    );
   } catch (error) {
     stderr(`${suiteLoadMessage(error, parsedArgs.path)}\n`);
     return EXIT.USAGE;
@@ -98,6 +108,24 @@ export async function runVerifyCli(argv = [], deps = {}) {
   }
 
   return result.ok ? EXIT.OK : EXIT.FAILED;
+}
+
+function resolvePlanProjectPaths(plan, projectRoot) {
+  const storageState = plan.session?.storage_state;
+  if (
+    projectRoot === null ||
+    typeof storageState !== "string" ||
+    path.isAbsolute(storageState)
+  ) {
+    return plan;
+  }
+  return {
+    ...plan,
+    session: {
+      ...plan.session,
+      storage_state: path.resolve(projectRoot, storageState),
+    },
+  };
 }
 
 function parseArgs(argv) {

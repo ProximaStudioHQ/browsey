@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -339,6 +339,121 @@ test("verify CLI: missing file -> exit 2 with a clear error", async () => {
   });
   assert.equal(code, 2);
   assert.match(cap.errText(), /not found|no such|cannot|read/i, "clear file error on stderr");
+});
+
+test("verify CLI: nested relative suite and storage-state paths use the Browsey root", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-cli-project-"));
+  try {
+    const nested = path.join(root, "packages", "app");
+    const suitePath = path.join(root, "verify", "smoke.suite.json");
+    await mkdir(path.join(root, ".browsey"), { recursive: true });
+    await mkdir(path.dirname(suitePath), { recursive: true });
+    await mkdir(nested, { recursive: true });
+    await writeFile(
+      path.join(root, ".browsey", "config.json"),
+      '{"schema_version":1}\n',
+    );
+    await writeFile(
+      suitePath,
+      JSON.stringify({
+        ...JSON.parse(passingSuite()),
+        session: { storage_state: ".browsey/auth/session.json" },
+      }),
+    );
+    const cap = createCapture();
+    const client = createFakeClient();
+    let startInput = null;
+    const originalStart = client.start_session;
+    client.start_session = async (input) => {
+      startInput = input;
+      return originalStart(input);
+    };
+
+    const code = await runVerifyCli(["verify/smoke.suite.json"], {
+      cwd: nested,
+      createClient: () => client,
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 0);
+    assert.equal(
+      startInput.storage_state,
+      path.join(root, ".browsey", "auth", "session.json"),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("verify CLI: marker-free relative suite paths preserve cwd behavior", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-cli-cwd-"));
+  try {
+    await writeFile(path.join(root, "smoke.suite.json"), passingSuite());
+    const cap = createCapture();
+
+    const code = await runVerifyCli(["smoke.suite.json"], {
+      cwd: root,
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("verify CLI: absolute suite paths bypass invalid project discovery", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-cli-absolute-"));
+  try {
+    const nested = path.join(root, "nested");
+    const suitePath = path.join(root, "absolute.suite.json");
+    await mkdir(path.join(nested, ".browsey"), { recursive: true });
+    await writeFile(path.join(nested, ".browsey", "config.json"), "{ bad");
+    await writeFile(suitePath, passingSuite());
+    const cap = createCapture();
+
+    const code = await runVerifyCli([suitePath], {
+      cwd: nested,
+      createClient: () => createFakeClient(),
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("verify CLI: invalid nearest project config fails before browser creation", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-cli-invalid-project-"));
+  try {
+    const nested = path.join(root, "nested");
+    await mkdir(path.join(root, ".browsey"), { recursive: true });
+    await mkdir(nested);
+    await writeFile(path.join(root, ".browsey", "config.json"), "{ bad");
+    const cap = createCapture();
+    let createdClient = false;
+
+    const code = await runVerifyCli(["verify/smoke.suite.json"], {
+      cwd: nested,
+      createClient: () => {
+        createdClient = true;
+        return createFakeClient();
+      },
+      stdout: cap.stdout,
+      stderr: cap.stderr,
+    });
+
+    assert.equal(code, 2);
+    assert.equal(createdClient, false);
+    assert.match(cap.errText(), /project config|valid JSON/i);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("verify CLI: malformed JSON suite -> exit 2 with a clear error", async () => {

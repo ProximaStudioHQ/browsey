@@ -17,6 +17,12 @@ When Browsey was installed into a shared agent environment with
 dependency, use the shorter shared `browsey <args>` command instead. The
 examples below show the project-local form.
 
+For a project-local installation, run
+`npm run --silent browsey -- init --json` once if
+`.browsey/config.json` is absent. Commit that marker. Relative verification
+suite and `storage_state` paths then resolve from the marked root when commands
+run from nested directories.
+
 ## Default browser automation path
 
 For ordinary browser work, use Browsey's sessionful CLI. Do not call Agent

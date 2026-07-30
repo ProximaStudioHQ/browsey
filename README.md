@@ -33,6 +33,7 @@ browser-control CLI is installed as a package dependency; no global
 ```sh
 npm install --save-dev github:yusuf-jkhan1/browsey#v1.3.2
 npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
+npm run --silent browsey -- init
 npx agent-browser install
 npm run --silent browsey -- doctor
 ```
@@ -41,14 +42,14 @@ npm run --silent browsey -- doctor
 Release tags are immutable. For a later build, replace it with another release tag
 or an exact commit SHA; do not install a floating branch in an agent runtime.
 
-Commit the resulting `package.json` and `package-lock.json` together with the
-project's `verify/` suites and relevant agent instructions. Do not commit
-`node_modules`, credentials, browser profiles, or Browsey runtime artifacts.
-A fresh git worktree receives only committed files, so run `npm ci` in that
-worktree and then `npm run --silent browsey -- doctor`. The local npm script
-names the installed package exactly and fails when Browsey is absent;
-`npx browsey` can instead download an unrelated public package with the same
-name.
+Commit the resulting `package.json`, `package-lock.json`, and
+`.browsey/config.json` together with the project's `verify/` suites and
+relevant agent instructions. Do not commit `node_modules`, credentials,
+browser profiles, or Browsey runtime artifacts. A fresh git worktree receives
+only committed files, so run `npm ci` in that worktree and then
+`npm run --silent browsey -- doctor`. The local npm script names the installed
+package exactly and fails when Browsey is absent; `npx browsey` can instead
+download an unrelated public package with the same name.
 
 The local provider needs a Chromium/Chrome runtime. The usual install is:
 
@@ -75,6 +76,12 @@ dependencies, and the Browsey skill into the available Claude/Codex catalogs.
 The examples below use the project-local dependency installed above. If you
 used `npm run install-local` for a shared agent environment, the shorter bare
 `browsey` command is also available.
+
+`browsey init` creates only `.browsey/config.json`, the committed marker for
+the checkout. After that, relative verification suite and storage-state paths
+resolve from that root even when the agent runs Browsey from a nested
+directory. Re-running init is safe; Browsey refuses to overwrite malformed or
+unsupported config.
 
 First prove the complete local path:
 
