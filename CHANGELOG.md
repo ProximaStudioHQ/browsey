@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.2...v1.4.0) (2026-07-30)
+
+
+### Features
+
+* add project bootstrap and root discovery ([#43](https://github.com/yusuf-jkhan1/browsey/issues/43)) ([effbd3c](https://github.com/yusuf-jkhan1/browsey/commit/effbd3c93b53840a532a1483256a5b685b24f155))
+
 ## [1.3.2](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.1...v1.3.2) (2026-07-30)
 
 
