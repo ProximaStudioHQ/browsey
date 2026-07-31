@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.4.0...v1.5.0) (2026-07-31)
+
+
+### Features
+
+* add parameterized recipe replay ([#50](https://github.com/yusuf-jkhan1/browsey/issues/50)) ([f7a305e](https://github.com/yusuf-jkhan1/browsey/commit/f7a305e9a53a9bf3399678ebc2cdaaa1da18dfba))
+
 ## [1.4.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.3.2...v1.4.0) (2026-07-30)
 
 
