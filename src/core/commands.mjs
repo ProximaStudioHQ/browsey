@@ -4,6 +4,7 @@ import { redactKnownValues } from "./evidence.mjs";
 export const POSTCONDITION_KINDS = Object.freeze([
   "none",
   "url_contains",
+  "url_matches",
   "url_changed",
   "text_visible",
   "visible",
@@ -510,6 +511,12 @@ export function normalizePostcondition(postcondition) {
   if ((kind === "url_contains" || kind === "text_visible") && !hasText(postcondition)) {
     return reject(LABEL.VALIDATION_FAILED, `${kind} postcondition requires text.`);
   }
+  if (kind === "url_matches" && !hasUrlMatch(postcondition)) {
+    return reject(
+      LABEL.VALIDATION_FAILED,
+      "url_matches postcondition requires a canonical HTTP(S) url and boolean ignore_query_order.",
+    );
+  }
 
   if (TARGET_POSTCONDITIONS.has(kind) && !hasTarget(postcondition)) {
     return reject(LABEL.VALIDATION_FAILED, `${kind} postcondition requires target.`);
@@ -528,6 +535,19 @@ function hasText(postcondition) {
 
 function hasTarget(postcondition) {
   return typeof postcondition.target === "string" && postcondition.target.trim() !== "";
+}
+
+function hasUrlMatch(postcondition) {
+  if (
+    typeof postcondition.url !== "string" ||
+    typeof postcondition.ignore_query_order !== "boolean"
+  ) return false;
+  try {
+    const parsed = new URL(postcondition.url);
+    return ["http:", "https:"].includes(parsed.protocol) && parsed.href === postcondition.url;
+  } catch {
+    return false;
+  }
 }
 
 function hasValue(postcondition) {

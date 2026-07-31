@@ -292,6 +292,26 @@ const RECIPE_ROUTES = [
     handler: handleInspectRecipeVersion,
   },
   {
+    method: "GET",
+    segments: ["recipes", ":id", "versions", ":version", "eligible-inputs"],
+    handler: handleEligibleRecipeInputs,
+  },
+  {
+    method: "POST",
+    segments: ["recipes", ":id", "versions", ":version", "derive"],
+    handler: handleDeriveRecipe,
+  },
+  {
+    method: "GET",
+    segments: ["recipes", ":id", "tool"],
+    handler: handleActiveRecipeTool,
+  },
+  {
+    method: "GET",
+    segments: ["recipes", ":id", "versions", ":version", "tool"],
+    handler: handleRecipeVersionTool,
+  },
+  {
     method: "POST",
     segments: ["recipes", ":id", "versions", ":version", "validate"],
     handler: handleValidateRecipeVersion,
@@ -627,6 +647,50 @@ async function handleInspectRecipeVersion({ params, recipeService }) {
   return callRecipeService(
     "recipe",
     () => recipeService.inspectRecipe(parsed.value),
+  );
+}
+
+async function handleEligibleRecipeInputs({ params, recipeService }) {
+  const parsed = recipeVersionRequest(params);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.inspectRecipe({
+      ...parsed.value,
+      eligible_inputs: true,
+    }),
+  );
+}
+
+async function handleDeriveRecipe({ req, params, recipeService }) {
+  const pathInput = recipeVersionRequest(params);
+  if (!pathInput.ok) return pathInput.error;
+  const parsed = await parseJsonBody(req);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.deriveRecipe({
+      ...pathInput.value,
+      spec: parsed.value,
+    }),
+  );
+}
+
+async function handleActiveRecipeTool({ params, recipeService }) {
+  const recipeId = recipeIdFromPath(params.id);
+  if (!recipeId.ok) return recipeId.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.recipeTool({ recipe_id: recipeId.value }),
+  );
+}
+
+async function handleRecipeVersionTool({ params, recipeService }) {
+  const parsed = recipeVersionRequest(params);
+  if (!parsed.ok) return parsed.error;
+  return callRecipeService(
+    "recipe",
+    () => recipeService.recipeTool(parsed.value),
   );
 }
 

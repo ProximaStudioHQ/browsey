@@ -23,6 +23,7 @@ const NATIVE = Object.freeze({
     storage_state: true,
     viewport: true,
     live_view: false,
+    network_policy: true,
   }),
   steel: nativeCapabilities("steel", {
     initial_url: true,
@@ -30,6 +31,7 @@ const NATIVE = Object.freeze({
     storage_state: true,
     viewport: true,
     live_view: false,
+    network_policy: true,
   }),
   firecrawl: nativeCapabilities("firecrawl", {
     initial_url: false,
@@ -37,6 +39,7 @@ const NATIVE = Object.freeze({
     storage_state: false,
     viewport: false,
     live_view: true,
+    network_policy: false,
   }),
 });
 

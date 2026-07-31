@@ -7,6 +7,7 @@ import {
 import { createActionId, createTraceId } from "./ids.mjs";
 import { redactEvidenceString, redactPublicUrl } from "./evidence.mjs";
 import { getProviderContext } from "./provider-context.mjs";
+import { getInternalActionContext } from "../actions/internal-context.mjs";
 
 const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
   "apikey",
@@ -62,7 +63,7 @@ export async function recordTraceEvent(context = {}, fields = {}) {
       fields.provider ??
       fields.receipt?.provider ??
       getProviderContext(context),
-    input: summarizeTraceInput(fields.operation, fields.input),
+    input: summarizeTraceInput(fields.operation, fields.input, context),
     ok: fields.receipt?.ok ?? fields.ok ?? null,
     status: fields.receipt?.status ?? fields.status ?? null,
     label: fields.receipt?.label ?? fields.label ?? null,
@@ -76,7 +77,7 @@ export async function recordTraceEvent(context = {}, fields = {}) {
 
 export { browseyRoot, traceFilePath, traceRoot };
 
-function summarizeTraceInput(operation, input) {
+function summarizeTraceInput(operation, input, context = {}) {
   if (!input || typeof input !== "object") return null;
 
   const summary = redactTraceValue(input, "", {
@@ -92,15 +93,17 @@ function summarizeTraceInput(operation, input) {
     summary.goal = `[redacted:${input.goal.length}]`;
   }
   return operation === "run_action"
-    ? scrubKnownActionTraceValues(summary, collectActionTraceValues(input))
+    ? scrubKnownActionTraceValues(summary, collectActionTraceValues(input, context))
     : summary;
 }
 
-function collectActionTraceValues(input) {
+function collectActionTraceValues(input, context = {}) {
   return [
     input?.action?.value,
     input?.postcondition?.value,
     input?.postcondition?.text,
+    input?.postcondition?.url,
+    ...(getInternalActionContext(context)?.sensitive_values ?? []),
   ].flatMap((value) => collectStringLeaves(value));
 }
 

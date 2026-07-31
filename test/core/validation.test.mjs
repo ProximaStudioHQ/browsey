@@ -32,6 +32,7 @@ test("validates and normalizes start_session input", () => {
     storage_state: null,
     viewport: null,
     live_view: true,
+    network_policy: null,
     timeout_ms: 120000,
     metadata: { request_id: "abc" },
   });
@@ -49,6 +50,7 @@ test("whitelists a storage_state path and rejects an empty one", () => {
         storage_state: true,
         viewport: true,
         live_view: false,
+        network_policy: true,
       },
     },
   };
@@ -136,6 +138,7 @@ test("enforces exact start-option capabilities and provider-aware live-view defa
       storage_state: true,
       viewport: true,
       live_view: false,
+      network_policy: true,
     },
   };
   const localContext = createProviderContext({ idFactory: ids }, "local");
@@ -170,6 +173,38 @@ test("enforces exact start-option capabilities and provider-aware live-view defa
   );
   assert.equal(firecrawlUrl.ok, false);
   assert.equal(firecrawlUrl.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
+});
+
+test("network policy is normalized and unsupported providers fail before dispatch", () => {
+  const policy = {
+    allowed_hosts: ["golf.example"],
+    allow_private_networks: false,
+  };
+  const localCapabilities = {
+    ...DEFAULT_FIRECRAWL_CAPABILITIES,
+    provider: "local",
+    start_options: {
+      ...DEFAULT_FIRECRAWL_CAPABILITIES.start_options,
+      initial_url: true,
+      live_view: false,
+      network_policy: true,
+    },
+  };
+  const accepted = validateStartSessionInput(
+    { network_policy: policy },
+    {},
+    { provider: "local", capabilities: localCapabilities },
+  );
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(accepted.input.network_policy, policy);
+
+  const rejected = validateStartSessionInput(
+    { network_policy: policy },
+    {},
+    firecrawlOptions,
+  );
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.receipt.label, LABEL.UNSUPPORTED_CAPABILITY);
 });
 
 test("validates session-bound run_prompt inputs", () => {

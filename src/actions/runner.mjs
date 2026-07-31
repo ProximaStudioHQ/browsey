@@ -1,6 +1,9 @@
 import { domainToUnicode } from "node:url";
 
-import { createInternalActionContext } from "./internal-context.mjs";
+import {
+  createInternalActionContext,
+  getInternalActionContext,
+} from "./internal-context.mjs";
 import {
   createSafeTargetFacts,
   evaluateCallerProof,
@@ -43,7 +46,7 @@ export function createQueuedActionTimeoutReceipt({ input, provider, context } = 
     label: LABEL.TIMEOUT,
     message: "The action deadline expired while waiting for the session.",
     retry_hint: "Retry the action; no browser mutation was attempted.",
-    sensitive_values: collectSensitiveValues(input),
+    sensitive_values: collectSensitiveValues(input, context),
   });
 }
 
@@ -76,7 +79,7 @@ export async function runActionTransaction({
     delay,
     recordPhase,
     summary,
-    sensitiveValues: collectSensitiveValues(input),
+    sensitiveValues: collectSensitiveValues(input, context),
     beforeState: null,
     afterState: null,
     resolvedRef: null,
@@ -1159,8 +1162,14 @@ function sanitizeCandidates(candidates) {
     : [];
 }
 
-function collectSensitiveValues(input) {
-  return [input?.action?.value, input?.postcondition?.value]
+function collectSensitiveValues(input, context = {}) {
+  return [
+    input?.action?.value,
+    input?.postcondition?.value,
+    input?.postcondition?.text,
+    input?.postcondition?.url,
+    ...(getInternalActionContext(context)?.sensitive_values ?? []),
+  ]
     .filter((value) => typeof value === "string" && value !== "");
 }
 

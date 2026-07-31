@@ -37,6 +37,7 @@ function nativeCapabilities(overrides = {}) {
       storage_state: true,
       viewport: true,
       live_view: false,
+      network_policy: true,
     },
     residential_proxy: false,
     captcha_solving: false,

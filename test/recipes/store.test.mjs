@@ -9,8 +9,16 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import {
+  deriveParameterizedRecipe,
+  enumerateEligibleRecipeSlots,
+  getDerivationBaselineValues,
+} from "../../src/recipes/parameterization.mjs";
 import { computeRecipeDigest } from "../../src/recipes/schema.mjs";
-import { createFileRecipeStore } from "../../src/recipes/store.mjs";
+import {
+  createFileRecipeStore,
+  recipeBaselinePath,
+} from "../../src/recipes/store.mjs";
 
 function candidate(id = "golf-friday") {
   return {
@@ -40,6 +48,59 @@ function candidate(id = "golf-friday") {
         additionalProperties: false,
       },
     },
+  };
+}
+
+function parameterizedCandidate() {
+  const sourceDraft = candidate("golf-daily");
+  sourceDraft.schema_version = 2;
+  sourceDraft.entry_guards = [];
+  sourceDraft.nodes[0].url.literal =
+    "https://golf.example/courses/pine-hills/tee-times?date=2026-08-01";
+  const source = {
+    ...sourceDraft,
+    recipe_version: 1,
+    digest: "sha256:placeholder",
+  };
+  source.digest = computeRecipeDigest(source);
+  const slots = enumerateEligibleRecipeSlots(source);
+  const pathSlot = slots.find((slot) => slot.component === "path" && slot.index === 1);
+  const dateSlot = slots.find((slot) => slot.component === "query" && slot.name === "date");
+  const draft = deriveParameterizedRecipe({
+    source,
+    spec: {
+      tool: {
+        name: "golf_daily",
+        title: "Golf availability",
+        description: "Collect available tee times for one course and date.",
+      },
+      bindings: [
+        {
+          slot_id: pathSlot.slot_id,
+          codec: "slug_v1",
+          input: {
+            name: "course_id",
+            title: "Course",
+            description: "Course identifier.",
+            schema: { type: "string", minLength: 1, maxLength: 64 },
+          },
+        },
+        {
+          slot_id: dateSlot.slot_id,
+          codec: "component_text_v1",
+          input: {
+            name: "play_date",
+            title: "Play date",
+            description: "Calendar date to check.",
+            schema: { type: "string", minLength: 10, maxLength: 10 },
+          },
+        },
+      ],
+    },
+  });
+  return {
+    draft,
+    baseline_values: getDerivationBaselineValues(draft),
   };
 }
 
@@ -206,6 +267,86 @@ test("activation requires a successful validation bound to the exact digest", as
   });
   assert.equal(active.active_version, 1);
   assert.equal((await store.inspect(recipe.recipe_id, { version: 1 })).lifecycle, "active");
+});
+
+test("Recipe v3 activation requires a successful alternate parameter commitment", async () => {
+  const { root, store } = await storeFixture();
+  const { draft, baseline_values: baselineValues } = parameterizedCandidate();
+  const recipe = await store.createCandidate(draft, {
+    baseline_values: baselineValues,
+  });
+
+  const baselineFile = JSON.parse(
+    await readFile(recipeBaselinePath(root, recipe.recipe_id, recipe.recipe_version), "utf8"),
+  );
+  assert.match(baselineFile.parameter_commitment, /^hmac-sha256:[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(baselineFile), /pine-hills|2026-08-01/);
+
+  const same = await store.recordValidation({
+    recipe_id: recipe.recipe_id,
+    recipe_version: recipe.recipe_version,
+    recipe_digest: recipe.digest,
+    active_version_at_validation: null,
+    provider: "local",
+    parameter_values: baselineValues,
+    receipt: { ok: true, status: "acquisition_complete", run_id: "run_same" },
+  });
+  assert.equal(Object.hasOwn(same, "parameter_commitment"), false);
+  await assert.rejects(
+    store.activate({
+      recipe_id: recipe.recipe_id,
+      recipe_version: recipe.recipe_version,
+      validation_id: same.validation_id,
+      expected_active_version: null,
+    }),
+    /alternate input/i,
+  );
+
+  const alternateValues = baselineValues.map((entry) => ({
+    ...entry,
+    canonical: entry.input_name === "play_date" ? "2026-08-08" : entry.canonical,
+  }));
+  const alternate = await store.recordValidation({
+    recipe_id: recipe.recipe_id,
+    recipe_version: recipe.recipe_version,
+    recipe_digest: recipe.digest,
+    active_version_at_validation: null,
+    provider: "steel",
+    parameter_values: alternateValues,
+    receipt: { ok: true, status: "acquisition_complete", run_id: "run_alternate" },
+  });
+  await store.activate({
+    recipe_id: recipe.recipe_id,
+    recipe_version: recipe.recipe_version,
+    validation_id: alternate.validation_id,
+    expected_active_version: null,
+  });
+  assert.equal(
+    (await store.inspect(recipe.recipe_id, { version: recipe.recipe_version })).lifecycle,
+    "active",
+  );
+
+  const persistedValidation = JSON.parse(
+    await readFile(
+      path.join(root, recipe.recipe_id, "validations", `${alternate.validation_id}.json`),
+      "utf8",
+    ),
+  );
+  assert.match(persistedValidation.parameter_commitment, /^hmac-sha256:[a-f0-9]{64}$/);
+  assert.doesNotMatch(
+    JSON.stringify(persistedValidation),
+    /pine-hills|2026-08-01|2026-08-08/,
+  );
+});
+
+test("Recipe v3 candidate creation fails closed without private baseline values", async () => {
+  const { store } = await storeFixture();
+  const { draft } = parameterizedCandidate();
+
+  await assert.rejects(
+    store.createCandidate(draft),
+    /baseline/i,
+  );
 });
 
 test("activation supersedes atomically and stale expected versions fail", async () => {

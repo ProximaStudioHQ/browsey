@@ -34,6 +34,14 @@ function fakeService() {
       calls.push(["inspectRecipe", input]);
       return success("recipe_inspected");
     },
+    async deriveRecipe(input) {
+      calls.push(["deriveRecipe", input]);
+      return success("recipe_derived");
+    },
+    async recipeTool(input) {
+      calls.push(["recipeTool", input]);
+      return success("recipe_tool_generated");
+    },
     async validateRecipeVersion(input) {
       calls.push(["validateRecipeVersion", input]);
       return success("validation_passed");
@@ -94,6 +102,40 @@ test("recipe CLI maps promotion, read, validation, replay, and lifecycle request
     {
       argv: ["inspect", "golf-friday", "--version", "2"],
       call: ["inspectRecipe", { recipe_id: "golf-friday", version: 2 }],
+    },
+    {
+      argv: ["inspect", "golf-friday", "--version", "2", "--eligible-inputs"],
+      call: ["inspectRecipe", {
+        recipe_id: "golf-friday",
+        version: 2,
+        eligible_inputs: true,
+      }],
+    },
+    {
+      argv: ["derive", "golf-friday", "1", "--input", JSON.stringify({
+        tool: {
+          name: "golf_daily",
+          title: "Golf availability",
+          description: "Collect golf availability for one day.",
+        },
+        bindings: [],
+      })],
+      call: ["deriveRecipe", {
+        recipe_id: "golf-friday",
+        version: 1,
+        spec: {
+          tool: {
+            name: "golf_daily",
+            title: "Golf availability",
+            description: "Collect golf availability for one day.",
+          },
+          bindings: [],
+        },
+      }],
+    },
+    {
+      argv: ["tool", "golf-friday", "--version", "2"],
+      call: ["recipeTool", { recipe_id: "golf-friday", version: 2 }],
     },
     {
       argv: ["validate", "golf-friday", "2"],

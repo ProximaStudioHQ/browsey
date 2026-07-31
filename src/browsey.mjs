@@ -1,6 +1,9 @@
 import { validateRunActionInput } from "./actions/validation.mjs";
 import { validatePrivateActionObservation } from "./actions/observation.mjs";
-import { createInternalActionContext } from "./actions/internal-context.mjs";
+import {
+  createInternalActionContext,
+  getInternalActionContext,
+} from "./actions/internal-context.mjs";
 import {
   createQueuedActionTimeoutReceipt,
   runActionTransaction,
@@ -237,6 +240,10 @@ export class BrowseyClient {
         [validation.input.action.value],
       );
     }
+    this.#rememberSessionValues(
+      validation.input.session_id,
+      getInternalActionContext(traceContext)?.sensitive_values ?? [],
+    );
     const finish = async (result) => {
       const bounded = this.#bound(
         result,

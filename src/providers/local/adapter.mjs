@@ -62,6 +62,7 @@ import {
 } from "../../core/browser-observer.mjs";
 import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
 import { transformScreenshot } from "../../screenshots/transform.mjs";
+import { assertNetworkPolicyAddresses } from "../../core/network-policy.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
 import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
 import {
@@ -89,6 +90,7 @@ const LOCAL_LIFECYCLE_CAPABILITIES = Object.freeze({
     storage_state: true,
     viewport: true,
     live_view: false,
+    network_policy: true,
   }),
   residential_proxy: false,
   captcha_solving: false,
@@ -124,6 +126,7 @@ export class LocalAdapter {
   #execDecorator;
   #browserEnvironment;
   #resolveBrowserEnvironment;
+  #resolveHost;
   #sessions = new Map();
 
   constructor(options = {}) {
@@ -153,6 +156,7 @@ export class LocalAdapter {
     // so Steel's remote CDP adapter never depends on a host browser and tests
     // with injected shell transports remain cheap.
     this.#browserEnvironment = null;
+    this.#resolveHost = options.resolveHost;
     this.#resolveBrowserEnvironment = this.#provider === PROVIDER
       ? () => (options.resolveBrowserEnvironment ?? resolveLocalBrowserEnvironment)({
           env: options.env ?? process.env,
@@ -196,8 +200,19 @@ export class LocalAdapter {
       console_tail: null,
       page_error_tail: null,
       pending_evidence_values: new Set(),
+      network_policy: input.network_policy ?? null,
     };
     let browserTouched = false;
+
+    try {
+      await assertNetworkPolicyAddresses(session.network_policy, {
+        provider: this.#provider,
+        ...(this.#resolveHost ? { resolveHost: this.#resolveHost } : {}),
+      });
+    } catch (error) {
+      await recordProviderError(context, "start_session", error);
+      return providerErrorReceipt("start_session", {}, context);
+    }
 
     if (this.#resolveBrowserEnvironment) {
       try {
@@ -802,8 +817,15 @@ export class LocalAdapter {
       : ` export AGENT_BROWSER_IDLE_TIMEOUT_MS=${shellQuote(
           String(session.agent_browser_idle_timeout_ms),
         )};`;
+    const allowedDomains = session.network_policy === null
+      ? ""
+      : ` export AGENT_BROWSER_ALLOWED_DOMAINS=${shellQuote(
+          session.network_policy.allowed_hosts.join(","),
+        )};`;
     const prefixed =
-      `export AGENT_BROWSER_SESSION=${shellQuote(session.session_name)};${idleTimeout} ${exec}`;
+      `export AGENT_BROWSER_SESSION=${shellQuote(
+        session.session_name,
+      )};${idleTimeout}${allowedDomains} ${exec}`;
     const stage = operationStageOptions(timeoutMs, context);
     const runtime = await this.#resolvedBrowserRuntime();
     const raw = await this.#runShell(prefixed, {

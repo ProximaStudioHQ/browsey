@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ENTRY_GUARD_INSPECTOR } from "../../src/batches/guards.mjs";
-import { replayRecipe } from "../../src/recipes/replay.mjs";
+import {
+  deriveParameterizedRecipe,
+  enumerateEligibleRecipeSlots,
+} from "../../src/recipes/parameterization.mjs";
+import {
+  getReplayParameterValues,
+  replayRecipe,
+} from "../../src/recipes/replay.mjs";
 import { computeRecipeDigest } from "../../src/recipes/schema.mjs";
 
 function recipe(overrides = {}) {
@@ -93,6 +100,54 @@ function successReceipt(operation, fields = {}) {
   };
 }
 
+function parameterizedRecipe() {
+  const source = recipe({
+    schema_version: 2,
+    entry_guards: [],
+    nodes: [
+      {
+        id: "open_source",
+        kind: "navigate",
+        url: {
+          literal: "https://example.test/golf?date=2026-08-01",
+        },
+        proof: { kind: "url_contains", text: "/golf" },
+      },
+      recipe().nodes[2],
+    ],
+  });
+  const dateSlot = enumerateEligibleRecipeSlots(source).find((slot) => (
+    slot.component === "query" && slot.name === "date"
+  ));
+  const draft = deriveParameterizedRecipe({
+    source,
+    spec: {
+      tool: {
+        name: "golf_daily",
+        title: "Golf availability",
+        description: "Collect golf availability for one date.",
+      },
+      bindings: [{
+        slot_id: dateSlot.slot_id,
+        codec: "component_text_v1",
+        input: {
+          name: "play_date",
+          title: "Play date",
+          description: "Calendar date to check.",
+          schema: { type: "string", minLength: 10, maxLength: 10 },
+        },
+      }],
+    },
+  });
+  const value = {
+    ...draft,
+    recipe_version: 2,
+    digest: "sha256:placeholder",
+  };
+  value.digest = computeRecipeDigest(value);
+  return value;
+}
+
 function fakeClient(options = {}) {
   const calls = [];
   let actionIndex = 0;
@@ -105,8 +160,8 @@ function fakeClient(options = {}) {
     capabilities() {
       return { provider: options.provider ?? "local" };
     },
-    async start_session(_input, context) {
-      calls.push(["start_session", context]);
+    async start_session(input, context) {
+      calls.push(["start_session", input, context]);
       return options.start ?? succeeded("start_session");
     },
     async run_action(input, context) {
@@ -122,25 +177,32 @@ function fakeClient(options = {}) {
     },
     async page_map(_input, context) {
       calls.push(["page_map", context]);
+      const elementLabels = options.elementLabels ?? [
+        "Tee time 07:30",
+        "Tee time 08:10",
+      ];
       return options.pageMapReceipt ?? succeeded("page_map", {
         current_url: "https://example.test/availability?day=friday",
         page_map: options.pageMap ?? {
           source: "agent-browser",
           scope: "viewport",
           url: "https://example.test/availability?day=friday",
-          text: "Tee time 07:30\nTee time 08:10",
+          text: elementLabels.join("\n"),
           text_truncated: false,
           content: [],
           content_count: 0,
           max_content_items: 200,
           content_truncated: false,
           content_complete: true,
-          elements: [
-            { ref: "e1", role: "link", label: "Tee time 07:30", visible: true, enabled: true },
-            { ref: "e2", role: "link", label: "Tee time 08:10", visible: true, enabled: true },
-          ],
-          element_count: 2,
-          raw_element_count: 2,
+          elements: elementLabels.map((label, index) => ({
+            ref: `e${index + 1}`,
+            role: "link",
+            label,
+            visible: true,
+            enabled: true,
+          })),
+          element_count: elementLabels.length,
+          raw_element_count: elementLabels.length,
           max_elements: 100,
           truncated: false,
         },
@@ -213,6 +275,63 @@ test("the same healthy Recipe replay contract runs against a Steel-bound client"
   assert.equal(result.provider, "steel");
   assert.equal(result.status, "acquisition_complete");
   assert.equal(result.execution.browsey_model_calls, 0);
+});
+
+test("Recipe v3 binds before acquisition, installs network policy, and keeps values private", async () => {
+  const client = fakeClient({
+    elementLabels: ["Tee time 2026-08-08"],
+  });
+  const value = parameterizedRecipe();
+  const result = await replayRecipe({
+    client,
+    recipe: value,
+    inputs: { play_date: "2026-08-08" },
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(client.calls[0].slice(0, 2), [
+    "start_session",
+    {
+      network_policy: {
+        allowed_hosts: ["example.test"],
+        allow_private_networks: false,
+      },
+    },
+  ]);
+  const navigation = client.calls.find(([kind]) => kind === "run_action")[1];
+  assert.equal(
+    navigation.action.url,
+    "https://example.test/golf?date=2026-08-08",
+  );
+  assert.deepEqual(navigation.postcondition, {
+    kind: "url_matches",
+    url: "https://example.test/golf?date=2026-08-08",
+    ignore_query_order: true,
+  });
+  assert.deepEqual(result.output, {
+    slots: [{ name: "[redacted-command-value]" }],
+  });
+  assert.equal(JSON.stringify(result).includes("2026-08-08"), false);
+  assert.deepEqual(
+    getReplayParameterValues(result).map(({ input_name, canonical }) => ({
+      input_name,
+      canonical,
+    })),
+    [{ input_name: "play_date", canonical: "2026-08-08" }],
+  );
+});
+
+test("Recipe v3 rejects invalid inputs before acquiring a browser", async () => {
+  const client = fakeClient();
+  const result = await replayRecipe({
+    client,
+    recipe: parameterizedRecipe(),
+    inputs: { play_date: "tomorrow" },
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.failure.label, "validation_failed");
+  assert.deepEqual(client.calls, []);
 });
 
 test("Recipe v2 entry guards fail before node zero, preserve the label, and still clean up", async () => {

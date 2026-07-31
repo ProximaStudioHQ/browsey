@@ -6,6 +6,7 @@ import {
   createValidationErrorReceipt,
 } from "./receipts.mjs";
 import { normalizeScreenshotOptions } from "../screenshots/schema.mjs";
+import { normalizeNetworkPolicy } from "./network-policy.mjs";
 
 export function validateStartSessionInput(input = {}, context = {}, options = {}) {
   const object = requirePlainObject("start_session", input, context);
@@ -49,6 +50,13 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
   );
   if (!liveView.ok) return invalid("start_session", liveView.message, context);
 
+  let networkPolicy;
+  try {
+    networkPolicy = normalizeNetworkPolicy(input.network_policy);
+  } catch (error) {
+    return invalid("start_session", error?.message ?? "network_policy is invalid.", context);
+  }
+
   const timeout = normalizeInteger(input.timeout_ms, {
     field: "timeout_ms",
     defaultValue: 60000,
@@ -66,6 +74,7 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
     ["storage_state", storageState.value !== null, "storage_state"],
     ["viewport", viewport.value !== null, "viewport"],
     ["live_view", liveView.value === true, "live_view"],
+    ["network_policy", networkPolicy !== null, "network_policy"],
   ]) {
     if (requested && startOptions?.[capability] !== true) {
       return unsupported(
@@ -85,6 +94,7 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
       storage_state: storageState.value,
       viewport: viewport.value,
       live_view: liveView.value,
+      network_policy: networkPolicy,
       timeout_ms: timeout.value,
       metadata: metadata.value,
     },

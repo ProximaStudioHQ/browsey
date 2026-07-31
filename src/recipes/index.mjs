@@ -1,7 +1,16 @@
 export { extractPageMap } from "./extract.mjs";
 export { runRecipeBenchmark } from "./benchmark.mjs";
 export { promoteCapture } from "./promote.mjs";
-export { replayRecipe } from "./replay.mjs";
+export {
+  RECIPE_INPUT_CODECS,
+  bindParameterizedRecipe,
+  createRecipeToolDefinition,
+  deriveParameterizedRecipe,
+  enumerateEligibleRecipeSlots,
+  getDerivationBaselineValues,
+  serializeRecipeInput,
+} from "./parameterization.mjs";
+export { getReplayParameterValues, replayRecipe } from "./replay.mjs";
 export {
   assertValidAcquisitionReceipt,
   validateAcquisitionReceipt,
@@ -20,6 +29,7 @@ export {
 export { createRecipeService } from "./service.mjs";
 export {
   createFileRecipeStore,
+  recipeBaselinePath,
   recipeRegistryPath,
   recipeValidationPath,
   recipeVersionPath,

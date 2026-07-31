@@ -23,6 +23,7 @@ const TARGET_FIELDS = new Set(["ref", "role", "name", "exact"]);
 const POSTCONDITION_FIELDS = Object.freeze({
   none: new Set(["kind"]),
   url_contains: new Set(["kind", "text"]),
+  url_matches: new Set(["kind", "url", "ignore_query_order"]),
   url_changed: new Set(["kind"]),
   text_visible: new Set(["kind", "text"]),
   visible: new Set(["kind", "target"]),

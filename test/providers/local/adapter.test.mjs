@@ -188,6 +188,7 @@ test("capabilities is the exact immutable Local v1 native descriptor", () => {
       storage_state: true,
       viewport: true,
       live_view: false,
+      network_policy: true,
     },
     residential_proxy: false,
     captcha_solving: false,
@@ -253,6 +254,53 @@ test("start_session honors input.url via open and updates current_url", async ()
   const openCall = codesOf(shell).find((c) => c.includes("'open' 'https://example.com/start'"));
   assert.ok(openCall, "issued agent-browser open with the url");
   assert.equal(receipt.session.current_url, "https://example.com/start");
+});
+
+test("session network policy preflights addresses and reaches every Agent Browser command", async () => {
+  const shell = createShell();
+  const resolved = [];
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveHost: async (host) => {
+      resolved.push(host);
+      return [{ address: "8.8.8.8", family: 4 }];
+    },
+  });
+
+  const receipt = await adapter.start_session({
+    url: "https://golf.example/start",
+    network_policy: {
+      allowed_hosts: ["golf.example"],
+      allow_private_networks: false,
+    },
+  }, { idFactory: ids() });
+
+  assert.equal(receipt.ok, true);
+  assert.deepEqual(resolved, ["golf.example"]);
+  assert.ok(shell.calls.length > 0);
+  assert.ok(codesOf(shell).every((code) => (
+    code.includes("AGENT_BROWSER_ALLOWED_DOMAINS='golf.example'")
+  )));
+});
+
+test("session network policy rejects private DNS before browser acquisition", async () => {
+  const shell = createShell();
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveHost: async () => [{ address: "169.254.169.254", family: 4 }],
+  });
+
+  const receipt = await adapter.start_session({
+    network_policy: {
+      allowed_hosts: ["metadata.example"],
+      allow_private_networks: false,
+    },
+  }, { idFactory: ids() });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  assert.equal(receipt.session_id, null);
+  assert.equal(shell.calls.length, 0);
 });
 
 test("local commands inherit the resolved Playwright browser environment", async () => {

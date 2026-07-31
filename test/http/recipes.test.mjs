@@ -42,6 +42,8 @@ function fakeRecipeService(overrides = {}) {
     promote: method("promote"),
     listRecipes: method("listRecipes"),
     inspectRecipe: method("inspectRecipe"),
+    deriveRecipe: method("deriveRecipe"),
+    recipeTool: method("recipeTool"),
     validateRecipeVersion: method("validateRecipeVersion"),
     activateRecipe: method("activateRecipe"),
     replayActive: method("replayActive"),
@@ -175,6 +177,55 @@ test("authenticated HTTP routes mirror every capture and Recipe service noun", a
         "inspectRecipe",
         { recipe_id: "golf-friday", version: 7 },
       ],
+    },
+    {
+      method: "GET",
+      path: "/recipes/golf-friday/versions/7/eligible-inputs",
+      call: [
+        "inspectRecipe",
+        {
+          recipe_id: "golf-friday",
+          version: 7,
+          eligible_inputs: true,
+        },
+      ],
+    },
+    {
+      method: "POST",
+      path: "/recipes/golf-friday/versions/7/derive",
+      body: {
+        tool: {
+          name: "golf_daily",
+          title: "Golf availability",
+          description: "Collect golf availability for one day.",
+        },
+        bindings: [],
+      },
+      call: [
+        "deriveRecipe",
+        {
+          recipe_id: "golf-friday",
+          version: 7,
+          spec: {
+            tool: {
+              name: "golf_daily",
+              title: "Golf availability",
+              description: "Collect golf availability for one day.",
+            },
+            bindings: [],
+          },
+        },
+      ],
+    },
+    {
+      method: "GET",
+      path: "/recipes/golf-friday/tool",
+      call: ["recipeTool", { recipe_id: "golf-friday" }],
+    },
+    {
+      method: "GET",
+      path: "/recipes/golf-friday/versions/7/tool",
+      call: ["recipeTool", { recipe_id: "golf-friday", version: 7 }],
     },
     {
       method: "POST",

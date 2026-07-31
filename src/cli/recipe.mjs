@@ -13,12 +13,14 @@ import { createProviderClient } from "./provider-client.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const BROWSER_COMMANDS = new Set(["validate", "replay"]);
-const FILE_INPUT_COMMANDS = new Set(["promote", "activate"]);
+const FILE_INPUT_COMMANDS = new Set(["promote", "derive", "activate"]);
 
 const USAGE = `Usage:
   browsey recipe promote <capture-id> --input <spec-json|path|->
   browsey recipe list
-  browsey recipe inspect <recipe-id> [--version <n>]
+  browsey recipe inspect <recipe-id> [--version <n>] [--eligible-inputs]
+  browsey recipe derive <recipe-id> <version> --input <derive-json|path|->
+  browsey recipe tool <recipe-id> [--version <n>]
   browsey recipe validate <recipe-id> <version> [--input <inputs-json|->] [--provider <local|steel>]
   browsey recipe activate <recipe-id> <version> --input <lifecycle-json|path|->
   browsey recipe replay <recipe-id> [--input <inputs-json|->] [--provider <local|steel>]
@@ -81,6 +83,8 @@ function parseRecipeArgs(argv) {
     "promote",
     "list",
     "inspect",
+    "derive",
+    "tool",
     "validate",
     "activate",
     "replay",
@@ -100,12 +104,20 @@ function parseRecipeArgs(argv) {
     provider_set: false,
     input: null,
     version_flag: null,
+    eligible_inputs: false,
     positionals: [],
   };
 
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (arg === "--json") continue;
+    if (arg === "--eligible-inputs") {
+      if (parsed.eligible_inputs) {
+        return { ok: false, error: "--eligible-inputs may be supplied only once." };
+      }
+      parsed.eligible_inputs = true;
+      continue;
+    }
     if (arg === "--input") {
       if (parsed.input !== null) return { ok: false, error: "--input may be supplied only once." };
       const value = rest[++index];
@@ -163,14 +175,19 @@ function validateRecipeArgs(parsed) {
   if (!["local", "steel"].includes(parsed.provider)) {
     return { ok: false, error: "--provider requires local or steel." };
   }
-  if (command !== "inspect" && parsed.version_flag !== null) {
+  if (!["inspect", "tool"].includes(command) && parsed.version_flag !== null) {
     return { ok: false, error: `--version is not valid for recipe ${command}.` };
+  }
+  if (command !== "inspect" && parsed.eligible_inputs) {
+    return { ok: false, error: `--eligible-inputs is not valid for recipe ${command}.` };
   }
 
   const expectedPositionals = {
     promote: 1,
     list: 0,
     inspect: 1,
+    derive: 2,
+    tool: 1,
     validate: 2,
     activate: 2,
     replay: 1,
@@ -184,7 +201,10 @@ function validateRecipeArgs(parsed) {
     };
   }
 
-  if (["promote", "activate", "rollback", "retire"].includes(command) && parsed.input === null) {
+  if (
+    ["promote", "derive", "activate", "rollback", "retire"].includes(command) &&
+    parsed.input === null
+  ) {
     const inputForms = FILE_INPUT_COMMANDS.has(command)
       ? "<json|path|->"
       : "<json|->";
@@ -193,11 +213,11 @@ function validateRecipeArgs(parsed) {
       error: `recipe ${command} requires --input ${inputForms}.`,
     };
   }
-  if (["list", "inspect"].includes(command) && parsed.input !== null) {
+  if (["list", "inspect", "tool"].includes(command) && parsed.input !== null) {
     return { ok: false, error: `--input is not valid for recipe ${command}.` };
   }
 
-  const versionRaw = ["validate", "activate", "rollback"].includes(command)
+  const versionRaw = ["derive", "validate", "activate", "rollback"].includes(command)
     ? positionals[1]
     : parsed.version_flag;
   let version;
@@ -215,13 +235,14 @@ function validateRecipeArgs(parsed) {
     input: parsed.input,
     id: positionals[0] ?? null,
     version,
+    eligible_inputs: parsed.eligible_inputs,
   };
 }
 
 function positionalUsageError(command) {
   if (command === "list") return "recipe list does not accept a recipe ID.";
   if (command === "promote") return "recipe promote requires exactly one capture ID.";
-  if (["validate", "activate", "rollback"].includes(command)) {
+  if (["derive", "validate", "activate", "rollback"].includes(command)) {
     return `recipe ${command} requires a recipe ID and version.`;
   }
   return `recipe ${command} requires exactly one recipe ID.`;
@@ -286,6 +307,20 @@ async function executeRecipe(parsed, input, service) {
   if (parsed.command === "list") return service.listRecipes();
   if (parsed.command === "inspect") {
     return service.inspectRecipe({
+      recipe_id: parsed.id,
+      ...(parsed.version === undefined ? {} : { version: parsed.version }),
+      ...(parsed.eligible_inputs ? { eligible_inputs: true } : {}),
+    });
+  }
+  if (parsed.command === "derive") {
+    return service.deriveRecipe({
+      recipe_id: parsed.id,
+      version: parsed.version,
+      spec: input,
+    });
+  }
+  if (parsed.command === "tool") {
+    return service.recipeTool({
       recipe_id: parsed.id,
       ...(parsed.version === undefined ? {} : { version: parsed.version }),
     });

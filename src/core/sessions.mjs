@@ -20,6 +20,7 @@ const START_OPTION_KEYS = Object.freeze([
   "storage_state",
   "viewport",
   "live_view",
+  "network_policy",
 ]);
 
 export const DEFAULT_FIRECRAWL_CAPABILITIES = deepFreeze({
@@ -35,6 +36,7 @@ export const DEFAULT_FIRECRAWL_CAPABILITIES = deepFreeze({
     storage_state: false,
     viewport: false,
     live_view: true,
+    network_policy: false,
   },
   residential_proxy: false,
   captcha_solving: false,
@@ -93,6 +95,7 @@ export function snapshotNativeCapabilities(value, provider) {
       storage_state: startOptions.storage_state,
       viewport: startOptions.viewport,
       live_view: startOptions.live_view,
+      network_policy: startOptions.network_policy,
     },
     residential_proxy: capabilities.residential_proxy,
     captcha_solving: capabilities.captcha_solving,

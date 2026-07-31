@@ -1,5 +1,6 @@
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { isCoreLabel, LABEL } from "../core/labels.mjs";
+import { urlsMatchDeclared } from "../core/postconditions.mjs";
 
 const PROBE_STRING_LIMIT = 256;
 const REF_LIMIT = 128;
@@ -303,6 +304,14 @@ export function evaluateCallerProof(postcondition = { kind: "none" }, state = {}
     case "url_contains": {
       if (!observedUrl(after)) return unobservable("url_unobserved");
       return matchedResult(stringIncludes(after.url, condition.text));
+    }
+    case "url_matches": {
+      if (!observedUrl(after)) return unobservable("url_unobserved");
+      return matchedResult(urlsMatchDeclared(
+        after.url,
+        condition.url,
+        condition.ignore_query_order,
+      ));
     }
     case "url_changed": {
       const beforeIssue = observationIssue(before);

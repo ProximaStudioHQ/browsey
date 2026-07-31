@@ -2029,6 +2029,7 @@ test("session-bound run_prompt returns unsupported without network calls", async
       storage_state: false,
       viewport: false,
       live_view: true,
+      network_policy: false,
     },
     residential_proxy: false,
     captcha_solving: false,

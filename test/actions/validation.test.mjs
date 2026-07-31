@@ -212,6 +212,44 @@ test("requires a non-none caller postcondition for click", () => {
   );
 });
 
+test("accepts only closed canonical url_matches proofs", () => {
+  const accepted = validateRunActionInput({
+    session_id: "bsn_1",
+    action: { type: "navigate", url: "https://example.test/search?date=2026-08-01" },
+    postcondition: {
+      kind: "url_matches",
+      url: "https://example.test/search?date=2026-08-01",
+      ignore_query_order: true,
+    },
+  });
+  assert.equal(accepted.ok, true);
+
+  for (const postcondition of [
+    {
+      kind: "url_matches",
+      url: "file:///private",
+      ignore_query_order: true,
+    },
+    {
+      kind: "url_matches",
+      url: "https://example.test/",
+      ignore_query_order: "yes",
+    },
+    {
+      kind: "url_matches",
+      url: "https://example.test/",
+      ignore_query_order: true,
+      extra: true,
+    },
+  ]) {
+    assert.equal(validateRunActionInput({
+      session_id: "bsn_1",
+      action: { type: "navigate", url: "https://example.test/" },
+      postcondition,
+    }).ok, false);
+  }
+});
+
 test("accepts only normalized HTTP(S) navigate URLs", () => {
   const https = validateRunActionInput({
     session_id: "bsn_1",

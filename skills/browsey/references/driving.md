@@ -145,6 +145,35 @@ start and before node zero. Local/Steel selector guards use a fixed direct-DOM
 inspection; Browsey never treats accessibility-snapshot absence as proof that a
 CSS selector is gone. Recipe v1 remains valid and immutable.
 
+Recipe schema v3 makes literal read-only Recipes reusable with explicit typed
+URL inputs:
+
+```bash
+npm run --silent browsey -- recipe inspect <recipe-id> --version <n> --eligible-inputs --json
+npm run --silent browsey -- recipe derive <recipe-id> <n> --input derive.json --json
+npm run --silent browsey -- recipe validate <recipe-id> <candidate-n> --input inputs.json --json
+npm run --silent browsey -- recipe activate <recipe-id> <candidate-n> --input activation.json --json
+npm run --silent browsey -- recipe replay <recipe-id> --input inputs.json --json
+npm run --silent browsey -- recipe tool <recipe-id> [--version <n>] --json
+```
+
+Eligible inputs are limited to whole path segments, query values, and
+structured fragment-query values. Derivation is explicit: the caller selects
+a stable slot ID and supplies the input name, title, description, closed JSON
+Schema, and one Browsey codec. Inputs never alter the origin, route skeleton,
+parameter names, selectors, actions, proofs, extraction, output schema, or
+code. The generated tool definition is transport-neutral; the CLI, HTTP, and a
+future MCP adapter expose the same immutable semantics.
+
+V3 activation needs one successful validation whose canonical input set
+differs from the captured baseline. The private store uses keyed commitments
+instead of persisting raw values. Healthy replay remains zero-model. Local and
+Steel install an exact Agent Browser host allowlist and preflight resolved
+addresses. A derive spec may add exact fixed resource hosts for required
+CDN/API/WebSocket dependencies; inputs cannot change them. Private and metadata
+destinations are denied unless a Local-only development Recipe explicitly opts
+in.
+
 ### Bounded repeated actions
 
 Use `run_batch` when one current page contains a bounded visible collection and
@@ -318,6 +347,9 @@ Capture and Recipe routes are also enabled by `browsey serve`:
 | `POST` | `/recipes/promote` | promote finalized capture |
 | `GET` | `/recipes` | list Recipes |
 | `GET` | `/recipes/:id[/versions/:n]` | inspect active/exact version |
+| `GET` | `/recipes/:id/versions/:n/eligible-inputs` | list safe derivation slots |
+| `POST` | `/recipes/:id/versions/:n/derive` | derive a parameterized candidate |
+| `GET` | `/recipes/:id[/versions/:n]/tool` | generate the Recipe tool contract |
 | `POST` | `/recipes/:id/versions/:n/validate` | replay and record validation |
 | `POST` | `/recipes/:id/versions/:n/activate` | activate candidate |
 | `POST` | `/recipes/:id/replay` | replay active version |

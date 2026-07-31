@@ -13,6 +13,7 @@ test("pins the initial postcondition kinds", () => {
   assert.deepEqual(POSTCONDITION_KINDS, [
     "none",
     "url_contains",
+    "url_matches",
     "url_changed",
     "text_visible",
     "visible",

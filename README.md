@@ -186,7 +186,12 @@ npm run --silent browsey -- session stop <session-id> --capture <capture-id> --j
 npm run --silent browsey -- capture finish <capture-id> --json
 npm run --silent browsey -- recipe promote <capture-id> --input promotion.json
 
-# A candidate must prove itself before it can become active.
+# Optional: turn selected safe URL values into named typed inputs.
+npm run --silent browsey -- recipe inspect <recipe-id> --version 1 --eligible-inputs
+npm run --silent browsey -- recipe derive <recipe-id> 1 --input derive.json
+npm run --silent browsey -- recipe tool <recipe-id> --version 2
+
+# A candidate must prove itself with an alternate input before it can become active.
 npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
 npm run --silent browsey -- recipe activate <recipe-id> <version> --input activation.json
 npm run --silent browsey -- recipe replay <recipe-id> --provider local
@@ -210,6 +215,25 @@ account UI is visible—and returns `auth_required` or `page_drifted` before
 replay can do work. Selector guards use a fixed direct-DOM check; an
 accessibility snapshot is never treated as proof that a selector is absent.
 Recipe v1 remains valid and immutable.
+
+Recipe schema v3 adds explicit parameterized replay without turning Recipes
+into string templates. Browsey can list eligible whole path segments, query
+values, and structured fragment-query values from a literal v1/v2 Recipe. A
+human or agent selects those slots once and supplies each input's stable name,
+plain-English title and description, closed JSON Schema, and one built-in
+codec. The origin, route structure, parameter names, actions, proofs,
+extraction, and output schema stay immutable.
+
+Every v3 replay validates and binds all inputs before browser acquisition,
+installs the Recipe's exact host allowlist for Local or Steel, proves the
+assembled final URL, and keeps bound values out of public Recipes, receipts,
+traces, and generated tool definitions. Activation requires a successful
+validation with canonical values different from the captured baseline; the
+private store compares keyed HMAC commitments and never persists the raw
+values. Derivation can explicitly add fixed CDN/API resource hosts that the
+page requires, but replay inputs can never change them. Private-network
+destinations are denied by default. An explicit Local development Recipe may
+opt in; Steel may not.
 
 ## Repeat a bounded action safely
 

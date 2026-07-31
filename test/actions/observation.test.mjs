@@ -323,6 +323,38 @@ test("caller URL and text proofs preserve matching semantics only when attested"
   );
   assert.equal(
     evaluateCallerProof(
+      {
+        kind: "url_matches",
+        url: "https://example.test/Profile?extra=1&mode=EDIT",
+        ignore_query_order: true,
+      },
+      {
+        before,
+        after: actionState({
+          url: "https://example.test/Profile?mode=EDIT&extra=1",
+        }),
+      },
+    ).state,
+    "passed",
+  );
+  assert.equal(
+    evaluateCallerProof(
+      {
+        kind: "url_matches",
+        url: "https://example.test/admin?mode=EDIT&extra=1",
+        ignore_query_order: true,
+      },
+      {
+        before,
+        after: actionState({
+          url: "https://example.test/Profile?mode=EDIT&extra=1",
+        }),
+      },
+    ).state,
+    "mismatch",
+  );
+  assert.equal(
+    evaluateCallerProof(
       { kind: "text_visible", text: "welcome back" },
       { before, after },
     ).state,

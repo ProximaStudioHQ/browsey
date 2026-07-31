@@ -1,5 +1,9 @@
 import { createRecipeRunId, createTraceId } from "../core/ids.mjs";
-import { sanitizePublicEvidenceRef } from "../core/evidence.mjs";
+import {
+  redactKnownValues,
+  sanitizePublicEvidenceRef,
+} from "../core/evidence.mjs";
+import { createInternalActionContext } from "../actions/internal-context.mjs";
 import {
   ENTRY_GUARD_INSPECTOR,
   evaluateEntryGuards,
@@ -10,6 +14,9 @@ import {
   validateJsonSchema,
 } from "./schema.mjs";
 import { assertValidAcquisitionReceipt } from "./receipt.mjs";
+import { bindParameterizedRecipe } from "./parameterization.mjs";
+
+const REPLAY_PARAMETER_VALUES = Symbol("browsey.recipe.replay-parameter-values");
 
 const DRIFT_LABELS = new Set([
   "navigation_failed",
@@ -38,7 +45,7 @@ export async function replayRecipe({
   const startedAt = asDate(clock());
   const runId = createRecipeRunId(context.idFactory);
   const traceId = createTraceId(context.idFactory);
-  const callContext = {
+  let callContext = {
     ...context,
     trace_id: traceId,
     action_id: undefined,
@@ -102,6 +109,31 @@ export async function replayRecipe({
     });
   }
 
+  let parameterBinding = null;
+  if (normalizedRecipe.schema_version === 3) {
+    try {
+      parameterBinding = bindParameterizedRecipe(normalizedRecipe, inputValidation.value);
+      callContext = createInternalActionContext(callContext, {
+        mode: "observation",
+        sensitive_values: parameterBinding.sensitive_values,
+      });
+    } catch {
+      return finish(base, startedAt, clock, {
+        ok: false,
+        status: "failed",
+        output: null,
+        failure: {
+          node_id: null,
+          node_index: -1,
+          label: "validation_failed",
+          message: "Recipe inputs could not be safely bound to the declared URL slots.",
+          retry_hint: "Correct the Recipe inputs before replaying.",
+          details: null,
+        },
+      });
+    }
+  }
+
   let sessionId = null;
   let provider = base.provider;
   let usefulAcquisition = false;
@@ -114,7 +146,14 @@ export async function replayRecipe({
     const profileInput = normalizedRecipe.session.profile_key_input;
     const startInput = profileInput === null
       ? {}
-      : { profile_key: inputs[profileInput] };
+      : { profile_key: inputValidation.value[profileInput] };
+    if (normalizedRecipe.schema_version === 3) {
+      startInput.network_policy = {
+        allowed_hosts: normalizedRecipe.network_policy.allowed_hosts,
+        allow_private_networks:
+          normalizedRecipe.network_policy.allow_private_networks,
+      };
+    }
     const start = await client.start_session(startInput, callContext);
     collectEvidence(evidenceRefs, start);
     provider = typeof start?.provider === "string" && start.provider !== ""
@@ -204,6 +243,7 @@ export async function replayRecipe({
           client,
           sessionId,
           node,
+          url: parameterBinding?.urls[node.id],
           context: callContext,
         });
         collectEvidence(evidenceRefs, receipt);
@@ -339,18 +379,23 @@ export async function replayRecipe({
   if (terminal !== null) {
     base.challenge = normalizeChallenge(terminal.challenge);
     base.human_required = terminal.human_required === true;
-    return finish(base, startedAt, clock, {
+    return attachReplayParameterValues(scrubBoundReceipt(finish(base, startedAt, clock, {
       ...terminal,
       challenge: base.challenge,
       human_required: base.human_required,
-    });
+    }), parameterBinding), parameterBinding?.commitment_values);
   }
-  return finish(base, startedAt, clock, {
+  return attachReplayParameterValues(scrubBoundReceipt(finish(base, startedAt, clock, {
     ok: true,
     status: "acquisition_complete",
     output,
     failure: null,
-  });
+  }), parameterBinding), parameterBinding?.commitment_values);
+}
+
+export function getReplayParameterValues(receipt) {
+  const values = receipt?.[REPLAY_PARAMETER_VALUES];
+  return Array.isArray(values) ? values.map((entry) => ({ ...entry })) : [];
 }
 
 export function failedActiveReplayReceipt({
@@ -400,12 +445,20 @@ export function failedActiveReplayReceipt({
   });
 }
 
-async function runActionNode({ client, sessionId, node, context }) {
+async function runActionNode({ client, sessionId, node, url, context }) {
   if (node.kind === "navigate") {
+    const destination = node.url.literal ?? url;
+    const postcondition = node.proof.kind === "url_matches_declared"
+      ? {
+          kind: "url_matches",
+          url: destination,
+          ignore_query_order: node.proof.ignore_query_order,
+        }
+      : node.proof;
     return client.run_action({
       session_id: sessionId,
-      action: { type: "navigate", url: node.url.literal },
-      postcondition: node.proof,
+      action: { type: "navigate", url: destination },
+      postcondition,
     }, context);
   }
   return client.run_action({
@@ -420,6 +473,46 @@ async function runActionNode({ client, sessionId, node, context }) {
     },
     postcondition: node.proof,
   }, context);
+}
+
+function attachReplayParameterValues(receipt, values) {
+  if (!Array.isArray(values) || values.length === 0) return receipt;
+  Object.defineProperty(receipt, REPLAY_PARAMETER_VALUES, {
+    value: Object.freeze(values.map((entry) => Object.freeze({ ...entry }))),
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
+  return receipt;
+}
+
+function scrubBoundReceipt(receipt, binding) {
+  if (binding === null) return receipt;
+  const values = binding.commitment_values.map(({ canonical }) => canonical);
+  return {
+    ...receipt,
+    output: redactKnownValues(receipt.output, values),
+    proofs: receipt.proofs.map((proof) => ({
+      ...proof,
+      ...(Object.hasOwn(proof, "details")
+        ? { details: redactKnownValues(proof.details, values) }
+        : {}),
+    })),
+    failure: receipt.failure === null
+      ? null
+      : {
+          ...receipt.failure,
+          message: redactKnownValues(receipt.failure.message, values),
+          retry_hint: redactKnownValues(receipt.failure.retry_hint, values),
+          details: redactKnownValues(receipt.failure.details, values),
+        },
+    challenge: receipt.challenge === null
+      ? null
+      : {
+          ...receipt.challenge,
+          description: redactKnownValues(receipt.challenge.description, values),
+        },
+  };
 }
 
 async function captureDiagnostic(client, sessionId, context, evidenceRefs) {

@@ -17,9 +17,10 @@ const NATIVE_CAPABILITY_KEYS = Object.freeze([
 ]);
 
 const START_OPTION_KEYS = Object.freeze([
-  "initial_url",
-  "live_view",
-  "profile_key",
+      "initial_url",
+      "live_view",
+      "network_policy",
+      "profile_key",
   "storage_state",
   "viewport",
 ]);

@@ -53,6 +53,7 @@ export function createSteelAdapter(options = {}) {
       storage_state: true,
       viewport: true,
       live_view: false,
+      network_policy: true,
     },
     residential_proxy: useProxy,
     captcha_solving: solveCaptcha,
@@ -117,5 +118,6 @@ export function createSteelAdapter(options = {}) {
     lifecycle,
     execDecorator,
     runShell: options.runShell ?? defaultRunShell,
+    ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
   });
 }

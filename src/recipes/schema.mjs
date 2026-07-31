@@ -9,8 +9,12 @@ const INPUT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const OUTPUT_PATH_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const CAPTURE_ID_PATTERN = /^bcp_[a-z0-9]{8,64}$/;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
+const SLOT_ID_PATTERN = /^rsl_[a-f0-9]{24}$/;
+const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_ERRORS = 50;
 const MAX_NODES = 100;
+const MAX_INPUTS = 64;
+const MAX_URL_COMPONENTS = 256;
 const MAX_RECIPE_VERSION = 1_000_000;
 const MAX_CAPTURE_SEQUENCE = 512;
 const MAX_EXTRACTION_ITEMS = 200;
@@ -45,6 +49,8 @@ const SCHEMA_FIELDS = new Set([
   "minLength",
   "maxLength",
   "enum",
+  "title",
+  "description",
 ]);
 
 const MATCH_FIELDS = new Set([
@@ -80,22 +86,26 @@ export function validateRecipe(value, options = {}) {
 
   const recipe = graph.value;
   const errors = [];
-  const optionalRecipeFields = recipe?.schema_version === 2
+  const optionalRecipeFields = [2, 3].includes(recipe?.schema_version)
     ? ["entry_guards"]
     : [];
+  const requiredRecipeFields = [
+    "schema_version",
+    "recipe_id",
+    "recipe_version",
+    "digest",
+    "source_capture_id",
+    ...(recipe?.schema_version === 3
+      ? ["derived_from", "tool", "network_policy"]
+      : []),
+    "input_schema",
+    "session",
+    "nodes",
+    "output_contract",
+  ];
   if (!expectClosedObject(
     recipe,
-    [
-      "schema_version",
-      "recipe_id",
-      "recipe_version",
-      "digest",
-      "source_capture_id",
-      "input_schema",
-      "session",
-      "nodes",
-      "output_contract",
-    ],
+    requiredRecipeFields,
     optionalRecipeFields,
     "$",
     errors,
@@ -103,16 +113,21 @@ export function validateRecipe(value, options = {}) {
     return invalidResult(errors);
   }
 
-  if (![1, 2].includes(recipe.schema_version)) {
+  if (![1, 2, 3].includes(recipe.schema_version)) {
     addError(
       errors,
       "$.schema_version",
       "unsupported_schema_version",
-      "schema_version must be 1 or 2.",
+      "schema_version must be 1, 2, or 3.",
     );
   }
-  if (recipe.schema_version === 2) {
+  if ([2, 3].includes(recipe.schema_version)) {
     validateEntryGuards(recipe.entry_guards ?? [], "$.entry_guards", errors);
+  }
+  if (recipe.schema_version === 3) {
+    validateDerivedFrom(recipe.derived_from, "$.derived_from", errors);
+    validateTool(recipe.tool, "$.tool", errors);
+    validateNetworkPolicy(recipe.network_policy, "$.network_policy", errors);
   }
   requirePattern(
     recipe.recipe_id,
@@ -161,7 +176,13 @@ export function validateRecipe(value, options = {}) {
     for (let index = 0; index < recipe.nodes.length; index += 1) {
       const node = recipe.nodes[index];
       const path = `$.nodes[${index}]`;
-      validateRecipeNode(node, recipe.input_schema, path, errors);
+      validateRecipeNode(
+        node,
+        recipe.input_schema,
+        recipe.schema_version,
+        path,
+        errors,
+      );
 
       if (isPlainObject(node) && typeof node.id === "string") {
         if (nodeIds.has(node.id)) {
@@ -188,6 +209,10 @@ export function validateRecipe(value, options = {}) {
   }
 
   validateOutputContract(recipe.output_contract, "$.output_contract", errors);
+  if (recipe.schema_version === 3) {
+    validateParameterizedBindings(recipe, errors);
+    validateRecipeHosts(recipe, errors);
+  }
 
   if (
     errors.length === 0 &&
@@ -367,7 +392,7 @@ export function validateExtractionNode(value) {
     : { ok: true, value: graph.value };
 }
 
-function validateRecipeNode(node, inputSchema, path, errors) {
+function validateRecipeNode(node, inputSchema, schemaVersion, path, errors) {
   if (!isPlainObject(node)) {
     addError(errors, path, "invalid_type", "Recipe nodes must be objects.");
     return;
@@ -394,8 +419,13 @@ function validateRecipeNode(node, inputSchema, path, errors) {
 
   if (node.kind === "navigate") {
     if (!expectClosedObject(node, ["id", "kind", "url", "proof"], [], path, errors)) return;
-    validateUrlBinding(node.url, `${path}.url`, errors);
-    validateUrlProof(node.proof, `${path}.proof`, errors, { allowChanged: true });
+    if (schemaVersion === 3) {
+      validateStructuredUrl(node.url, inputSchema, `${path}.url`, errors);
+      validateDeclaredUrlProof(node.proof, `${path}.proof`, errors);
+    } else {
+      validateUrlBinding(node.url, `${path}.url`, errors);
+      validateUrlProof(node.proof, `${path}.proof`, errors, { allowChanged: true });
+    }
     return;
   }
 
@@ -407,6 +437,194 @@ function validateRecipeNode(node, inputSchema, path, errors) {
   }
 
   validateExtractionShape(node, path, errors, { hasNodeFields: true });
+}
+
+function validateStructuredUrl(value, inputSchema, path, errors) {
+  if (!expectClosedObject(
+    value,
+    ["origin", "path", "query", "fragment"],
+    [],
+    path,
+    errors,
+  )) return;
+
+  validateFixedOrigin(value.origin, `${path}.origin`, errors);
+  if (
+    !Array.isArray(value.path) ||
+    value.path.length > MAX_URL_COMPONENTS
+  ) {
+    addError(
+      errors,
+      `${path}.path`,
+      "invalid_url_binding",
+      `path must contain at most ${MAX_URL_COMPONENTS} structured segments.`,
+    );
+  } else {
+    value.path.forEach((segment, index) => {
+      validateUrlValue(
+        segment,
+        inputSchema,
+        `${path}.path[${index}]`,
+        errors,
+        { pathSegment: true },
+      );
+    });
+  }
+  validateStructuredQuery(value.query, inputSchema, `${path}.query`, errors);
+  if (!expectClosedObject(
+    value.fragment,
+    ["path", "query"],
+    [],
+    `${path}.fragment`,
+    errors,
+  )) return;
+  validateFragmentPath(value.fragment.path, `${path}.fragment.path`, errors);
+  validateStructuredQuery(
+    value.fragment.query,
+    inputSchema,
+    `${path}.fragment.query`,
+    errors,
+  );
+}
+
+function validateFixedOrigin(value, path, errors) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) {
+    addError(errors, path, "unsafe_url", "origin must be a bounded HTTP(S) origin.");
+    return;
+  }
+  try {
+    const parsed = new URL(value);
+    if (
+      !["http:", "https:"].includes(parsed.protocol) ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.origin !== value ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      throw new TypeError();
+    }
+  } catch {
+    addError(errors, path, "unsafe_url", "origin must be one canonical HTTP(S) origin.");
+  }
+}
+
+function validateStructuredQuery(value, inputSchema, path, errors) {
+  if (!Array.isArray(value) || value.length > MAX_URL_COMPONENTS) {
+    addError(
+      errors,
+      path,
+      "invalid_url_binding",
+      `query must contain at most ${MAX_URL_COMPONENTS} entries.`,
+    );
+    return;
+  }
+  const names = new Set();
+  value.forEach((entry, index) => {
+    const entryPath = `${path}[${index}]`;
+    if (!expectClosedObject(entry, ["name", "value"], [], entryPath, errors)) return;
+    requireUrlComponentText(entry.name, `${entryPath}.name`, errors, 256);
+    if (names.has(entry.name)) {
+      addError(
+        errors,
+        `${entryPath}.name`,
+        "duplicate_query_name",
+        "Structured query names must be unique.",
+      );
+    }
+    names.add(entry.name);
+    validateUrlValue(entry.value, inputSchema, `${entryPath}.value`, errors);
+  });
+}
+
+function validateUrlValue(value, inputSchema, path, errors, options = {}) {
+  if (!isPlainObject(value)) {
+    addError(errors, path, "invalid_url_binding", "URL values must be structured objects.");
+    return;
+  }
+  if (Object.hasOwn(value, "literal")) {
+    if (!expectClosedObject(value, ["literal"], [], path, errors)) return;
+    requireUrlComponentText(value.literal, `${path}.literal`, errors, 2_048, {
+      allowEmpty: true,
+      pathSegment: options.pathSegment === true,
+    });
+    return;
+  }
+  if (!expectClosedObject(
+    value,
+    ["input", "codec", "slot_id"],
+    [],
+    path,
+    errors,
+  )) return;
+  requirePattern(
+    value.input,
+    INPUT_NAME_PATTERN,
+    `${path}.input`,
+    "invalid_input_name",
+    "URL input must use a safe input name.",
+    errors,
+  );
+  requirePattern(
+    value.slot_id,
+    SLOT_ID_PATTERN,
+    `${path}.slot_id`,
+    "invalid_slot_id",
+    "URL input must retain its eligible slot ID.",
+    errors,
+  );
+  const codecs = options.pathSegment
+    ? ["slug_v1", "uint_decimal_v1"]
+    : ["component_text_v1", "slug_v1", "uint_decimal_v1"];
+  if (!codecs.includes(value.codec)) {
+    addError(
+      errors,
+      `${path}.codec`,
+      "invalid_codec",
+      `codec must be one of: ${codecs.join(", ")}.`,
+    );
+  }
+  if (
+    typeof value.input === "string" &&
+    !schemaHasProperty(inputSchema, value.input)
+  ) {
+    addError(
+      errors,
+      `${path}.input`,
+      "unknown_input",
+      "URL input must name a property in input_schema.",
+    );
+  }
+  if (
+    typeof value.input === "string" &&
+    !inputSchema?.required?.includes(value.input)
+  ) {
+    addError(
+      errors,
+      `${path}.input`,
+      "optional_url_input",
+      "URL inputs must be required by input_schema.",
+    );
+  }
+}
+
+function validateDeclaredUrlProof(proof, path, errors) {
+  if (!expectClosedObject(
+    proof,
+    ["kind", "ignore_query_order"],
+    [],
+    path,
+    errors,
+  )) return;
+  if (proof.kind !== "url_matches_declared" || proof.ignore_query_order !== true) {
+    addError(
+      errors,
+      path,
+      "invalid_proof",
+      "Parameterized navigation must prove the declared URL with query-order tolerance.",
+    );
+  }
 }
 
 function validateUrlBinding(binding, path, errors) {
@@ -682,6 +900,17 @@ function validateInputSchema(schema, path, errors) {
       "input_schema must be a closed object schema.",
     );
   }
+  if (
+    isPlainObject(schema.properties) &&
+    Object.keys(schema.properties).length > MAX_INPUTS
+  ) {
+    addError(
+      errors,
+      `${path}.properties`,
+      "invalid_input_schema",
+      `input_schema may declare at most ${MAX_INPUTS} inputs.`,
+    );
+  }
 }
 
 function validateSession(session, inputSchema, path, errors) {
@@ -729,6 +958,221 @@ function validateOutputContract(contract, path, errors) {
   validateJsonSchemaDocument(contract.json_schema, `${path}.json_schema`, errors);
 }
 
+function validateDerivedFrom(value, path, errors) {
+  if (!expectClosedObject(
+    value,
+    ["recipe_version", "recipe_digest"],
+    [],
+    path,
+    errors,
+  )) return;
+  requireBoundedPositiveInteger(
+    value.recipe_version,
+    MAX_RECIPE_VERSION,
+    `${path}.recipe_version`,
+    errors,
+  );
+  requirePattern(
+    value.recipe_digest,
+    DIGEST_PATTERN,
+    `${path}.recipe_digest`,
+    "invalid_digest",
+    "derived_from.recipe_digest must be a sha256 digest.",
+    errors,
+  );
+}
+
+function validateTool(value, path, errors) {
+  if (!expectClosedObject(
+    value,
+    ["name", "title", "description"],
+    [],
+    path,
+    errors,
+  )) return;
+  requirePattern(
+    value.name,
+    TOOL_NAME_PATTERN,
+    `${path}.name`,
+    "invalid_tool_name",
+    "tool.name must be a safe lower_snake_case identifier.",
+    errors,
+  );
+  requireBoundedText(value.title, `${path}.title`, errors, 120);
+  requireBoundedText(value.description, `${path}.description`, errors, 500);
+}
+
+function validateNetworkPolicy(value, path, errors) {
+  if (!expectClosedObject(
+    value,
+    ["mode", "allowed_hosts", "allow_private_networks"],
+    [],
+    path,
+    errors,
+  )) return;
+  if (value.mode !== "recipe_hosts_v1") {
+    addError(
+      errors,
+      `${path}.mode`,
+      "invalid_network_policy",
+      "network policy mode must be recipe_hosts_v1.",
+    );
+  }
+  if (
+    !Array.isArray(value.allowed_hosts) ||
+    value.allowed_hosts.length === 0 ||
+    value.allowed_hosts.length > MAX_NODES
+  ) {
+    addError(
+      errors,
+      `${path}.allowed_hosts`,
+      "invalid_network_policy",
+      `allowed_hosts must contain from 1 to ${MAX_NODES} exact hosts.`,
+    );
+  } else {
+    const seen = new Set();
+    value.allowed_hosts.forEach((host, index) => {
+      if (!isCanonicalHost(host)) {
+        addError(
+          errors,
+          `${path}.allowed_hosts[${index}]`,
+          "invalid_network_policy",
+          "allowed_hosts entries must be canonical exact hosts without wildcards.",
+        );
+      }
+      if (seen.has(host)) {
+        addError(
+          errors,
+          `${path}.allowed_hosts[${index}]`,
+          "invalid_network_policy",
+          "allowed_hosts entries must be unique.",
+        );
+      }
+      seen.add(host);
+    });
+    if (value.allowed_hosts.join("\0") !== [...value.allowed_hosts].sort().join("\0")) {
+      addError(
+        errors,
+        `${path}.allowed_hosts`,
+        "invalid_network_policy",
+        "allowed_hosts must be sorted as one canonical set.",
+      );
+    }
+  }
+  if (typeof value.allow_private_networks !== "boolean") {
+    addError(
+      errors,
+      `${path}.allow_private_networks`,
+      "invalid_network_policy",
+      "allow_private_networks must be boolean.",
+    );
+  }
+}
+
+function validateRecipeHosts(recipe, errors) {
+  const origins = recipe.nodes
+    .filter((node) => node?.kind === "navigate" && typeof node?.url?.origin === "string")
+    .map((node) => {
+      try {
+        return new URL(node.url.origin).hostname;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  const expected = [...new Set(origins)].sort();
+  const declared = Array.isArray(recipe.network_policy?.allowed_hosts)
+    ? [...new Set(recipe.network_policy.allowed_hosts)].sort()
+    : [];
+  if (expected.some((host) => !declared.includes(host))) {
+    addError(
+      errors,
+      "$.network_policy.allowed_hosts",
+      "invalid_network_policy",
+      "allowed_hosts must include every fixed Recipe navigation origin.",
+    );
+  }
+}
+
+function validateParameterizedBindings(recipe, errors) {
+  const seenSlots = new Set();
+  const inputCodecs = new Map();
+  let bindingCount = 0;
+
+  for (let nodeIndex = 0; nodeIndex < recipe.nodes.length; nodeIndex += 1) {
+    const node = recipe.nodes[nodeIndex];
+    if (node?.kind !== "navigate" || !isPlainObject(node.url)) continue;
+    const values = [
+      ...(Array.isArray(node.url.path) ? node.url.path : []),
+      ...(Array.isArray(node.url.query)
+        ? node.url.query.map((entry) => entry?.value)
+        : []),
+      ...(Array.isArray(node.url.fragment?.query)
+        ? node.url.fragment.query.map((entry) => entry?.value)
+        : []),
+    ];
+    for (const value of values) {
+      if (!isPlainObject(value) || !Object.hasOwn(value, "input")) continue;
+      bindingCount += 1;
+      const path = `$.nodes[${nodeIndex}].url`;
+      if (seenSlots.has(value.slot_id)) {
+        addError(
+          errors,
+          path,
+          "duplicate_slot_id",
+          "Each parameterized URL slot ID may appear only once.",
+        );
+      }
+      seenSlots.add(value.slot_id);
+
+      const priorCodec = inputCodecs.get(value.input);
+      if (priorCodec !== undefined && priorCodec !== value.codec) {
+        addError(
+          errors,
+          path,
+          "inconsistent_input_codec",
+          "Repeated Recipe inputs must use one codec.",
+        );
+      }
+      inputCodecs.set(value.input, value.codec);
+
+      const schema = recipe.input_schema?.properties?.[value.input];
+      const expectedType = value.codec === "uint_decimal_v1"
+        ? "integer"
+        : "string";
+      if (!isPlainObject(schema) || schema.type !== expectedType) {
+        addError(
+          errors,
+          `$.input_schema.properties.${quotePath(value.input)}`,
+          "invalid_input_codec",
+          `${value.codec} requires a ${expectedType} input schema.`,
+        );
+      }
+      if (
+        !isPlainObject(schema) ||
+        typeof schema.title !== "string" ||
+        typeof schema.description !== "string"
+      ) {
+        addError(
+          errors,
+          `$.input_schema.properties.${quotePath(value.input)}`,
+          "missing_input_semantics",
+          "Parameterized inputs require a title and description.",
+        );
+      }
+    }
+  }
+
+  if (bindingCount === 0) {
+    addError(
+      errors,
+      "$.nodes",
+      "missing_parameter_binding",
+      "Recipe schema v3 requires at least one parameterized URL slot.",
+    );
+  }
+}
+
 function validateJsonSchemaDocument(schema, path, errors, depth = 0) {
   if (errors.length >= MAX_ERRORS) return;
   if (!isPlainObject(schema)) {
@@ -747,6 +1191,17 @@ function validateJsonSchemaDocument(schema, path, errors, depth = 0) {
         `${path}.${quotePath(key)}`,
         "unsupported_schema",
         `Unsupported JSON Schema keyword: ${key}`,
+      );
+    }
+  }
+
+  for (const field of ["title", "description"]) {
+    if (Object.hasOwn(schema, field)) {
+      requireBoundedText(
+        schema[field],
+        `${path}.${field}`,
+        errors,
+        field === "title" ? 120 : 500,
       );
     }
   }
@@ -957,6 +1412,68 @@ function schemaHasStringProperty(schema, name) {
     isPlainObject(schema.properties[name]) &&
     schema.properties[name].type === "string"
   );
+}
+
+function schemaHasProperty(schema, name) {
+  return (
+    isPlainObject(schema) &&
+    isPlainObject(schema.properties) &&
+    isPlainObject(schema.properties[name])
+  );
+}
+
+function requireUrlComponentText(
+  value,
+  path,
+  errors,
+  maxLength,
+  options = {},
+) {
+  if (
+    typeof value !== "string" ||
+    (!options.allowEmpty && value.length === 0) ||
+    value.length > maxLength ||
+    /[\u0000-\u001f\u007f]/u.test(value) ||
+    (options.pathSegment === true && /[/?#]/u.test(value))
+  ) {
+    addError(
+      errors,
+      path,
+      "invalid_url_component",
+      "URL component must be bounded text without controls or structural delimiters.",
+    );
+  }
+}
+
+function validateFragmentPath(value, path, errors) {
+  if (
+    typeof value !== "string" ||
+    value.length > 2_048 ||
+    /[\u0000-\u001f\u007f?]/u.test(value)
+  ) {
+    addError(
+      errors,
+      path,
+      "invalid_url_component",
+      "fragment path must be bounded fixed text without controls or query delimiters.",
+    );
+  }
+}
+
+function isCanonicalHost(value) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 253 ||
+    value.includes("*") ||
+    value !== value.toLowerCase()
+  ) return false;
+  try {
+    const parsed = new URL(`https://${value}/`);
+    return parsed.hostname === value && parsed.username === "" && parsed.password === "";
+  } catch {
+    return false;
+  }
 }
 
 function expectClosedObject(

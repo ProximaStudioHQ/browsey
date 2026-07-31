@@ -3,8 +3,15 @@ import { sanitizePublicEvidenceOutput } from "../core/evidence.mjs";
 import { promoteCapture } from "./promote.mjs";
 import {
   failedActiveReplayReceipt,
+  getReplayParameterValues,
   replayRecipe,
 } from "./replay.mjs";
+import {
+  createRecipeToolDefinition,
+  deriveParameterizedRecipe,
+  enumerateEligibleRecipeSlots,
+  getDerivationBaselineValues,
+} from "./parameterization.mjs";
 
 export function createRecipeService({
   client,
@@ -76,7 +83,11 @@ export function createRecipeService({
       };
     },
 
-    async inspectRecipe({ recipe_id: recipeId, version } = {}) {
+    async inspectRecipe({
+      recipe_id: recipeId,
+      version,
+      eligible_inputs: eligibleInputs = false,
+    } = {}) {
       const inspected = version === undefined
         ? await recipeStore.inspect(recipeId)
         : await recipeStore.inspect(recipeId, { version });
@@ -89,6 +100,51 @@ export function createRecipeService({
         active_version: inspected.active_version,
         last_validation_id: inspected.last_validation_id,
         recipe: clone(inspected.recipe),
+        ...(eligibleInputs
+          ? {
+              eligible_inputs: clone(
+                enumerateEligibleRecipeSlots(inspected.recipe),
+              ),
+            }
+          : {}),
+      };
+    },
+
+    async deriveRecipe({
+      recipe_id: recipeId,
+      version,
+      spec,
+    } = {}) {
+      const inspected = await recipeStore.inspect(recipeId, { version });
+      const draft = deriveParameterizedRecipe({
+        source: inspected.recipe,
+        spec,
+      });
+      const candidate = await recipeStore.createCandidate(draft, {
+        baseline_values: getDerivationBaselineValues(draft),
+      });
+      return {
+        ok: true,
+        status: "recipe_derived",
+        recipe_id: candidate.recipe_id,
+        source_version: inspected.recipe.recipe_version,
+        candidate_version: candidate.recipe_version,
+        validation: {
+          status: "required",
+          reason: "alternate_input",
+        },
+        recipe: clone(candidate),
+      };
+    },
+
+    async recipeTool({ recipe_id: recipeId, version } = {}) {
+      const inspected = version === undefined
+        ? await recipeStore.inspect(recipeId)
+        : await recipeStore.inspect(recipeId, { version });
+      return {
+        ok: true,
+        status: "recipe_tool_generated",
+        tool: clone(createRecipeToolDefinition(inspected.recipe)),
       };
     },
 
@@ -109,6 +165,7 @@ export function createRecipeService({
         recipe_digest: inspected.recipe.digest,
         active_version_at_validation: inspected.active_version,
         provider: receipt.provider ?? client.capabilities().provider,
+        parameter_values: getReplayParameterValues(receipt),
         receipt,
       });
       const passed = validation.success === true;

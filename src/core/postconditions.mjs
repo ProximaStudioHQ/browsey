@@ -22,6 +22,13 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
         `Expected URL to contain ${JSON.stringify(condition.text)}.`,
         { url: after.url ?? null },
       );
+    case "url_matches":
+      return result(
+        kind,
+        urlsMatchDeclared(after.url, condition.url, condition.ignore_query_order),
+        "Expected URL to match the declared URL.",
+        { url: after.url ?? null },
+      );
     case "url_changed":
       return result(
         kind,
@@ -118,6 +125,32 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
     default:
       return failed(kind, `Unsupported postcondition: ${String(kind)}`);
   }
+}
+
+export function urlsMatchDeclared(actual, expected, ignoreQueryOrder = false) {
+  try {
+    const observed = new URL(actual);
+    const declared = new URL(expected);
+    if (!ignoreQueryOrder) return observed.href === declared.href;
+    if (
+      observed.protocol !== declared.protocol ||
+      observed.username !== declared.username ||
+      observed.password !== declared.password ||
+      observed.host !== declared.host ||
+      observed.pathname !== declared.pathname ||
+      observed.hash !== declared.hash
+    ) return false;
+    return canonicalSearch(observed.searchParams) === canonicalSearch(declared.searchParams);
+  } catch {
+    return false;
+  }
+}
+
+function canonicalSearch(searchParams) {
+  return [...searchParams]
+    .map(([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`)
+    .sort()
+    .join("\0");
 }
 
 function result(kind, ok, message, details) {

@@ -1,4 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -34,18 +39,25 @@ export function createFileRecipeStore(options = {}) {
   return Object.freeze({
     kind: "file",
     root,
-    createCandidate: (draft) => withRecipeLock(root, draft?.recipe_id, options, async () => {
+    createCandidate: (draft, metadata = {}) => withRecipeLock(
+      root,
+      draft?.recipe_id,
+      options,
+      async () => {
       const recipeId = assertRecipeId(draft?.recipe_id);
       const registry = await readRegistry(root, recipeId) ?? createRegistry(recipeId, now);
       return createCandidateLocked({
         root,
         recipeId,
         draft,
+        metadata,
         registry,
         registryWriter,
         now,
+        options,
       });
-    }),
+      },
+    ),
 
     inspect: async (recipeId, inspectOptions = {}) => {
       const id = assertRecipeId(recipeId);
@@ -97,12 +109,26 @@ export function createFileRecipeStore(options = {}) {
         throw new Error("Validation recipe digest does not match the immutable version.");
       }
       const activeVersionAtValidation = validationActiveVersion(input);
-
-      const validationId = createValidationId(idFactory);
+      const recipe = await readVerifiedRecipe(
+        root,
+        recipeId,
+        input.recipe_version,
+        state.digest,
+      );
       const success = input.receipt?.ok === true &&
         input.receipt?.status === "acquisition_complete";
+      const parameterCommitment = recipe.schema_version === 3 && success
+        ? await parameterCommitmentFor(
+            root,
+            recipe,
+            input.parameter_values,
+            options,
+          )
+        : null;
+
+      const validationId = createValidationId(idFactory);
       const record = {
-        schema_version: 1,
+        schema_version: recipe.schema_version === 3 ? 2 : 1,
         validation_id: validationId,
         recipe_id: recipeId,
         recipe_version: input.recipe_version,
@@ -112,6 +138,9 @@ export function createFileRecipeStore(options = {}) {
         run_id: nullableString(input.receipt?.run_id),
         receipt_digest: digestJson(input.receipt ?? null),
         success,
+        ...(parameterCommitment === null
+          ? {}
+          : { parameter_commitment: parameterCommitment }),
         validated_at: isoNow(now),
       };
       const validationPath = recipeValidationPath(root, recipeId, validationId);
@@ -120,7 +149,7 @@ export function createFileRecipeStore(options = {}) {
       state.last_validation_id = validationId;
       registry.updated_at = isoNow(now);
       await registryWriter(root, recipeId, registry);
-      return clone(record);
+      return publicValidationRecord(record);
     }),
 
     activate: (input) => activateVersion({
@@ -187,6 +216,28 @@ async function activateVersion({
     if (validation.success !== true) {
       throw new Error("Activation requires a successful validation.");
     }
+    const recipe = await readVerifiedRecipe(
+      root,
+      recipeId,
+      input.recipe_version,
+      target.digest,
+    );
+    if (recipe.schema_version === 3) {
+      const baseline = await readJson(
+        recipeBaselinePath(root, recipeId, input.recipe_version),
+      );
+      if (
+        baseline?.schema_version !== 1 ||
+        baseline.recipe_digest !== recipe.digest ||
+        typeof baseline.parameter_commitment !== "string" ||
+        typeof validation.parameter_commitment !== "string"
+      ) {
+        throw new Error("Parameterized activation requires private commitment evidence.");
+      }
+      if (baseline.parameter_commitment === validation.parameter_commitment) {
+        throw new Error("Parameterized activation requires a successful alternate input validation.");
+      }
+    }
     if (validation.active_version_at_validation !== input.expected_active_version) {
       throw new Error(
         requireFresh
@@ -212,9 +263,11 @@ async function createCandidateLocked({
   root,
   recipeId,
   draft,
+  metadata,
   registry,
   registryWriter,
   now,
+  options,
 }) {
   for (;;) {
     const version = registry.next_version;
@@ -225,6 +278,7 @@ async function createCandidateLocked({
     const orphan = await readOptionalJson(versionPath);
     if (orphan !== null) {
       const recovered = verifyRecipeArtifact(orphan, recipeId, version);
+      await ensureCandidateBaseline(root, recovered, metadata, options);
       registerCandidate(registry, recovered, now);
       await registryWriter(root, recipeId, registry);
       if (recovered.digest === recipe.digest) return clone(recovered);
@@ -232,6 +286,7 @@ async function createCandidateLocked({
     }
 
     await writeExclusiveJson(versionPath, recipe);
+    await ensureCandidateBaseline(root, recipe, metadata, options);
     registerCandidate(registry, recipe, now);
     await registryWriter(root, recipeId, registry);
     return clone(recipe);
@@ -257,6 +312,166 @@ function registerCandidate(registry, recipe, now) {
   };
   registry.next_version = recipe.recipe_version + 1;
   registry.updated_at = isoNow(now);
+}
+
+async function ensureCandidateBaseline(root, recipe, metadata, options) {
+  if (recipe.schema_version !== 3) return;
+  const parameterCommitment = await parameterCommitmentFor(
+    root,
+    recipe,
+    metadata?.baseline_values,
+    options,
+  );
+  const destination = recipeBaselinePath(
+    root,
+    recipe.recipe_id,
+    recipe.recipe_version,
+  );
+  const record = {
+    schema_version: 1,
+    recipe_id: recipe.recipe_id,
+    recipe_version: recipe.recipe_version,
+    recipe_digest: recipe.digest,
+    parameter_commitment: parameterCommitment,
+  };
+  const existing = await readOptionalJson(destination);
+  if (existing !== null) {
+    if (canonicalJson(existing) !== canonicalJson(record)) {
+      throw new Error("Parameterized Recipe baseline does not match the immutable version.");
+    }
+    return;
+  }
+  await ensurePrivateDirectory(path.dirname(destination));
+  await writeExclusiveJson(destination, record);
+}
+
+async function parameterCommitmentFor(root, recipe, values, options) {
+  const normalized = normalizeParameterValues(recipe, values);
+  const key = await recipeCommitmentKey(root, options);
+  return `hmac-sha256:${createHmac("sha256", key)
+    .update("browsey-recipe-parameter-commitment-v1\0")
+    .update(canonicalJson(normalized))
+    .digest("hex")}`;
+}
+
+function normalizeParameterValues(recipe, values) {
+  if (!Array.isArray(values)) {
+    throw new TypeError("Parameterized Recipe baseline values are required.");
+  }
+  const expected = recipeParameterBindings(recipe);
+  if (values.length !== expected.length) {
+    throw new TypeError("Parameterized Recipe baseline values do not match its input slots.");
+  }
+  const bySlot = new Map();
+  for (const value of values) {
+    if (
+      !isPlainObject(value) ||
+      typeof value.slot_id !== "string" ||
+      typeof value.input_name !== "string" ||
+      typeof value.codec !== "string" ||
+      typeof value.canonical !== "string" ||
+      value.canonical.length > 2_048 ||
+      bySlot.has(value.slot_id)
+    ) {
+      throw new TypeError("Parameterized Recipe baseline values are malformed.");
+    }
+    bySlot.set(value.slot_id, {
+      slot_id: value.slot_id,
+      input_name: value.input_name,
+      codec: value.codec,
+      canonical: value.canonical,
+    });
+  }
+  return expected.map((binding) => {
+    const supplied = bySlot.get(binding.slot_id);
+    if (
+      !supplied ||
+      supplied.input_name !== binding.input_name ||
+      supplied.codec !== binding.codec
+    ) {
+      throw new TypeError("Parameterized Recipe baseline values do not match its input slots.");
+    }
+    return supplied;
+  });
+}
+
+function recipeParameterBindings(recipe) {
+  const bindings = [];
+  for (const node of recipe.nodes ?? []) {
+    if (node.kind !== "navigate" || !isPlainObject(node.url)) continue;
+    for (const part of node.url.path ?? []) addParameterBinding(bindings, part);
+    for (const entry of node.url.query ?? []) addParameterBinding(bindings, entry.value);
+    for (const entry of node.url.fragment?.query ?? []) {
+      addParameterBinding(bindings, entry.value);
+    }
+  }
+  return bindings.sort((left, right) => left.slot_id.localeCompare(right.slot_id));
+}
+
+function addParameterBinding(output, value) {
+  if (!isPlainObject(value) || !Object.hasOwn(value, "input")) return;
+  output.push({
+    slot_id: value.slot_id,
+    input_name: value.input,
+    codec: value.codec,
+  });
+}
+
+async function recipeCommitmentKey(root, options) {
+  if (options.commitmentKey !== undefined) {
+    const supplied = Buffer.isBuffer(options.commitmentKey)
+      ? options.commitmentKey
+      : Buffer.from(String(options.commitmentKey), "utf8");
+    if (supplied.length < 32) {
+      throw new TypeError("Recipe commitmentKey must contain at least 32 bytes.");
+    }
+    return supplied;
+  }
+
+  const keyPath = path.join(root, ".private", "commitment.key");
+  await ensurePrivateDirectory(path.dirname(keyPath));
+  try {
+    const key = await readFile(keyPath);
+    if (key.length === 32) return key;
+    return readCommitmentKeyAfterConcurrentCreate(keyPath, options);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+
+  const generated = randomBytes(32);
+  try {
+    const handle = await open(keyPath, "wx", 0o600);
+    try {
+      await handle.writeFile(generated);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await chmod(keyPath, 0o600);
+    return generated;
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    return readCommitmentKeyAfterConcurrentCreate(keyPath, options);
+  }
+}
+
+async function readCommitmentKeyAfterConcurrentCreate(keyPath, options) {
+  const delay = options.lockDelay ??
+    ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const key = await readFile(keyPath);
+    if (key.length === 32) return key;
+    await delay(LOCK_WAIT_MS);
+  }
+  throw new Error("Recipe commitment key is malformed.");
+}
+
+function publicValidationRecord(record) {
+  const {
+    parameter_commitment: _parameterCommitment,
+    ...publicRecord
+  } = record;
+  return clone(publicRecord);
 }
 
 async function readVerifiedRecipe(root, recipeId, version, registryDigest) {
@@ -419,6 +634,17 @@ export function recipeVersionPath(root, recipeId, version) {
 export function recipeValidationPath(root, recipeId, validationId) {
   if (!/^val_[a-z0-9]+$/.test(validationId)) throw new TypeError("Invalid validation_id.");
   return path.join(root, assertRecipeId(recipeId), "validations", `${validationId}.json`);
+}
+
+export function recipeBaselinePath(root, recipeId, version) {
+  assertVersion(version);
+  return path.join(
+    root,
+    assertRecipeId(recipeId),
+    ".private",
+    "baselines",
+    `${version}.json`,
+  );
 }
 
 async function ensurePrivateDirectory(directory) {

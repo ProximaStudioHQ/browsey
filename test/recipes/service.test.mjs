@@ -527,6 +527,92 @@ test("inspection, listing, and lifecycle methods expose stable summaries", async
   });
 });
 
+test("service exposes eligible slots, explicit derivation, and one transport-neutral tool", async () => {
+  const source = recipe();
+  source.schema_version = 2;
+  source.entry_guards = [];
+  source.nodes[0].url.literal =
+    "https://golf.example/search?date=2026-08-01";
+  source.digest = computeRecipeDigest(source);
+  let current = structuredClone(source);
+  const store = fakeRecipeStore(source);
+  store.inspect = async (recipeId, options) => {
+    store.calls.push(["inspect", recipeId, options]);
+    return {
+      recipe: structuredClone(current),
+      lifecycle: current.schema_version === 3 ? "candidate" : "active",
+      active_version: current.schema_version === 3 ? null : 1,
+      last_validation_id: null,
+    };
+  };
+  store.createCandidate = async (draft, metadata) => {
+    store.calls.push(["createCandidate", draft, metadata]);
+    current = {
+      ...structuredClone(draft),
+      recipe_version: 2,
+      digest: "sha256:placeholder",
+    };
+    current.digest = computeRecipeDigest(current);
+    return structuredClone(current);
+  };
+  const service = createRecipeService({
+    client: fakeClient(),
+    captureStore: fakeCaptureStore(),
+    recipeStore: store,
+  });
+
+  const inspected = await service.inspectRecipe({
+    recipe_id: source.recipe_id,
+    version: 1,
+    eligible_inputs: true,
+  });
+  const dateSlot = inspected.eligible_inputs.find((slot) => (
+    slot.component === "query" && slot.name === "date"
+  ));
+  assert.ok(dateSlot);
+  assert.doesNotMatch(JSON.stringify(inspected.eligible_inputs), /2026-08-01/);
+
+  const derived = await service.deriveRecipe({
+    recipe_id: source.recipe_id,
+    version: 1,
+    spec: {
+      tool: {
+        name: "golf_daily",
+        title: "Golf availability",
+        description: "Collect golf availability for one date.",
+      },
+      bindings: [{
+        slot_id: dateSlot.slot_id,
+        codec: "component_text_v1",
+        input: {
+          name: "play_date",
+          title: "Play date",
+          description: "Calendar date to check.",
+          schema: { type: "string", minLength: 10, maxLength: 10 },
+        },
+      }],
+    },
+  });
+  assert.equal(derived.status, "recipe_derived");
+  assert.equal(derived.candidate_version, 2);
+  assert.deepEqual(derived.validation, {
+    status: "required",
+    reason: "alternate_input",
+  });
+
+  const tool = await service.recipeTool({
+    recipe_id: source.recipe_id,
+    version: 2,
+  });
+  assert.equal(tool.status, "recipe_tool_generated");
+  assert.equal(tool.tool.name, "golf_daily");
+  assert.equal(tool.tool.input_schema.properties.play_date.title, "Play date");
+  assert.doesNotMatch(JSON.stringify(tool), /2026-08-01/);
+
+  const createCall = store.calls.find(([kind]) => kind === "createCandidate");
+  assert.ok(createCall[2].baseline_values.length > 0);
+});
+
 test("construction fails fast when a required dependency is incomplete", () => {
   assert.throws(
     () => createRecipeService({
