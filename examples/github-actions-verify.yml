@@ -7,7 +7,7 @@
 #
 # Prereq in your repo: add Browsey as a dev dependency once —
 # x-release-please-start-version
-#   npm install --save-dev github:yusuf-jkhan1/browsey#v1.5.0
+#   npm install --save-dev github:yusuf-jkhan1/browsey#v1.5.1
 # x-release-please-end
 #   npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
 # and commit at least one suite (e.g. verify/smoke.suite.json).

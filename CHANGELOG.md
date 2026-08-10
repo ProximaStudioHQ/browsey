@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/yusuf-jkhan1/browsey/compare/v1.5.0...v1.5.1) (2026-08-10)
+
+
+### Bug Fixes
+
+* stabilize browser outcome truthfulness ([#66](https://github.com/yusuf-jkhan1/browsey/issues/66)) ([c6a5483](https://github.com/yusuf-jkhan1/browsey/commit/c6a54831f4a7755236b3196e5bbd505971fe5098))
+
 ## [1.5.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.4.0...v1.5.0) (2026-07-31)
 
 
