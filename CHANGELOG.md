@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.5.1...v1.6.0) (2026-08-10)
+
+
+### Features
+
+* add protocol-read-only interactive recipes ([#68](https://github.com/yusuf-jkhan1/browsey/issues/68)) ([719769b](https://github.com/yusuf-jkhan1/browsey/commit/719769b07cab04ca3043e702dd79fd0062da3cc8))
+
 ## [1.5.1](https://github.com/yusuf-jkhan1/browsey/compare/v1.5.0...v1.5.1) (2026-08-10)
 
 
