@@ -391,6 +391,14 @@ test("createBrowsey exposes a stable provider-backed operation surface", async (
       durable_ledger: false,
       max_items: 0,
     },
+    protocol_read_only: {
+      schema_version: 1,
+      source: "derived",
+      supported: false,
+      policy_mode: null,
+      methods: [],
+      profile_writeback: false,
+    },
   });
 
   await browsey.start_session(
@@ -488,6 +496,7 @@ test("derived action capabilities are honest and match successful session receip
     durable_ledger: true,
     max_items: 100,
   });
+  assert.equal(capabilities.protocol_read_only.supported, false);
 });
 
 test("run_action owns one redacted outer action and trace identity", async () => {

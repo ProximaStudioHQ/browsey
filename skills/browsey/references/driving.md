@@ -174,6 +174,22 @@ CDN/API/WebSocket dependencies; inputs cannot change them. Private and metadata
 destinations are denied unless a Local-only development Recipe explicitly opts
 in.
 
+Recipe v4 covers exact native GET filters that cannot be represented as a
+stable v3 URL. Local and Steel arm an active CDP-level policy before target
+navigation, allow only bodyless GET/HEAD/OPTIONS to declared exact hosts,
+block WebSockets, and discard profile changes. V4 exposes only typed field,
+select, checkbox, GET-submit, and bounded result-wait nodes. Promotion maps
+every captured action explicitly and requires complete, unviolated cleanup
+attestation. Output is null on any disagreement; guard loss after submit is
+`effect_uncertain` and must not be automatically retried.
+
+Guarded capture start can carry its closed provider input on stdin:
+
+```sh
+printf '%s' '{"url":"https://example.com/search","profile_writeback":false,"network_policy":{"mode":"protocol_read_only_v1","allowed_hosts":["example.com"],"allow_private_networks":false}}' \
+  | npm run --silent browsey -- session start --input - --capture <capture-id> --json
+```
+
 ### Bounded repeated actions
 
 Use `run_batch` when one current page contains a bounded visible collection and

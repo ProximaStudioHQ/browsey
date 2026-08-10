@@ -21,6 +21,11 @@ export const RECIPE_INPUT_CODECS = Object.freeze([
   "component_text_v1",
   "uint_decimal_v1",
   "slug_v1",
+  "date_v1",
+  "month_v1",
+  "week_v1",
+  "time_v1",
+  "boolean_v1",
 ]);
 
 export function serializeRecipeInput(codec, value) {
@@ -55,6 +60,48 @@ export function serializeRecipeInput(codec, value) {
       throw new TypeError("slug_v1 requires a bounded ASCII slug.");
     }
     return value;
+  }
+
+  if (codec === "date_v1") {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new TypeError("date_v1 requires YYYY-MM-DD.");
+    }
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) throw new TypeError("date_v1 requires a real calendar date.");
+    return value;
+  }
+
+  if (codec === "month_v1") {
+    if (typeof value !== "string" || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(value)) {
+      throw new TypeError("month_v1 requires YYYY-MM.");
+    }
+    return value;
+  }
+
+  if (codec === "week_v1") {
+    if (typeof value !== "string" || !/^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(value)) {
+      throw new TypeError("week_v1 requires an ISO week.");
+    }
+    return value;
+  }
+
+  if (codec === "time_v1") {
+    if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+      throw new TypeError("time_v1 requires HH:MM in 24-hour time.");
+    }
+    return value;
+  }
+
+  if (codec === "boolean_v1") {
+    if (typeof value !== "boolean") {
+      throw new TypeError("boolean_v1 requires a boolean.");
+    }
+    return value ? "true" : "false";
   }
 
   throw new TypeError(`Unsupported Recipe input codec: ${String(codec)}`);
@@ -225,8 +272,8 @@ export function getDerivationBaselineValues(value) {
 
 export function bindParameterizedRecipe(recipe, inputs) {
   const normalized = assertValidRecipe(recipe);
-  if (normalized.schema_version !== 3) {
-    throw new TypeError("Parameterized binding requires Recipe schema v3.");
+  if (![3, 4].includes(normalized.schema_version)) {
+    throw new TypeError("Parameterized binding requires Recipe schema v3 or v4.");
   }
   const inputValidation = validateJsonSchema(normalized.input_schema, inputs);
   if (!inputValidation.ok) throw invalidInputError(inputValidation.errors);
@@ -252,10 +299,53 @@ export function bindParameterizedRecipe(recipe, inputs) {
   });
 }
 
+export function bindInteractiveRecipe(recipe, inputs) {
+  const normalized = assertValidRecipe(recipe);
+  if (normalized.schema_version !== 4) {
+    throw new TypeError("Interactive binding requires Recipe schema v4.");
+  }
+  const urlBinding = bindParameterizedRecipe(normalized, inputs);
+  const values = {};
+  const commitments = [...urlBinding.commitment_values];
+  const sensitive = [...urlBinding.sensitive_values];
+  const seen = new Set(commitments.map((entry) => entry.input_name));
+
+  for (const node of normalized.nodes) {
+    const binding = ["set_field", "select_option"].includes(node.kind)
+      ? node.value
+      : node.kind === "set_checked" && Object.hasOwn(node.checked, "input")
+        ? node.checked
+        : null;
+    if (binding === null) continue;
+    const canonical = serializeRecipeInput(binding.codec, inputs[binding.input]);
+    values[node.id] = canonical;
+    sensitive.push(canonical, encodeURIComponent(canonical));
+    if (!seen.has(binding.input)) {
+      commitments.push({
+        input_name: binding.input,
+        codec: binding.codec,
+        canonical,
+      });
+      seen.add(binding.input);
+    }
+  }
+  for (const node of normalized.nodes) {
+    if (node.kind === "set_checked" && Object.hasOwn(node.checked, "literal")) {
+      values[node.id] = node.checked.literal ? "true" : "false";
+    }
+  }
+  return Object.freeze({
+    urls: urlBinding.urls,
+    values: Object.freeze(values),
+    commitment_values: Object.freeze(commitments.map((entry) => Object.freeze(entry))),
+    sensitive_values: Object.freeze([...new Set(sensitive.filter(Boolean))]),
+  });
+}
+
 export function createRecipeToolDefinition(recipe) {
   const normalized = assertValidRecipe(recipe);
-  if (normalized.schema_version !== 3) {
-    throw new TypeError("Generated Recipe tools require Recipe schema v3.");
+  if (![3, 4].includes(normalized.schema_version)) {
+    throw new TypeError("Generated Recipe tools require Recipe schema v3 or v4.");
   }
   return deepFreeze({
     schema_version: 1,

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   assertNetworkPolicyAddresses,
+  isProtocolReadOnlyPolicy,
   normalizeNetworkPolicy,
 } from "../../src/core/network-policy.mjs";
 
@@ -26,6 +27,19 @@ test("network policy is closed, exact-hosted, and canonical", () => {
       allowed_hosts: ["golf.example"],
       extra: true,
     }),
+    /unknown/i,
+  );
+});
+
+test("protocol-read-only policy is explicit while legacy host policy remains compatible", () => {
+  const strict = normalizeNetworkPolicy({
+    mode: "protocol_read_only_v1",
+    ...PUBLIC_POLICY,
+  });
+  assert.equal(isProtocolReadOnlyPolicy(strict), true);
+  assert.equal(isProtocolReadOnlyPolicy(normalizeNetworkPolicy(PUBLIC_POLICY)), false);
+  assert.throws(
+    () => normalizeNetworkPolicy({ mode: "unknown", ...PUBLIC_POLICY }),
     /unknown/i,
   );
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import sharp from "sharp";
@@ -14,6 +15,7 @@ import {
 import { STATUS } from "../../../src/core/statuses.mjs";
 import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
 import { createInternalActionContext } from "../../../src/actions/internal-context.mjs";
+import { PROTOCOL_GUARD_CONTROL } from "../../../src/providers/local/protocol-guard.mjs";
 
 function ids() {
   let next = 0;
@@ -254,6 +256,69 @@ test("start_session honors input.url via open and updates current_url", async ()
   const openCall = codesOf(shell).find((c) => c.includes("'open' 'https://example.com/start'"));
   assert.ok(openCall, "issued agent-browser open with the url");
   assert.equal(receipt.session.current_url, "https://example.com/start");
+});
+
+test("strict protocol sessions arm before target navigation and attest through cleanup", async () => {
+  const shell = createShell({
+    "get cdp-url": {
+      stdout: JSON.stringify({ success: true, data: { url: "ws://fixture" } }),
+    },
+  });
+  const browser = new EventEmitter();
+  const browserContext = new EventEmitter();
+  const page = new EventEmitter();
+  page.url = () => "about:blank";
+  page.isClosed = () => false;
+  page.close = async () => {};
+  browserContext.pages = () => [page];
+  browserContext.serviceWorkers = () => [];
+  browserContext.newCDPSession = async () => ({ send: async () => {} });
+  browserContext.route = async (_pattern, handler) => { browserContext.http = handler; };
+  browserContext.routeWebSocket = async (_pattern, handler) => { browserContext.websocket = handler; };
+  browser.contexts = () => [browserContext];
+  browser.close = async () => {};
+  const adapter = createLocalAdapter({
+    runShell: shell,
+    resolveHost: async () => [{ address: "127.0.0.1" }],
+    connectOverCDP: async () => browser,
+  });
+
+  const started = await adapter.start_session({
+    url: "http://fixture.localhost/search",
+    network_policy: {
+      mode: "protocol_read_only_v1",
+      allowed_hosts: ["fixture.localhost"],
+      allow_private_networks: true,
+    },
+  }, { idFactory: ids() });
+
+  assert.equal(started.ok, true);
+  const codes = codesOf(shell);
+  const blankOpen = codes.find((code) => code.includes("'open' 'about:blank'"));
+  assert.ok(blankOpen);
+  assert.equal(blankOpen.includes("AGENT_BROWSER_ALLOWED_DOMAINS"), false);
+  assert.ok(
+    codes.findIndex((code) => code.includes("get cdp-url")) <
+      codes.findIndex((code) => code.includes("'open' 'http://fixture.localhost/search'")),
+  );
+  const marked = await adapter[PROTOCOL_GUARD_CONTROL]({
+    session_id: started.session_id,
+    operation: "mark_dispatch",
+  });
+  assert.equal(marked.dispatch_observed, true);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id });
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(stopped.output.protocol_read_only, {
+    mode: "protocol_read_only_v1",
+    complete: true,
+    active: false,
+    violated: false,
+    violation_kind: null,
+    dispatch_observed: true,
+    allowed_requests: 0,
+    blocked_requests: 0,
+  });
 });
 
 test("session network policy preflights addresses and reaches every Agent Browser command", async () => {
@@ -1382,6 +1447,34 @@ test("profile state is captured to memory, cleanup is confirmed, then persistenc
   assert.equal(writes.length, 1);
   assert.equal(writes[0].key, "acct");
   assert.equal(writes[0].state.cookies[0].value, "abc");
+});
+
+test("profile_writeback false can seed a profile without capturing or overwriting it", async () => {
+  const commands = [];
+  const runShell = async (code) => {
+    commands.push(code);
+    return { stdout: "", stderr: "", exit_code: 0, killed: false };
+  };
+  let writes = 0;
+  const artifact_store = {
+    async readProfile() { return null; },
+    async writeProfile() { writes += 1; },
+    async writeTraceEvent() {},
+  };
+  const adapter = createLocalAdapter({ runShell });
+  const context = { idFactory: ids(), artifact_store };
+  const started = await adapter.start_session({
+    url: "https://example.com",
+    profile_key: "acct",
+    profile_writeback: false,
+  }, context);
+
+  const stopped = await adapter.stop_session({ session_id: started.session_id }, context);
+
+  assert.equal(stopped.ok, true);
+  assert.equal(commands.some((code) => code.includes("cookies get")), false);
+  assert.equal(commands.some((code) => code.includes("storage local get")), false);
+  assert.equal(writes, 0);
 });
 
 test("ordinary profile capture failure still tears down and never clobbers a profile", async () => {

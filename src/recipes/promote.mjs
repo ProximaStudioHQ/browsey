@@ -78,6 +78,14 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
     return notCompilable(captureId, reasons);
   }
 
+  if (promotion.value.schema_version === 4) {
+    return promoteCaptureV4({
+      capture: normalizedCapture,
+      promotion: promotion.value,
+      recipeStore,
+    });
+  }
+
   const extractionBySequence = new Map(
     promotion.value.extractions.map((extraction) => [
       extraction.page_map_sequence,
@@ -323,6 +331,151 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
     capture_id: normalizedCapture.capture_id,
     recipe,
   };
+}
+
+async function promoteCaptureV4({ capture, promotion, recipeStore }) {
+  const reasons = [];
+  const recordsBySequence = new Map(capture.records.map((record) => [record.sequence, record]));
+  const startRecords = capture.records.filter((record) => record.operation === "start_session");
+  const stopRecords = capture.records.filter((record) => record.operation === "stop_session");
+  validateSessionBoundary(capture.records, startRecords, stopRecords, reasons);
+
+  const start = startRecords[0];
+  const stop = stopRecords[0];
+  if (
+    start?.candidate?.protocol_read_only !== true ||
+    start?.candidate?.profile_writeback !== false
+  ) {
+    addReason(reasons, {
+      sequence: start?.sequence ?? 0,
+      code: "unsupported_operation",
+      operation: "start_session",
+      message: "Recipe v4 capture must arm the protocol-read-only guard and disable profile writeback before navigation.",
+    });
+  }
+  const attestation = stop?.candidate?.protocol_read_only;
+  if (
+    attestation?.complete !== true ||
+    attestation.active !== false ||
+    attestation.violated !== false
+  ) {
+    addReason(reasons, {
+      sequence: stop?.sequence ?? 0,
+      code: "incomplete_observation",
+      operation: "stop_session",
+      message: "Recipe v4 capture requires complete, unviolated protocol attestation through cleanup.",
+    });
+  }
+
+  const selected = new Set(promotion.nodes.map((node) => node.capture_sequence));
+  for (const record of capture.records) {
+    if (record.ok !== true) {
+      addReason(reasons, {
+        sequence: record.sequence,
+        code: "failed_operation",
+        operation: record.operation,
+        message: "Every operation in a Recipe v4 capture must complete successfully.",
+      });
+    }
+    if (
+      !selected.has(record.sequence) &&
+      !["start_session", "stop_session", "page_map", "screenshot"].includes(record.operation)
+    ) {
+      addReason(reasons, {
+        sequence: record.sequence,
+        code: "unsupported_operation",
+        operation: record.operation,
+        message: "Every captured interaction must be explicitly mapped into Recipe v4.",
+      });
+    }
+  }
+
+  const nodes = promotion.nodes.map(({ capture_sequence: sequence, ...node }) => {
+    const record = recordsBySequence.get(sequence);
+    if (!v4NodeMatchesRecord(node, record)) {
+      addReason(reasons, {
+        sequence,
+        code: node.kind === "extract_page_map" ? "missing_extraction_declaration" : "unsupported_action",
+        operation: record?.operation ?? "missing",
+        message: "The explicit Recipe v4 node does not match its captured operation.",
+      });
+    }
+    return node;
+  });
+
+  if (reasons.length > 0) return notCompilable(capture.capture_id, reasons);
+  const draft = {
+    schema_version: 4,
+    recipe_id: promotion.recipe_id,
+    source_capture_id: capture.capture_id,
+    tool: promotion.tool,
+    network_policy: promotion.network_policy,
+    ...(promotion.entry_guards ? { entry_guards: promotion.entry_guards } : {}),
+    input_schema: promotion.input_schema,
+    session: promotion.session,
+    nodes,
+    output_contract: promotion.output_contract,
+  };
+  const candidate = { ...draft, recipe_version: 1, digest: "sha256:placeholder" };
+  candidate.digest = computeRecipeDigest(candidate);
+  const validation = validateRecipe(candidate);
+  if (!validation.ok) {
+    addReason(reasons, {
+      sequence: 0,
+      code: "invalid_recipe",
+      operation: "promote",
+      message: validation.errors[0]?.message ?? "The generated Recipe v4 is invalid.",
+    });
+    return notCompilable(capture.capture_id, reasons);
+  }
+  if (!recipeStore || typeof recipeStore.createCandidate !== "function") {
+    throw new TypeError("recipeStore.createCandidate is required.");
+  }
+  return {
+    ok: true,
+    status: "candidate_created",
+    capture_id: capture.capture_id,
+    recipe: await recipeStore.createCandidate(draft),
+  };
+}
+
+function v4NodeMatchesRecord(node, record) {
+  if (!record || record.ok !== true) return false;
+  const candidate = record.candidate;
+  if (node.kind === "navigate") {
+    if (!["start_session", "run_action"].includes(record.operation)) return false;
+    if (!["start_session", "navigate"].includes(candidate?.kind)) return false;
+    try {
+      return new URL(candidate.url).origin === node.url.origin;
+    } catch {
+      return false;
+    }
+  }
+  if (node.kind === "extract_page_map" || node.kind === "await_state") {
+    return record.operation === "page_map" &&
+      candidate?.kind === "page_map" &&
+      (node.kind !== "extract_page_map" || candidate.page_map?.content_complete === true);
+  }
+  if (["set_field", "select_option", "set_checked"].includes(node.kind)) {
+    const expectedTypes = node.kind === "set_field"
+      ? ["fill"]
+      : node.kind === "select_option" ? ["select"] : ["check", "uncheck"];
+    return record.operation === "run_action" &&
+      candidate?.kind === "interactive_action" &&
+      expectedTypes.includes(candidate.action_type) &&
+      sameTarget(node.target, candidate.target);
+  }
+  return node.kind === "submit_get_form" &&
+    record.operation === "run_action" &&
+    candidate?.kind === "interactive_click" &&
+    sameTarget(node.target, candidate.target);
+}
+
+function sameTarget(left, right) {
+  return left?.role === right?.role &&
+    left?.name === right?.name &&
+    left?.exact === true &&
+    right?.exact === true;
 }
 
 function validateSessionBoundary(records, starts, stops, reasons) {

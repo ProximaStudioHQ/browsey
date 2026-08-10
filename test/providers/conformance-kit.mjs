@@ -54,11 +54,13 @@ export function registerProviderConformance(factory) {
         "action_transaction",
         "batch_execution",
         "prompt_loop",
+        "protocol_read_only",
       ].sort(),
     );
     assert.ok(Object.isFrozen(final));
     assert.ok(Object.isFrozen(final.action_transaction));
     assert.ok(Object.isFrozen(final.batch_execution));
+    assert.ok(Object.isFrozen(final.protocol_read_only));
     assert.equal(final.prompt_loop, true);
     assert.deepEqual(final.action_transaction.actions, [
       "navigate",

@@ -79,12 +79,12 @@ test("start_session provisions a Steel session and binds every command to its CD
   assert.equal(client.calls.create.length, 1);
   assert.deepEqual(client.calls.connect, ["sess_a"]);
 
-  // Every agent-browser command carries one structural CDP environment binding.
+  // Every agent-browser command carries one structural --cdp binding.
   const agentCmds = shell.commands.filter((c) => c.includes("agent-browser"));
   assert.ok(agentCmds.length > 0, "issued agent-browser commands");
   for (const c of agentCmds) {
     assert.ok(
-      c.includes("export AGENT_BROWSER_CDP='wss://connect.steel.dev/"),
+      c.includes("command agent-browser --cdp 'wss://connect.steel.dev/"),
       `command carries the Steel CDP binding: ${c.slice(0, 100)}`,
     );
     assert.equal(c.split("SECRET_KEY").length - 1, 1);
@@ -112,7 +112,7 @@ test("Steel binds batch execution without rewriting submitted input", async () =
   const executable = shell.commands.find((code) => code.includes("batch --bail --json"));
   assert.ok(executable);
   const payload = executable.match(
-    / '([A-Za-z0-9+/=]+)' \| agent-browser batch/,
+    / '([A-Za-z0-9+/=]+)' \| agent_browser_remote batch/,
   )?.[1];
   assert.ok(payload, executable);
   const decoded = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));

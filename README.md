@@ -191,7 +191,8 @@ npm run --silent browsey -- recipe inspect <recipe-id> --version 1 --eligible-in
 npm run --silent browsey -- recipe derive <recipe-id> 1 --input derive.json
 npm run --silent browsey -- recipe tool <recipe-id> --version 2
 
-# A candidate must prove itself with an alternate input before it can become active.
+# A candidate must prove itself before it can become active. V3 specifically
+# requires an alternate parameter input.
 npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
 npm run --silent browsey -- recipe activate <recipe-id> <version> --input activation.json
 npm run --silent browsey -- recipe replay <recipe-id> --provider local
@@ -234,6 +235,37 @@ values. Derivation can explicitly add fixed CDN/API resource hosts that the
 page requires, but replay inputs can never change them. Private-network
 destinations are denied by default. An explicit Local development Recipe may
 opt in; Steel may not.
+
+Recipe schema v4 adds one narrower fallback for filters that cannot be reduced
+to a stable URL: exact native GET forms. It can set exact text/search/date/
+month/week/time/number fields, native selects, and checkboxes; prove their
+private state; submit one inspected GET form; wait for closed stable result
+proofs; and extract through the existing page-map contract. It has no generic
+click node, POST, script hook, branch, loop, or repair brain.
+
+V4 is enforced, not inferred from page wording. Local and Steel connect to the
+browser over CDP before target navigation and block undeclared hosts, methods
+other than GET/HEAD/OPTIONS, request bodies and method overrides, and
+WebSockets. They also bypass service workers through CDP and refuse guarded
+mode if the browser cannot prove that isolation. A seeded profile is read without writeback. Replay returns output
+only when control proofs, GET-form inspection, stable result proofs, extraction,
+output schema, cleanup, and final protocol attestation all pass. Lost
+attestation after submit is `effect_uncertain` with null output and no automatic
+retry.
+
+To capture a possible v4 flow from the CLI, pass the guarded start settings on
+stdin so the profile reference does not enter the process list:
+
+```sh
+printf '%s' '{"url":"https://golf.example/search","profile_writeback":false,"network_policy":{"mode":"protocol_read_only_v1","allowed_hosts":["golf.example"],"allow_private_networks":false}}' \
+  | npm run --silent browsey -- session start --input - --capture <capture-id> --json
+```
+
+Promotion remains explicit: its v4 declaration maps every captured control
+and GET submit to a typed node. The capture must have used the same guard and
+must end with a complete, unviolated cleanup attestation. SPA Apply buttons,
+calendar-grid clicks, login POSTs, GraphQL POSTs, file inputs, and WebSockets
+remain unsupported instead of being mislabeled safe.
 
 ## Repeat a bounded action safely
 

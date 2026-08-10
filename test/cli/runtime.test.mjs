@@ -94,6 +94,52 @@ test("session start forwards bounded lease flags as transport policy", async () 
   });
 });
 
+test("session start accepts a closed stdin config for guarded capture", async () => {
+  const h = harness({
+    readStdin: async () => JSON.stringify({
+      url: "https://golf.example/search",
+      profile_key: "golf-profile",
+      profile_writeback: false,
+      network_policy: {
+        mode: "protocol_read_only_v1",
+        allowed_hosts: ["golf.example"],
+        allow_private_networks: false,
+      },
+    }),
+  });
+  const code = await runRuntimeCli([
+    "session",
+    "start",
+    "--input",
+    "-",
+    "--capture",
+    CAPTURE_ID,
+    "--json",
+  ], h.deps);
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, {
+    url: "https://golf.example/search",
+    profile_key: "golf-profile",
+    profile_writeback: false,
+    network_policy: {
+      mode: "protocol_read_only_v1",
+      allowed_hosts: ["golf.example"],
+      allow_private_networks: false,
+    },
+  });
+});
+
+test("session start input rejects unknown fields and duplicate URL sources", async () => {
+  for (const argv of [
+    ["session", "start", "--input", '{"shell":"no"}', "--json"],
+    ["session", "start", "https://example.com", "--input", '{"url":"https://other.example"}', "--json"],
+  ]) {
+    const h = harness();
+    assert.equal(await runRuntimeCli(argv, h.deps), 2);
+    assert.equal(h.requests.length, 0);
+  }
+});
+
 test("session start rejects malformed lease flags before starting a runtime", async () => {
   for (const argv of [
     ["session", "start", "--idle-lease-ms", "999", "--json"],

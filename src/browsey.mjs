@@ -65,6 +65,7 @@ import {
   enforceProviderReceiptBoundary,
   snapshotProviderAdapter,
 } from "./providers/provider.mjs";
+import { PROTOCOL_GUARD_CONTROL } from "./providers/local/protocol-guard.mjs";
 
 export function createBrowsey(options = {}) {
   const adapter = options.adapter ?? createFirecrawlAdapter(options.firecrawl ?? options);
@@ -88,6 +89,7 @@ export class BrowseyClient {
   #capabilities;
   #operations;
   #observeActionState;
+  #protocolGuardControl;
   #actionClock;
   #actionDelay;
   #setTimeout;
@@ -106,8 +108,10 @@ export class BrowseyClient {
     this.#nativeCapabilities = snapshot.native_capabilities;
     this.#operations = snapshot.operations;
     this.#observeActionState = snapshot.observe_action_state;
+    this.#protocolGuardControl = snapshot.protocol_guard_control;
     this.#capabilities = deriveCapabilities(this.#nativeCapabilities, {
       action_observer: this.#observeActionState !== null,
+      protocol_guard: this.#protocolGuardControl !== null,
       batch_helpers: options.batchHelpers ??
         ["local", "steel"].includes(this.#provider),
     });
@@ -129,6 +133,13 @@ export class BrowseyClient {
 
   capabilities() {
     return this.#capabilities;
+  }
+
+  [PROTOCOL_GUARD_CONTROL](input) {
+    if (this.#protocolGuardControl === null) {
+      throw new Error("The configured provider cannot attest protocol-read-only replay.");
+    }
+    return this.#protocolGuardControl(input);
   }
 
   async start_session(input = {}, context = {}) {

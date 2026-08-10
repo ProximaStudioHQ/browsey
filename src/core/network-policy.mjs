@@ -2,12 +2,16 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 const MAX_HOSTS = 100;
+export const PROTOCOL_READ_ONLY_POLICY_MODE = "protocol_read_only_v1";
 
 export function normalizeNetworkPolicy(value) {
   if (value === undefined || value === null) return null;
+  const strict = value?.mode === PROTOCOL_READ_ONLY_POLICY_MODE;
   assertClosedObject(
     value,
-    ["allowed_hosts", "allow_private_networks"],
+    strict
+      ? ["mode", "allowed_hosts", "allow_private_networks"]
+      : ["allowed_hosts", "allow_private_networks"],
     "network_policy",
   );
   if (
@@ -30,9 +34,14 @@ export function normalizeNetworkPolicy(value) {
     throw new TypeError("network_policy.allow_private_networks must be boolean.");
   }
   return Object.freeze({
+    ...(strict ? { mode: PROTOCOL_READ_ONLY_POLICY_MODE } : {}),
     allowed_hosts: Object.freeze([...allowedHosts]),
     allow_private_networks: value.allow_private_networks,
   });
+}
+
+export function isProtocolReadOnlyPolicy(value) {
+  return value?.mode === PROTOCOL_READ_ONLY_POLICY_MODE;
 }
 
 export async function assertNetworkPolicyAddresses(

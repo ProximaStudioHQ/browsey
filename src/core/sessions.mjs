@@ -136,6 +136,8 @@ export function deriveCapabilities(capabilities, options = {}) {
     capabilities?.command === "raw_passthrough" &&
     options.action_observer === true;
   const batchSupported = actionSupported && options.batch_helpers === true;
+  const protocolReadOnlySupported =
+    actionSupported && options.protocol_guard === true;
 
   return deepFreeze({
     ...capabilities,
@@ -155,6 +157,14 @@ export function deriveCapabilities(capabilities, options = {}) {
       click_strategies: batchSupported ? [...BATCH_CLICK_STRATEGIES] : [],
       durable_ledger: batchSupported,
       max_items: batchSupported ? 100 : 0,
+    },
+    protocol_read_only: {
+      schema_version: 1,
+      source: "derived",
+      supported: protocolReadOnlySupported,
+      policy_mode: protocolReadOnlySupported ? "protocol_read_only_v1" : null,
+      methods: protocolReadOnlySupported ? ["GET", "HEAD", "OPTIONS"] : [],
+      profile_writeback: false,
     },
   });
 }

@@ -50,6 +50,15 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
   );
   if (!liveView.ok) return invalid("start_session", liveView.message, context);
 
+  const profileWriteback = normalizeBoolean(
+    input.profile_writeback,
+    true,
+    "profile_writeback",
+  );
+  if (!profileWriteback.ok) {
+    return invalid("start_session", profileWriteback.message, context);
+  }
+
   let networkPolicy;
   try {
     networkPolicy = normalizeNetworkPolicy(input.network_policy);
@@ -91,6 +100,7 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
       provider,
       url: url.value,
       profile_key: profileKey.value,
+      ...(profileWriteback.value === false ? { profile_writeback: false } : {}),
       storage_state: storageState.value,
       viewport: viewport.value,
       live_view: liveView.value,

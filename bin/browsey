@@ -34,7 +34,7 @@ Usage:
   browsey init [directory] [--json]
   browsey verify <suite.json> [--headed] [--json] [--provider <name>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
-  browsey session start [url] [--provider <name>] [--capture <capture-id>] [--json]
+  browsey session start [url] [--provider <name>] [--input <json|->] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
   browsey session list [--json]
   browsey session stop <session-id> [--capture <capture-id>] [--json]

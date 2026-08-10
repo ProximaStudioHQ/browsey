@@ -78,6 +78,18 @@ export const RECIPE_NODE_KINDS = Object.freeze([
   "navigate",
   "follow_link",
   "extract_page_map",
+  "set_field",
+  "select_option",
+  "set_checked",
+  "submit_get_form",
+  "await_state",
+]);
+
+const V4_NODE_KINDS = new Set(RECIPE_NODE_KINDS);
+const LEGACY_NODE_KINDS = new Set([
+  "navigate",
+  "follow_link",
+  "extract_page_map",
 ]);
 
 export function validateRecipe(value, options = {}) {
@@ -86,7 +98,7 @@ export function validateRecipe(value, options = {}) {
 
   const recipe = graph.value;
   const errors = [];
-  const optionalRecipeFields = [2, 3].includes(recipe?.schema_version)
+  const optionalRecipeFields = [2, 3, 4].includes(recipe?.schema_version)
     ? ["entry_guards"]
     : [];
   const requiredRecipeFields = [
@@ -97,6 +109,8 @@ export function validateRecipe(value, options = {}) {
     "source_capture_id",
     ...(recipe?.schema_version === 3
       ? ["derived_from", "tool", "network_policy"]
+      : recipe?.schema_version === 4
+        ? ["tool", "network_policy"]
       : []),
     "input_schema",
     "session",
@@ -113,21 +127,25 @@ export function validateRecipe(value, options = {}) {
     return invalidResult(errors);
   }
 
-  if (![1, 2, 3].includes(recipe.schema_version)) {
+  if (![1, 2, 3, 4].includes(recipe.schema_version)) {
     addError(
       errors,
       "$.schema_version",
       "unsupported_schema_version",
-      "schema_version must be 1, 2, or 3.",
+      "schema_version must be 1, 2, 3, or 4.",
     );
   }
-  if ([2, 3].includes(recipe.schema_version)) {
+  if ([2, 3, 4].includes(recipe.schema_version)) {
     validateEntryGuards(recipe.entry_guards ?? [], "$.entry_guards", errors);
   }
   if (recipe.schema_version === 3) {
     validateDerivedFrom(recipe.derived_from, "$.derived_from", errors);
     validateTool(recipe.tool, "$.tool", errors);
-    validateNetworkPolicy(recipe.network_policy, "$.network_policy", errors);
+    validateNetworkPolicy(recipe.network_policy, "$.network_policy", errors, 3);
+  }
+  if (recipe.schema_version === 4) {
+    validateTool(recipe.tool, "$.tool", errors);
+    validateNetworkPolicy(recipe.network_policy, "$.network_policy", errors, 4);
   }
   requirePattern(
     recipe.recipe_id,
@@ -209,9 +227,14 @@ export function validateRecipe(value, options = {}) {
   }
 
   validateOutputContract(recipe.output_contract, "$.output_contract", errors);
+  if ([3, 4].includes(recipe.schema_version)) {
+    validateRecipeHosts(recipe, errors);
+  }
   if (recipe.schema_version === 3) {
     validateParameterizedBindings(recipe, errors);
-    validateRecipeHosts(recipe, errors);
+  }
+  if (recipe.schema_version === 4) {
+    validateInteractiveBindings(recipe, errors);
   }
 
   if (
@@ -258,6 +281,9 @@ export function validatePromotionInput(value) {
   if (!graph.ok) return invalidResult([graph.error]);
 
   const input = graph.value;
+  if (input?.schema_version === 4) {
+    return validateV4PromotionInput(input);
+  }
   const errors = [];
   if (!expectClosedObject(
     input,
@@ -354,6 +380,71 @@ export function validatePromotionInput(value) {
   };
 }
 
+function validateV4PromotionInput(input) {
+  const errors = [];
+  if (!expectClosedObject(
+    input,
+    [
+      "schema_version",
+      "recipe_id",
+      "tool",
+      "network_policy",
+      "input_schema",
+      "session",
+      "nodes",
+      "output_contract",
+    ],
+    ["entry_guards"],
+    "$",
+    errors,
+  )) return invalidResult(errors);
+  if (!Array.isArray(input.nodes) || input.nodes.length === 0 || input.nodes.length > MAX_NODES) {
+    addError(errors, "$.nodes", "invalid_nodes", `nodes must contain from 1 to ${MAX_NODES} entries.`);
+    return invalidResult(errors);
+  }
+  const sequences = new Set();
+  const nodes = input.nodes.map((node, index) => {
+    const path = `$.nodes[${index}]`;
+    if (!isPlainObject(node) || !Object.hasOwn(node, "capture_sequence")) {
+      addError(errors, path, "missing_capture_sequence", "Every v4 promotion node requires capture_sequence.");
+      return node;
+    }
+    requireBoundedPositiveInteger(node.capture_sequence, MAX_CAPTURE_SEQUENCE, `${path}.capture_sequence`, errors);
+    if (sequences.has(node.capture_sequence)) {
+      addError(errors, `${path}.capture_sequence`, "duplicate_capture_sequence", "Capture sequence references must be unique.");
+    }
+    sequences.add(node.capture_sequence);
+    const { capture_sequence: _captureSequence, ...recipeNode } = node;
+    return recipeNode;
+  });
+  if (errors.length > 0) return invalidResult(errors);
+
+  const candidate = {
+    schema_version: 4,
+    recipe_id: input.recipe_id,
+    recipe_version: 1,
+    digest: "sha256:placeholder",
+    source_capture_id: "bcp_0123456789abcdef",
+    tool: input.tool,
+    network_policy: input.network_policy,
+    ...(Object.hasOwn(input, "entry_guards") ? { entry_guards: input.entry_guards } : {}),
+    input_schema: input.input_schema,
+    session: input.session,
+    nodes,
+    output_contract: input.output_contract,
+  };
+  candidate.digest = computeRecipeDigest(candidate);
+  const checked = validateRecipe(candidate);
+  if (!checked.ok) return invalidResult(checked.errors);
+  return {
+    ok: true,
+    value: {
+      ...input,
+      nodes: input.nodes,
+    },
+  };
+}
+
 export function validateJsonSchema(schema, value) {
   const schemaGraph = cloneJsonGraph(schema);
   if (!schemaGraph.ok) return invalidResult([schemaGraph.error]);
@@ -398,12 +489,15 @@ function validateRecipeNode(node, inputSchema, schemaVersion, path, errors) {
     return;
   }
 
-  if (!RECIPE_NODE_KINDS.includes(node.kind)) {
+  const allowedKinds = schemaVersion === 4 ? V4_NODE_KINDS : LEGACY_NODE_KINDS;
+  if (!allowedKinds.has(node.kind)) {
     addError(
       errors,
       `${path}.kind`,
       "unsupported_node_kind",
-      "kind must be navigate, follow_link, or extract_page_map.",
+      schemaVersion === 4
+        ? "kind is not supported by Recipe schema v4."
+        : "kind must be navigate, follow_link, or extract_page_map.",
     );
     return;
   }
@@ -419,7 +513,7 @@ function validateRecipeNode(node, inputSchema, schemaVersion, path, errors) {
 
   if (node.kind === "navigate") {
     if (!expectClosedObject(node, ["id", "kind", "url", "proof"], [], path, errors)) return;
-    if (schemaVersion === 3) {
+    if ([3, 4].includes(schemaVersion)) {
       validateStructuredUrl(node.url, inputSchema, `${path}.url`, errors);
       validateDeclaredUrlProof(node.proof, `${path}.proof`, errors);
     } else {
@@ -436,7 +530,168 @@ function validateRecipeNode(node, inputSchema, schemaVersion, path, errors) {
     return;
   }
 
+  if (node.kind !== "extract_page_map") {
+    validateInteractiveNode(node, inputSchema, path, errors);
+    return;
+  }
+
   validateExtractionShape(node, path, errors, { hasNodeFields: true });
+}
+
+function validateInteractiveNode(node, inputSchema, path, errors) {
+  if (node.kind === "set_field") {
+    if (!expectClosedObject(node, ["id", "kind", "target", "value"], [], path, errors)) return;
+    validateInteractiveTarget(node.target, `${path}.target`, errors, {
+      roles: ["textbox", "searchbox", "spinbutton"],
+      controlTypes: ["text", "search", "date", "month", "week", "time", "number"],
+    });
+    validateInteractiveInputBinding(node.value, inputSchema, `${path}.value`, errors, [
+      "component_text_v1",
+      "uint_decimal_v1",
+      "date_v1",
+      "month_v1",
+      "week_v1",
+      "time_v1",
+    ]);
+    return;
+  }
+
+  if (node.kind === "select_option") {
+    if (!expectClosedObject(node, ["id", "kind", "target", "value"], [], path, errors)) return;
+    validateInteractiveTarget(node.target, `${path}.target`, errors, {
+      roles: ["combobox"],
+      controlTypes: ["select-one"],
+    });
+    validateInteractiveInputBinding(
+      node.value,
+      inputSchema,
+      `${path}.value`,
+      errors,
+      ["component_text_v1"],
+    );
+    return;
+  }
+
+  if (node.kind === "set_checked") {
+    if (!expectClosedObject(node, ["id", "kind", "target", "checked"], [], path, errors)) return;
+    validateInteractiveTarget(node.target, `${path}.target`, errors, {
+      roles: ["checkbox"],
+      controlTypes: ["checkbox"],
+    });
+    if (isPlainObject(node.checked) && Object.hasOwn(node.checked, "literal")) {
+      if (!expectClosedObject(node.checked, ["literal"], [], `${path}.checked`, errors)) return;
+      if (typeof node.checked.literal !== "boolean") {
+        addError(errors, `${path}.checked.literal`, "invalid_binding", "checked literal must be boolean.");
+      }
+    } else {
+      validateInteractiveInputBinding(
+        node.checked,
+        inputSchema,
+        `${path}.checked`,
+        errors,
+        ["boolean_v1"],
+      );
+    }
+    return;
+  }
+
+  if (node.kind === "submit_get_form") {
+    if (!expectClosedObject(
+      node,
+      ["id", "kind", "target", "control_nodes", "result_proofs"],
+      [],
+      path,
+      errors,
+    )) return;
+    validateInteractiveTarget(node.target, `${path}.target`, errors, {
+      roles: ["button"],
+      controlTypes: ["submit"],
+    });
+    if (!Array.isArray(node.control_nodes) || node.control_nodes.length === 0 || node.control_nodes.length > 32) {
+      addError(errors, `${path}.control_nodes`, "invalid_controls", "control_nodes must contain from 1 to 32 node IDs.");
+    } else {
+      const seen = new Set();
+      node.control_nodes.forEach((id, index) => {
+        requirePattern(id, NODE_ID_PATTERN, `${path}.control_nodes[${index}]`, "invalid_node_id", "Control node ID is invalid.", errors);
+        if (seen.has(id)) addError(errors, `${path}.control_nodes[${index}]`, "duplicate_node_id", "Control node IDs must be unique.");
+        seen.add(id);
+      });
+    }
+    validateResultProofs(node.result_proofs, inputSchema, `${path}.result_proofs`, errors);
+    return;
+  }
+
+  if (!expectClosedObject(node, ["id", "kind", "result_proofs", "timeout_ms", "poll_interval_ms"], [], path, errors)) return;
+  validateResultProofs(node.result_proofs, inputSchema, `${path}.result_proofs`, errors);
+  requireBoundedPositiveInteger(node.timeout_ms, 60_000, `${path}.timeout_ms`, errors);
+  requireBoundedPositiveInteger(node.poll_interval_ms, 5_000, `${path}.poll_interval_ms`, errors);
+  if (
+    Number.isInteger(node.timeout_ms) &&
+    Number.isInteger(node.poll_interval_ms) &&
+    node.poll_interval_ms > node.timeout_ms
+  ) {
+    addError(errors, `${path}.poll_interval_ms`, "invalid_bound", "poll_interval_ms cannot exceed timeout_ms.");
+  }
+}
+
+function validateInteractiveTarget(value, path, errors, { roles, controlTypes }) {
+  if (!expectClosedObject(value, ["role", "name", "exact", "control_type"], [], path, errors)) return;
+  if (!roles.includes(value.role)) {
+    addError(errors, `${path}.role`, "invalid_target", `role must be one of: ${roles.join(", ")}.`);
+  }
+  requireBoundedText(value.name, `${path}.name`, errors, 500);
+  if (value.exact !== true) {
+    addError(errors, `${path}.exact`, "invalid_target", "Interactive targets must be exact.");
+  }
+  if (!controlTypes.includes(value.control_type)) {
+    addError(errors, `${path}.control_type`, "invalid_target", `control_type must be one of: ${controlTypes.join(", ")}.`);
+  }
+}
+
+function validateInteractiveInputBinding(value, inputSchema, path, errors, codecs) {
+  if (!expectClosedObject(value, ["input", "codec"], [], path, errors)) return;
+  requirePattern(value.input, INPUT_NAME_PATTERN, `${path}.input`, "invalid_input_name", "Input must use a safe name.", errors);
+  if (!codecs.includes(value.codec)) {
+    addError(errors, `${path}.codec`, "invalid_codec", `codec must be one of: ${codecs.join(", ")}.`);
+  }
+  if (typeof value.input === "string" && !schemaHasProperty(inputSchema, value.input)) {
+    addError(errors, `${path}.input`, "unknown_input", "Binding must name an input_schema property.");
+  }
+  if (typeof value.input === "string" && !inputSchema?.required?.includes(value.input)) {
+    addError(errors, `${path}.input`, "optional_interactive_input", "Interactive inputs must be required.");
+  }
+}
+
+function validateResultProofs(value, inputSchema, path, errors) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) {
+    addError(errors, path, "invalid_proof", "result_proofs must contain from 1 to 8 proofs.");
+    return;
+  }
+  value.forEach((proof, index) => {
+    const proofPath = `${path}[${index}]`;
+    if (!isPlainObject(proof)) {
+      addError(errors, proofPath, "invalid_proof", "Result proof must be an object.");
+      return;
+    }
+    if (proof.kind === "url_query_equals_input") {
+      if (!expectClosedObject(proof, ["kind", "query_key", "input"], [], proofPath, errors)) return;
+      requireUrlComponentText(proof.query_key, `${proofPath}.query_key`, errors, 256);
+      requirePattern(proof.input, INPUT_NAME_PATTERN, `${proofPath}.input`, "invalid_input_name", "Proof input must use a safe name.", errors);
+      if (typeof proof.input === "string" && !schemaHasProperty(inputSchema, proof.input)) {
+        addError(errors, `${proofPath}.input`, "unknown_input", "Proof input must name an input_schema property.");
+      }
+      return;
+    }
+    if (["semantic_visible", "semantic_gone"].includes(proof.kind)) {
+      if (!expectClosedObject(proof, ["kind", "target"], [], proofPath, errors)) return;
+      if (!expectClosedObject(proof.target, ["role", "name", "exact"], [], `${proofPath}.target`, errors)) return;
+      requireBoundedText(proof.target.role, `${proofPath}.target.role`, errors, 64);
+      requireBoundedText(proof.target.name, `${proofPath}.target.name`, errors, 500);
+      if (proof.target.exact !== true) addError(errors, `${proofPath}.target.exact`, "invalid_target", "Proof targets must be exact.");
+      return;
+    }
+    addError(errors, `${proofPath}.kind`, "invalid_proof", "Unsupported interactive result proof.");
+  });
 }
 
 function validateStructuredUrl(value, inputSchema, path, errors) {
@@ -1002,7 +1257,7 @@ function validateTool(value, path, errors) {
   requireBoundedText(value.description, `${path}.description`, errors, 500);
 }
 
-function validateNetworkPolicy(value, path, errors) {
+function validateNetworkPolicy(value, path, errors, schemaVersion) {
   if (!expectClosedObject(
     value,
     ["mode", "allowed_hosts", "allow_private_networks"],
@@ -1010,12 +1265,15 @@ function validateNetworkPolicy(value, path, errors) {
     path,
     errors,
   )) return;
-  if (value.mode !== "recipe_hosts_v1") {
+  const expectedMode = schemaVersion === 4
+    ? "protocol_read_only_v1"
+    : "recipe_hosts_v1";
+  if (value.mode !== expectedMode) {
     addError(
       errors,
       `${path}.mode`,
       "invalid_network_policy",
-      "network policy mode must be recipe_hosts_v1.",
+      `network policy mode must be ${expectedMode}.`,
     );
   }
   if (
@@ -1170,6 +1428,69 @@ function validateParameterizedBindings(recipe, errors) {
       "missing_parameter_binding",
       "Recipe schema v3 requires at least one parameterized URL slot.",
     );
+  }
+}
+
+function validateInteractiveBindings(recipe, errors) {
+  const nodesById = new Map();
+  let interactiveCount = 0;
+  const inputCodecs = new Map();
+
+  for (let index = 0; index < recipe.nodes.length; index += 1) {
+    const node = recipe.nodes[index];
+    if (!isPlainObject(node)) continue;
+    if (["set_field", "select_option", "set_checked"].includes(node.kind)) {
+      interactiveCount += 1;
+      const binding = node.kind === "set_checked" ? node.checked : node.value;
+      if (isPlainObject(binding) && typeof binding.input === "string") {
+        const prior = inputCodecs.get(binding.input);
+        if (prior !== undefined && prior !== binding.codec) {
+          addError(errors, `$.nodes[${index}]`, "inconsistent_input_codec", "Repeated Recipe inputs must use one codec.");
+        }
+        inputCodecs.set(binding.input, binding.codec);
+        const schema = recipe.input_schema?.properties?.[binding.input];
+        const expectedType = binding.codec === "uint_decimal_v1"
+          ? "integer"
+          : binding.codec === "boolean_v1" ? "boolean" : "string";
+        if (!isPlainObject(schema) || schema.type !== expectedType) {
+          addError(errors, `$.input_schema.properties.${quotePath(binding.input)}`, "invalid_input_codec", `${binding.codec} requires a ${expectedType} input schema.`);
+        }
+        if (!isPlainObject(schema) || typeof schema.title !== "string" || typeof schema.description !== "string") {
+          addError(errors, `$.input_schema.properties.${quotePath(binding.input)}`, "missing_input_semantics", "Interactive inputs require a title and description.");
+        }
+      }
+    }
+    if (node.kind === "submit_get_form") {
+      interactiveCount += 1;
+      for (const controlId of Array.isArray(node.control_nodes) ? node.control_nodes : []) {
+        const prior = nodesById.get(controlId);
+        if (!prior || !["set_field", "select_option", "set_checked"].includes(prior.kind)) {
+          addError(errors, `$.nodes[${index}].control_nodes`, "invalid_control_reference", "GET-form controls must reference earlier state-setting nodes.");
+        }
+      }
+    }
+    if (node.kind === "await_state") interactiveCount += 1;
+    nodesById.set(node.id, node);
+  }
+
+  if (interactiveCount === 0) {
+    addError(errors, "$.nodes", "missing_interactive_node", "Recipe schema v4 requires at least one interactive node.");
+  }
+  if (recipe.nodes[0]?.kind !== "navigate") {
+    addError(errors, "$.nodes[0]", "missing_initial_navigation", "Recipe schema v4 must begin with a declared navigation.");
+  }
+  for (let index = 0; index < recipe.nodes.length; index += 1) {
+    const proofs = recipe.nodes[index]?.result_proofs;
+    if (!Array.isArray(proofs)) continue;
+    for (const proof of proofs) {
+      if (
+        proof?.kind === "url_query_equals_input" &&
+        typeof proof.input === "string" &&
+        !inputCodecs.has(proof.input)
+      ) {
+        addError(errors, `$.nodes[${index}].result_proofs`, "unbound_proof_input", "URL query proofs must reference an input bound to an earlier control node.");
+      }
+    }
   }
 }
 

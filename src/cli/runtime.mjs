@@ -26,7 +26,7 @@ import {
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const CAPTURABLE_OPERATIONS = new Set(["start", "stop", "page", "action", "command", "screenshot"]);
 const USAGE = `Usage:
-  browsey session start [url] [--provider <local|steel>]
+  browsey session start [url] [--provider <local|steel>] [--input <json|->]
     [--idle-lease-ms <milliseconds>] [--hard-lease-ms <milliseconds>]
     [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
@@ -128,7 +128,15 @@ export async function runRuntimeCli(argv = [], deps = {}) {
 async function execute(parsed, operations) {
   if (parsed.operation === "start") {
     const runtime = await operations.ensureRuntime(parsed.provider);
+    const supplied = parsed.input === null
+      ? {}
+      : await readJsonObjectInput(parsed.input, operations);
+    const startInput = normalizeStartInput(supplied);
+    if (parsed.url && Object.hasOwn(startInput, "url")) {
+      throw usageError("Session URL may be supplied positionally or through --input, not both.");
+    }
     const body = {
+      ...startInput,
       ...(parsed.url ? { url: parsed.url } : {}),
       ...(parsed.lease === null ? {} : { lease: parsed.lease }),
     };
@@ -312,12 +320,22 @@ function parseSession(argv) {
       url: null,
       lease: null,
       capture_id: null,
+      input: null,
       json: false,
     };
     for (let i = 0; i < rest.length; i += 1) {
       const arg = rest[i];
       if (arg === "--json") parsed.json = true;
-      else if (arg === "--provider") {
+      else if (arg === "--input") {
+        if (parsed.input !== null) return { ok: false, error: "--input may be specified only once." };
+        const value = rest[++i];
+        if (value === undefined) return { ok: false, error: "--input requires JSON or -." };
+        parsed.input = value;
+      } else if (arg.startsWith("--input=")) {
+        if (parsed.input !== null) return { ok: false, error: "--input may be specified only once." };
+        parsed.input = arg.slice(8);
+        if (parsed.input === "") return { ok: false, error: "--input requires JSON or -." };
+      } else if (arg === "--provider") {
         const value = rest[++i];
         if (!value) return { ok: false, error: "--provider requires local or steel." };
         parsed.provider = value;
@@ -620,6 +638,24 @@ function parseJsonObjectInput(raw) {
     throw usageError("--input must contain a JSON object.");
   }
   return body;
+}
+
+function normalizeStartInput(value) {
+  const allowed = new Set([
+    "url",
+    "profile_key",
+    "storage_state",
+    "viewport",
+    "live_view",
+    "network_policy",
+    "profile_writeback",
+  ]);
+  for (const field of Object.keys(value)) {
+    if (!allowed.has(field)) {
+      throw usageError(`Session --input contains unsupported field: ${field}.`);
+    }
+  }
+  return value;
 }
 
 async function cleanupUnroutedSession({ operations, socket_path, session_id, capture_id }) {

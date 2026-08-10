@@ -34,6 +34,14 @@ const PROOF_KINDS = new Set([
   "uniqueness",
   "json_schema",
   "cleanup",
+  "control_precondition",
+  "control_state",
+  "get_form",
+  "interactive_node",
+  "url_query_equals_input",
+  "semantic_visible",
+  "semantic_gone",
+  "protocol_read_only",
 ]);
 
 export function validateAcquisitionReceipt(value) {

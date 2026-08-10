@@ -14,7 +14,11 @@ import {
   validateJsonSchema,
 } from "./schema.mjs";
 import { assertValidAcquisitionReceipt } from "./receipt.mjs";
-import { bindParameterizedRecipe } from "./parameterization.mjs";
+import {
+  bindInteractiveRecipe,
+  bindParameterizedRecipe,
+} from "./parameterization.mjs";
+import { PROTOCOL_GUARD_CONTROL } from "../providers/local/protocol-guard.mjs";
 
 const REPLAY_PARAMETER_VALUES = Symbol("browsey.recipe.replay-parameter-values");
 
@@ -92,6 +96,25 @@ export async function replayRecipe({
     });
   }
 
+  if (
+    normalizedRecipe.schema_version === 4 &&
+    !supportsProtocolReadOnly(client)
+  ) {
+    return finish(base, startedAt, clock, {
+      ok: false,
+      status: "failed",
+      output: null,
+      failure: {
+        node_id: null,
+        node_index: -1,
+        label: "unsupported_capability",
+        message: "The configured provider cannot completely enforce protocol-read-only replay.",
+        retry_hint: "Use a Local or Steel runtime with protocol_read_only support.",
+        details: null,
+      },
+    });
+  }
+
   const inputValidation = validateJsonSchema(normalizedRecipe.input_schema, inputs);
   if (!inputValidation.ok) {
     return finish(base, startedAt, clock, {
@@ -110,9 +133,11 @@ export async function replayRecipe({
   }
 
   let parameterBinding = null;
-  if (normalizedRecipe.schema_version === 3) {
+  if ([3, 4].includes(normalizedRecipe.schema_version)) {
     try {
-      parameterBinding = bindParameterizedRecipe(normalizedRecipe, inputValidation.value);
+      parameterBinding = normalizedRecipe.schema_version === 4
+        ? bindInteractiveRecipe(normalizedRecipe, inputValidation.value)
+        : bindParameterizedRecipe(normalizedRecipe, inputValidation.value);
       callContext = createInternalActionContext(callContext, {
         mode: "observation",
         sensitive_values: parameterBinding.sensitive_values,
@@ -135,6 +160,7 @@ export async function replayRecipe({
   }
 
   let sessionId = null;
+  let protocolGuardActivated = false;
   let provider = base.provider;
   let usefulAcquisition = false;
   let terminal = null;
@@ -147,12 +173,19 @@ export async function replayRecipe({
     const startInput = profileInput === null
       ? {}
       : { profile_key: inputValidation.value[profileInput] };
-    if (normalizedRecipe.schema_version === 3) {
+    if ([3, 4].includes(normalizedRecipe.schema_version)) {
       startInput.network_policy = {
+        ...(normalizedRecipe.schema_version === 4
+          ? { mode: "protocol_read_only_v1" }
+          : {}),
         allowed_hosts: normalizedRecipe.network_policy.allowed_hosts,
         allow_private_networks:
           normalizedRecipe.network_policy.allow_private_networks,
       };
+    }
+    if (normalizedRecipe.schema_version === 4) {
+      startInput.profile_writeback = false;
+      startInput.url = parameterBinding.urls[normalizedRecipe.nodes[0].id];
     }
     const start = await client.start_session(startInput, callContext);
     collectEvidence(evidenceRefs, start);
@@ -163,6 +196,27 @@ export async function replayRecipe({
     sessionId = ownedSessionId(start);
     if (start?.ok !== true || !sessionId) {
       terminal = fromOperationFailure(start, null, -1, false);
+    } else if (normalizedRecipe.schema_version === 4) {
+      protocolGuardActivated = true;
+    }
+
+    if (terminal === null && normalizedRecipe.schema_version === 4) {
+      const mapReceipt = await client.page_map({ session_id: sessionId }, callContext);
+      collectEvidence(evidenceRefs, mapReceipt);
+      const expectedUrl = parameterBinding.urls[normalizedRecipe.nodes[0].id];
+      const observedUrl = mapReceipt?.page_map?.url;
+      const navigationOk = mapReceipt?.ok === true && sameUrl(expectedUrl, observedUrl);
+      proofs.push({
+        node_id: normalizedRecipe.nodes[0].id,
+        kind: "navigation",
+        ok: navigationOk,
+        trace_id: mapReceipt?.trace_id ?? traceId,
+      });
+      if (!navigationOk) {
+        terminal = mapReceipt?.ok === true
+          ? interactiveFailure(normalizedRecipe.nodes[0], 0, "postcondition_failed")
+          : fromOperationFailure(mapReceipt, normalizedRecipe.nodes[0], 0, false);
+      }
     }
 
     if (terminal === null && normalizedRecipe.entry_guards?.length > 0) {
@@ -236,7 +290,8 @@ export async function replayRecipe({
       }
     }
 
-    for (let index = 0; terminal === null && index < normalizedRecipe.nodes.length; index += 1) {
+    const firstNodeIndex = normalizedRecipe.schema_version === 4 ? 1 : 0;
+    for (let index = firstNodeIndex; terminal === null && index < normalizedRecipe.nodes.length; index += 1) {
       const node = normalizedRecipe.nodes[index];
       if (node.kind === "navigate" || node.kind === "follow_link") {
         const receipt = await runActionNode({
@@ -255,6 +310,27 @@ export async function replayRecipe({
         });
         if (receipt?.ok !== true) {
           terminal = fromOperationFailure(receipt, node, index, usefulAcquisition);
+          await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
+        }
+        continue;
+      }
+
+      if (["set_field", "select_option", "set_checked", "submit_get_form", "await_state"].includes(node.kind)) {
+        const result = await runInteractiveNode({
+          client,
+          sessionId,
+          node,
+          recipe: normalizedRecipe,
+          binding: parameterBinding,
+          context: callContext,
+        });
+        proofs.push(...result.proofs.map((proof) => ({
+          ...proof,
+          node_id: node.id,
+          trace_id: proof.trace_id ?? traceId,
+        })));
+        if (!result.ok) {
+          terminal = interactiveFailure(node, index, result.label);
           await captureDiagnostic(client, sessionId, callContext, evidenceRefs);
         }
         continue;
@@ -340,6 +416,28 @@ export async function replayRecipe({
         ok: cleanup.ok,
         trace_id: cleanup.receipt?.trace_id ?? traceId,
       });
+      if (protocolGuardActivated && cleanup.ok) {
+        const attestation = cleanup.receipt?.output?.protocol_read_only;
+        const attested =
+          attestation?.mode === "protocol_read_only_v1" &&
+          attestation.complete === true &&
+          attestation.active === false &&
+          attestation.violated === false;
+        proofs.push({
+          node_id: null,
+          kind: "protocol_read_only",
+          ok: attested,
+          trace_id: cleanup.receipt?.trace_id ?? traceId,
+        });
+        if (!attested) {
+          const uncertain = attestation?.dispatch_observed === true;
+          terminal = interactiveFailure(
+            null,
+            normalizedRecipe.nodes.length,
+            uncertain ? "effect_uncertain" : "protocol_policy_violation",
+          );
+        }
+      }
       if (!cleanup.ok) {
         const primaryTerminal = terminal;
         const primary = primaryTerminal?.failure ?? null;
@@ -473,6 +571,238 @@ async function runActionNode({ client, sessionId, node, url, context }) {
     },
     postcondition: node.proof,
   }, context);
+}
+
+async function runInteractiveNode({
+  client,
+  sessionId,
+  node,
+  recipe,
+  binding,
+  context,
+}) {
+  const proof = (kind, ok, traceId = context.trace_id) => ({
+    kind,
+    ok,
+    trace_id: traceId,
+  });
+  try {
+    if (["set_field", "select_option", "set_checked"].includes(node.kind)) {
+      const expected = binding.values[node.id];
+      const before = await client[PROTOCOL_GUARD_CONTROL]({
+        session_id: sessionId,
+        operation: "inspect_control",
+        target: node.target,
+        expected,
+      });
+      if (before?.ok !== true) {
+        return { ok: false, label: before?.label ?? "observation_failed", proofs: [proof("control_precondition", false)] };
+      }
+      if (before.satisfied === true) {
+        return { ok: true, label: null, proofs: [proof("control_state", true)] };
+      }
+
+      const actionType = node.kind === "set_field"
+        ? "fill"
+        : node.kind === "select_option"
+          ? "select"
+          : expected === "true" ? "check" : "uncheck";
+      const receipt = await client.run_action({
+        session_id: sessionId,
+        action: {
+          type: actionType,
+          target: semanticActionTarget(node.target),
+          ...(["fill", "select"].includes(actionType) ? { value: expected } : {}),
+        },
+        postcondition: { kind: "none" },
+      }, context);
+      if (receipt?.ok !== true) {
+        return { ok: false, label: receipt?.label ?? "action_failed", proofs: [proof("control_state", false, receipt?.trace_id)] };
+      }
+      const after = await client[PROTOCOL_GUARD_CONTROL]({
+        session_id: sessionId,
+        operation: "inspect_control",
+        target: node.target,
+        expected,
+      });
+      return {
+        ok: after?.ok === true && after.satisfied === true,
+        label: after?.label ?? "postcondition_failed",
+        proofs: [proof("control_state", after?.ok === true && after.satisfied === true, receipt.trace_id)],
+      };
+    }
+
+    if (node.kind === "submit_get_form") {
+      const controls = node.control_nodes.map((id) => {
+        const controlNode = recipe.nodes.find((candidate) => candidate.id === id);
+        return {
+          target: controlNode.target,
+          expected: binding.values[id],
+        };
+      });
+      const inspected = await client[PROTOCOL_GUARD_CONTROL]({
+        session_id: sessionId,
+        operation: "inspect_get_form",
+        target: node.target,
+        controls,
+      });
+      if (inspected?.ok !== true) {
+        return { ok: false, label: inspected?.label ?? "observation_failed", proofs: [proof("get_form", false)] };
+      }
+      await client[PROTOCOL_GUARD_CONTROL]({
+        session_id: sessionId,
+        operation: "mark_dispatch",
+      });
+      const receipt = await client.run_action({
+        session_id: sessionId,
+        action: { type: "click", target: semanticActionTarget(node.target) },
+        postcondition: actionPostcondition(),
+      }, context);
+      if (receipt?.ok !== true) {
+        return { ok: false, label: receipt?.label ?? "action_failed", proofs: [proof("get_form", false, receipt?.trace_id)] };
+      }
+      const result = await pollResultProofs({
+        client,
+        sessionId,
+        proofs: node.result_proofs,
+        binding,
+        context,
+        timeoutMs: 30_000,
+        pollIntervalMs: 250,
+      });
+      return {
+        ...result,
+        proofs: [proof("get_form", true, receipt.trace_id), ...result.proofs],
+      };
+    }
+
+    return pollResultProofs({
+      client,
+      sessionId,
+      proofs: node.result_proofs,
+      binding,
+      context,
+      timeoutMs: node.timeout_ms,
+      pollIntervalMs: node.poll_interval_ms,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      label: error?.code === "EFFECT_UNCERTAIN"
+        ? "effect_uncertain"
+        : error?.code === "PROTOCOL_POLICY_VIOLATION"
+          ? "protocol_policy_violation"
+          : "provider_failed",
+      proofs: [proof("interactive_node", false)],
+    };
+  }
+}
+
+function supportsProtocolReadOnly(client) {
+  try {
+    return client?.capabilities?.().protocol_read_only?.supported === true;
+  } catch {
+    return false;
+  }
+}
+
+async function pollResultProofs({
+  client,
+  sessionId,
+  proofs,
+  binding,
+  context,
+  timeoutMs,
+  pollIntervalMs,
+}) {
+  const now = context.monotonicNow ?? Date.now;
+  const deadline = now() + timeoutMs;
+  let last = [];
+  do {
+    const inspected = await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "inspect_result_proofs",
+      proofs: bindResultProofs(proofs, binding),
+    });
+    if (inspected?.ok !== true || !Array.isArray(inspected.results)) {
+      return { ok: false, label: inspected?.label ?? "observation_failed", proofs: [] };
+    }
+    last = inspected.results.map((result) => ({
+      kind: result.kind,
+      ok: result.ok === true,
+      trace_id: context.trace_id,
+    }));
+    if (last.every((item) => item.ok)) {
+      return { ok: true, label: null, proofs: last };
+    }
+    if (now() >= deadline) break;
+    await (context.delay
+      ? context.delay(pollIntervalMs)
+      : new Promise((resolve) => setTimeout(resolve, pollIntervalMs)));
+  } while (now() <= deadline);
+  return { ok: false, label: "postcondition_failed", proofs: last };
+}
+
+function bindResultProofs(proofs, binding) {
+  return proofs.map((proof) => {
+    if (proof.kind !== "url_query_equals_input") return proof;
+    const expected = binding.commitment_values.find((entry) => (
+      entry.input_name === proof.input
+    ))?.canonical;
+    return {
+      kind: proof.kind,
+      query_key: proof.query_key,
+      expected,
+    };
+  });
+}
+
+function actionPostcondition() {
+  return { kind: "url_changed" };
+}
+
+function semanticActionTarget(target) {
+  return { role: target.role, name: target.name, exact: true };
+}
+
+function interactiveFailure(node, index, label) {
+  const uncertain = label === "effect_uncertain";
+  const drift = DRIFT_LABELS.has(label) || label === "protocol_policy_violation";
+  return {
+    ok: false,
+    status: uncertain ? "failed" : drift ? "repair_required" : "failed",
+    output: null,
+    failure: {
+      node_id: node?.id ?? null,
+      node_index: index,
+      label,
+      message: uncertain
+        ? "Protocol guard completeness was lost after dispatch."
+        : "Browsey could not prove the interactive Recipe node.",
+      retry_hint: uncertain
+        ? null
+        : "Inspect the failure and restart the Recipe from node zero after correcting it.",
+      details: null,
+    },
+  };
+}
+
+function sameUrl(expected, observed) {
+  if (typeof expected !== "string" || typeof observed !== "string") return false;
+  try {
+    const left = new URL(expected);
+    const right = new URL(observed);
+    if (left.origin !== right.origin || left.pathname !== right.pathname || left.hash !== right.hash) return false;
+    return sortedSearch(left.searchParams) === sortedSearch(right.searchParams);
+  } catch {
+    return false;
+  }
+}
+
+function sortedSearch(params) {
+  return JSON.stringify([...params].sort(([ak, av], [bk, bv]) => (
+    ak.localeCompare(bk) || av.localeCompare(bv)
+  )));
 }
 
 function attachReplayParameterValues(receipt, values) {

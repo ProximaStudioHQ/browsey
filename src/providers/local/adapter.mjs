@@ -62,9 +62,16 @@ import {
 } from "../../core/browser-observer.mjs";
 import { readProfile, readStorageStateFile, writeProfile } from "../../core/profiles.mjs";
 import { transformScreenshot } from "../../screenshots/transform.mjs";
-import { assertNetworkPolicyAddresses } from "../../core/network-policy.mjs";
+import {
+  assertNetworkPolicyAddresses,
+  isProtocolReadOnlyPolicy,
+} from "../../core/network-policy.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
 import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
+import {
+  armProtocolReadOnlyGuard,
+  PROTOCOL_GUARD_CONTROL,
+} from "./protocol-guard.mjs";
 import {
   getInternalActionContext,
   scrubInternalActionValue,
@@ -127,6 +134,7 @@ export class LocalAdapter {
   #browserEnvironment;
   #resolveBrowserEnvironment;
   #resolveHost;
+  #connectOverCDP;
   #sessions = new Map();
 
   constructor(options = {}) {
@@ -157,6 +165,7 @@ export class LocalAdapter {
     // with injected shell transports remain cheap.
     this.#browserEnvironment = null;
     this.#resolveHost = options.resolveHost;
+    this.#connectOverCDP = options.connectOverCDP;
     this.#resolveBrowserEnvironment = this.#provider === PROVIDER
       ? () => (options.resolveBrowserEnvironment ?? resolveLocalBrowserEnvironment)({
           env: options.env ?? process.env,
@@ -170,6 +179,30 @@ export class LocalAdapter {
 
   capabilities() {
     return this.#capabilities;
+  }
+
+  async [PROTOCOL_GUARD_CONTROL](input = {}) {
+    const { session_id: sessionId, operation } = input;
+    const session = this.#sessions.get(sessionId);
+    if (!session || session.lifecycle_state !== "active" || !session.protocol_guard) {
+      throw new Error("Protocol guard is unavailable for this session.");
+    }
+    if (operation === "mark_dispatch") {
+      session.protocol_guard.markDispatch();
+      session.protocol_dispatch_observed = true;
+    } else if (operation === "inspect_control") {
+      return session.protocol_guard.inspectControl(input);
+    } else if (operation === "inspect_get_form") {
+      return session.protocol_guard.inspectGetForm(input);
+    } else if (operation === "inspect_result_proofs") {
+      return session.protocol_guard.inspectResultProofs(input);
+    } else if (operation !== "status") {
+      throw new TypeError("Unknown protocol guard control operation.");
+    }
+    session.protocol_guard.assertHealthy({
+      after_dispatch: session.protocol_dispatch_observed,
+    });
+    return session.protocol_guard.attestation();
   }
 
   async start_session(input = {}, context = {}) {
@@ -186,6 +219,7 @@ export class LocalAdapter {
           AGENT_BROWSER_IDLE_CLEANUP_BUFFER_MS
         : null,
       profile_key: input.profile_key ?? null,
+      profile_writeback: input.profile_writeback !== false,
       lifecycle_state: "active",
       cleanup: {
         profile_attempted: false,
@@ -201,6 +235,8 @@ export class LocalAdapter {
       page_error_tail: null,
       pending_evidence_values: new Set(),
       network_policy: input.network_policy ?? null,
+      protocol_guard: null,
+      protocol_dispatch_observed: false,
     };
     let browserTouched = false;
 
@@ -255,6 +291,23 @@ export class LocalAdapter {
           : null;
       assertOperationActive(context);
 
+      if (isProtocolReadOnlyPolicy(session.network_policy)) {
+        browserTouched = true;
+        const cdpUrl = await this.#prepareProtocolGuardTarget(
+          session,
+          input.timeout_ms,
+          context,
+        );
+        session.protocol_guard = await armProtocolReadOnlyGuard({
+          cdp_url: cdpUrl,
+          allowed_hosts: session.network_policy.allowed_hosts,
+          ...(this.#connectOverCDP
+            ? { connectOverCDP: this.#connectOverCDP }
+            : {}),
+        });
+        session.protocol_guard.assertHealthy();
+      }
+
       // Navigate first: agent-browser self-launches its Chromium on `open`, so
       // the browser does not exist before it. Apply viewport afterwards.
       if (input.url) {
@@ -278,6 +331,7 @@ export class LocalAdapter {
             ? receipt
             : startCleanupFailedReceipt(session, receipt.label, context);
         }
+        session.protocol_guard?.assertHealthy();
       }
 
       if (input.viewport) {
@@ -337,7 +391,12 @@ export class LocalAdapter {
       );
       if (cleanupConfirmed) {
         await recordProviderError(context, "start_session", error);
-        return providerErrorReceipt("start_session", { session_id: sessionId }, context);
+        return providerErrorReceipt(
+          "start_session",
+          { session_id: sessionId },
+          context,
+          error,
+        );
       }
       await recordProviderErrorAncillary(context, "start_session", error);
       return startCleanupFailedReceipt(session, LABEL.PROVIDER_FAILED, context);
@@ -362,7 +421,11 @@ export class LocalAdapter {
     try {
       assertStopBudget(context);
 
-      if (session.profile_key && !session.cleanup.profile_attempted) {
+      if (
+        session.profile_key &&
+        session.profile_writeback &&
+        !session.cleanup.profile_attempted
+      ) {
         session.cleanup.profile_attempted = true;
         try {
           const capture = await this.#captureStorageState(session, input.timeout_ms, context);
@@ -378,6 +441,7 @@ export class LocalAdapter {
       }
 
       if (!session.cleanup.close_confirmed) {
+        session.protocol_guard?.beginCleanup();
         const closed = await this.#exec(
           session,
           ["close"],
@@ -410,6 +474,9 @@ export class LocalAdapter {
       }
 
       session.lifecycle_state = "stopped";
+      session.protocol_guard?.finishCleanup({
+        close_confirmed: session.cleanup.close_confirmed,
+      });
 
       const pendingProfile = session.cleanup.pending_profile;
       session.cleanup.pending_profile = null;
@@ -422,18 +489,18 @@ export class LocalAdapter {
           await recordProviderErrorAncillary(context, "stop_session", error);
         }
       }
-      return stoppedReceipt(sessionId, context);
+      return stoppedReceipt(sessionId, context, session);
     } catch (error) {
       const cleanupConfirmed = authoritativeCleanupConfirmed(session);
       if (session.lifecycle_state === "stopped") {
-        return stoppedReceipt(sessionId, context);
+        return stoppedReceipt(sessionId, context, session);
       }
       session.lifecycle_state = cleanupConfirmed ? "stopped" : "cleanup_failed";
       if (!(error instanceof StopInterruptedError && getStopRuntimeContext(context)?.signal.aborted)) {
         await recordProviderErrorAncillary(context, "stop_session", error);
       }
       return cleanupConfirmed && !(error instanceof StopInterruptedError)
-        ? stoppedReceipt(sessionId, context)
+        ? stoppedReceipt(sessionId, context, session)
         : cleanupFailedReceipt(sessionId, context);
     }
   }
@@ -480,6 +547,9 @@ export class LocalAdapter {
     }
 
     try {
+      session.protocol_guard?.assertHealthy({
+        after_dispatch: session.protocol_dispatch_observed,
+      });
       let beforeState = { url: session.current_url };
       if (["page_changed", "url_changed"].includes(input.postcondition?.kind)) {
         const observation = await this.#observeState(session, input.timeout_ms, context);
@@ -615,6 +685,10 @@ export class LocalAdapter {
         return postconditionFailedReceipt("run_command", session, receiptOutput, postcondition.result, context);
       }
 
+      session.protocol_guard?.assertHealthy({
+        after_dispatch: session.protocol_dispatch_observed,
+      });
+
       return createReceipt(
         {
           operation: "run_command",
@@ -629,7 +703,7 @@ export class LocalAdapter {
       );
     } catch (error) {
       await recordProviderError(context, "run_command", error);
-      return providerErrorReceipt("run_command", { session_id: sessionId }, context);
+      return providerErrorReceipt("run_command", { session_id: sessionId }, context, error);
     }
   }
 
@@ -645,6 +719,17 @@ export class LocalAdapter {
       };
     }
 
+    try {
+      session.protocol_guard?.assertHealthy({
+        after_dispatch: session.protocol_dispatch_observed,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        label: protocolErrorLabel(error),
+        message: "Protocol guard rejected action-state observation.",
+      };
+    }
     const observation = await this.#observeActionState(session, input.timeout_ms, context);
     if (!observation.ok) {
       return {
@@ -670,6 +755,9 @@ export class LocalAdapter {
     }
 
     try {
+      session.protocol_guard?.assertHealthy({
+        after_dispatch: session.protocol_dispatch_observed,
+      });
       const output = await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, options.timeout_ms, context);
 
       if (output.exit_code !== 0 || output.killed) {
@@ -713,6 +801,9 @@ export class LocalAdapter {
       if (normalized.page_map.url) {
         session.current_url = normalized.page_map.url;
       }
+      session.protocol_guard?.assertHealthy({
+        after_dispatch: session.protocol_dispatch_observed,
+      });
 
       return createReceipt(
         {
@@ -727,11 +818,40 @@ export class LocalAdapter {
       );
     } catch (error) {
       await recordProviderError(context, "page_map", error);
-      return providerErrorReceipt("page_map", { session_id: sessionId }, context);
+      return providerErrorReceipt("page_map", { session_id: sessionId }, context, error);
     }
   }
 
   // --- internal transport -------------------------------------------------
+
+  async #prepareProtocolGuardTarget(session, timeoutMs, context) {
+    const opened = await this.#exec(
+      session,
+      ["open", "about:blank"],
+      timeoutMs,
+      context,
+      undefined,
+      { omit_allowed_domains: true },
+    );
+    if (opened.exit_code !== 0 || opened.killed) {
+      throw new Error("Protocol guard could not launch a blank browser page.");
+    }
+    if (typeof session.steel_cdp_url === "string" && session.steel_cdp_url !== "") {
+      return session.steel_cdp_url;
+    }
+    const result = await this.#execRaw(
+      session,
+      "agent-browser --json get cdp-url",
+      timeoutMs,
+      context,
+      "agent-browser --json get cdp-url",
+    );
+    const cdpUrl = parseCdpUrl(result);
+    if (cdpUrl === null) {
+      throw new Error("Protocol guard could not obtain the local browser CDP URL.");
+    }
+    return cdpUrl;
+  }
 
   async #cleanupFailedStart(session, timeoutMs, context, browserTouched) {
     const cleanupContext = withoutOperationRuntimeContext(context);
@@ -739,6 +859,7 @@ export class LocalAdapter {
       session.cleanup.close_confirmed = true;
     } else if (!session.cleanup.close_confirmed) {
       try {
+        session.protocol_guard?.beginCleanup();
         const closed = await this.#exec(
           session,
           ["close"],
@@ -775,6 +896,7 @@ export class LocalAdapter {
     }
     if (authoritativeCleanupConfirmed(session)) {
       session.lifecycle_state = "stopped";
+      session.protocol_guard?.finishCleanup({ close_confirmed: true });
       this.#sessions.delete(session.session_id);
       if (this.#resolveBrowserEnvironment) this.#browserEnvironment = null;
       return true;
@@ -817,7 +939,8 @@ export class LocalAdapter {
       : ` export AGENT_BROWSER_IDLE_TIMEOUT_MS=${shellQuote(
           String(session.agent_browser_idle_timeout_ms),
         )};`;
-    const allowedDomains = session.network_policy === null
+    const allowedDomains =
+      session.network_policy === null || execution.omit_allowed_domains === true
       ? ""
       : ` export AGENT_BROWSER_ALLOWED_DOMAINS=${shellQuote(
           session.network_policy.allowed_hosts.join(","),
@@ -863,15 +986,29 @@ export class LocalAdapter {
   }
 
   async #navigate(session, argv, timeoutMs, context, sessionState) {
+    const openedUrl = parseOpenUrl(argv);
+    if (openedUrl && openedUrl !== "about:blank") {
+      session.protocol_guard?.beginNavigation();
+    }
     const output = await this.#exec(session, argv, timeoutMs, context);
     if (output.exit_code !== 0 || output.killed) {
       return { ok: false, output };
     }
-    const openedUrl = parseOpenUrl(argv);
     if (openedUrl) session.current_url = openedUrl;
 
     if (sessionState) {
       await this.#reseedStorageState(session, sessionState, timeoutMs, context);
+      if (isProtocolReadOnlyPolicy(session.network_policy) && openedUrl) {
+        const reseeded = await this.#exec(
+          session,
+          ["open", openedUrl],
+          timeoutMs,
+          context,
+        );
+        if (reseeded.exit_code !== 0 || reseeded.killed) {
+          return { ok: false, output: reseeded };
+        }
+      }
     }
     await this.#injectObserver(session, timeoutMs, context);
     return { ok: true, output };
@@ -1430,6 +1567,20 @@ function parseAgentBrowserJsonData(output) {
   }
 }
 
+function parseCdpUrl(output) {
+  const parsed = parseAgentBrowserJsonData(output);
+  if (!parsed.ok) return null;
+  const candidates = [
+    parsed.data.url,
+    parsed.data.cdpUrl,
+    parsed.data.cdp_url,
+    parsed.data.value,
+  ];
+  return candidates.find((value) => (
+    typeof value === "string" && /^wss?:\/\//.test(value)
+  )) ?? null;
+}
+
 // agent-browser cookie -> Playwright storage_state cookie. expires is kept as-is
 // (seconds; -1 = session). sameSite is normalized to Playwright's exact
 // Strict|Lax|None (dropped otherwise); httpOnly/secure default to false.
@@ -1584,7 +1735,7 @@ async function safeRecordProviderTrace(context, fields) {
   }
 }
 
-function stoppedReceipt(sessionId, context) {
+function stoppedReceipt(sessionId, context, session = null) {
   return createReceipt(
     {
       operation: "stop_session",
@@ -1593,6 +1744,9 @@ function stoppedReceipt(sessionId, context) {
       provider: providerFromContext(context),
       status: STATUS.STOPPED,
       label: LABEL.TASK_SUCCEEDED,
+      ...(session?.protocol_guard
+        ? { output: { protocol_read_only: session.protocol_guard.attestation() } }
+        : {}),
     },
     context,
   );
@@ -1657,18 +1811,40 @@ function startCleanupFailedReceipt(session, startLabel, context) {
   );
 }
 
-function providerErrorReceipt(operation, options, context) {
+function providerErrorReceipt(operation, options, context, error = null) {
+  const label = protocolErrorLabel(error);
   return createErrorReceipt(
     operation,
-    LABEL.PROVIDER_FAILED,
-    "Browser provider request failed.",
+    label,
+    label === LABEL.EFFECT_UNCERTAIN
+      ? "Protocol guard completeness was lost after dispatch."
+      : label === LABEL.PROTOCOL_POLICY_VIOLATION
+        ? "Protocol guard blocked a request outside the read-only policy."
+        : label === LABEL.UNSUPPORTED_CAPABILITY
+          ? "The browser provider cannot completely enforce protocol-read-only replay."
+        : "Browser provider request failed.",
     {
       ...options,
       provider: providerFromContext(context),
-      retry_hint: "Retry the operation or check the configured browser provider.",
+      retry_hint: label === LABEL.EFFECT_UNCERTAIN
+        ? null
+        : label === LABEL.PROTOCOL_POLICY_VIOLATION
+          ? "Inspect the blocked request and restart the Recipe from node zero only after correcting its policy."
+          : label === LABEL.UNSUPPORTED_CAPABILITY
+            ? "Use a Local or Steel runtime with complete HTTP and WebSocket interception."
+          : "Retry the operation or check the configured browser provider.",
     },
     context,
   );
+}
+
+function protocolErrorLabel(error) {
+  if (error?.code === "UNSUPPORTED_CAPABILITY") return LABEL.UNSUPPORTED_CAPABILITY;
+  if (error?.code === "EFFECT_UNCERTAIN") return LABEL.EFFECT_UNCERTAIN;
+  if (error?.code === "PROTOCOL_POLICY_VIOLATION") {
+    return LABEL.PROTOCOL_POLICY_VIOLATION;
+  }
+  return LABEL.PROVIDER_FAILED;
 }
 
 function sessionExpiredReceipt(operation, sessionId, context) {

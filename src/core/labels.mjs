@@ -18,6 +18,8 @@ export const LABEL = Object.freeze({
   ACTION_FAILED: "action_failed",
   POSTCONDITION_FAILED: "postcondition_failed",
   PAGE_DRIFTED: "page_drifted",
+  PROTOCOL_POLICY_VIOLATION: "protocol_policy_violation",
+  EFFECT_UNCERTAIN: "effect_uncertain",
   TARGET_NOT_FOUND: "target_not_found",
   TARGET_AMBIGUOUS: "target_ambiguous",
   TARGET_NOT_ACTIONABLE: "target_not_actionable",

@@ -28,8 +28,179 @@ function receipt(operation, fields = {}) {
     error: fields.error ?? null,
     ...(fields.action ? { action: fields.action } : {}),
     ...(fields.page_map ? { page_map: fields.page_map } : {}),
+    ...(fields.output ? { output: fields.output } : {}),
   };
 }
+
+function v4PromotionSpec() {
+  return {
+    schema_version: 4,
+    recipe_id: "golf-get-form",
+    tool: {
+      name: "golf_get_form",
+      title: "Golf availability",
+      description: "Collect availability through a native GET form.",
+    },
+    network_policy: {
+      mode: "protocol_read_only_v1",
+      allowed_hosts: ["example.test"],
+      allow_private_networks: false,
+    },
+    input_schema: {
+      type: "object",
+      properties: {
+        play_date: {
+          type: "string",
+          title: "Play date",
+          description: "Calendar date to search.",
+          minLength: 10,
+          maxLength: 10,
+        },
+      },
+      required: ["play_date"],
+      additionalProperties: false,
+    },
+    session: { profile_key_input: null },
+    nodes: [
+      {
+        capture_sequence: 1,
+        id: "open_search",
+        kind: "navigate",
+        url: {
+          origin: "https://example.test",
+          path: [{ literal: "golf" }],
+          query: [],
+          fragment: { path: "", query: [] },
+        },
+        proof: { kind: "url_matches_declared", ignore_query_order: true },
+      },
+      {
+        capture_sequence: 2,
+        id: "set_date",
+        kind: "set_field",
+        target: { role: "textbox", name: "Date", exact: true, control_type: "date" },
+        value: { input: "play_date", codec: "date_v1" },
+      },
+      {
+        capture_sequence: 3,
+        id: "load_slots",
+        kind: "submit_get_form",
+        target: { role: "button", name: "Search", exact: true, control_type: "submit" },
+        control_nodes: ["set_date"],
+        result_proofs: [{ kind: "url_query_equals_input", query_key: "date", input: "play_date" }],
+      },
+      {
+        capture_sequence: 4,
+        id: "collect_slots",
+        kind: "extract_page_map",
+        collection: "elements",
+        match: { role: "link", name_prefix: "Tee time " },
+        project: ["name"],
+        output_path: "slots",
+        proof: { require_untruncated: true, min_items: 1, max_items: 10, unique_by: ["name"] },
+      },
+    ],
+    output_contract: promotionSpec().output_contract,
+  };
+}
+
+test("a guarded explicit native GET capture promotes to Recipe v4", async () => {
+  const { captureId, captureStore, recipeStore } = await fixture();
+  const networkPolicy = {
+    mode: "protocol_read_only_v1",
+    allowed_hosts: ["example.test"],
+    allow_private_networks: false,
+  };
+  await append(
+    captureStore,
+    captureId,
+    "start_session",
+    { url: "https://example.test/golf", network_policy: networkPolicy, profile_writeback: false },
+    receipt("start_session", { current_url: "https://example.test/golf" }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "run_action",
+    {
+      session_id: "bsn_fixture",
+      action: { type: "fill", target: { role: "textbox", name: "Date", exact: true }, value: "2026-08-10" },
+      postcondition: { kind: "none" },
+    },
+    receipt("run_action", { action: { proof: { passed: true, items: [] } } }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "run_action",
+    {
+      session_id: "bsn_fixture",
+      action: { type: "click", target: { role: "button", name: "Search", exact: true } },
+      postcondition: { kind: "page_changed" },
+    },
+    receipt("run_action", { action: { proof: { passed: true, items: [] } } }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "page_map",
+    { session_id: "bsn_fixture" },
+    receipt("page_map", { page_map: pageMap() }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "stop_session",
+    { session_id: "bsn_fixture" },
+    receipt("stop_session", {
+      output: {
+        protocol_read_only: {
+          complete: true,
+          active: false,
+          violated: false,
+          dispatch_observed: true,
+        },
+      },
+    }),
+  );
+  const capture = await captureStore.finalize(captureId);
+  const result = await promoteCapture({ capture, spec: v4PromotionSpec(), recipeStore });
+  assert.equal(result.ok, true);
+  assert.equal(result.recipe.schema_version, 4);
+  assert.deepEqual(result.recipe.nodes.map((node) => node.kind), [
+    "navigate",
+    "set_field",
+    "submit_get_form",
+    "extract_page_map",
+  ]);
+});
+
+test("Recipe v4 promotion rejects capture without complete protocol attestation", async () => {
+  const { captureId, captureStore, recipeStore } = await fixture();
+  await append(
+    captureStore,
+    captureId,
+    "start_session",
+    {
+      url: "https://example.test/golf",
+      network_policy: v4PromotionSpec().network_policy,
+      profile_writeback: false,
+    },
+    receipt("start_session"),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "stop_session",
+    { session_id: "bsn_fixture" },
+    receipt("stop_session"),
+  );
+  const capture = await captureStore.finalize(captureId);
+  const result = await promoteCapture({ capture, spec: v4PromotionSpec(), recipeStore });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "not_compilable");
+  assert.ok(result.reasons.some((reason) => reason.code === "incomplete_observation"));
+});
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "browsey-promote-"));

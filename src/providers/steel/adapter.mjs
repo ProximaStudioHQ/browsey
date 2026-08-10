@@ -9,9 +9,9 @@
 // Why a per-command binding (not a one-shot `connect`): agent-browser is a
 // client-daemon CLI and Browsey issues each command as a SEPARATE invocation. A
 // one-shot `connect` does NOT persist the remote attachment across those
-// invocations — the next `open` silently self-launches a LOCAL browser. Exporting
-// Agent Browser's CDP connection environment on every command makes each
-// invocation target the Steel session without rewriting submitted argv data.
+// invocations — the next `open` can silently self-launch a LOCAL browser. Every
+// generated agent-browser program token is therefore routed through its
+// documented `--cdp` flag.
 // Verified live 2026-07-03: egress IP resolves to Steel's cloud, not the host.
 // See .ystack/plans/steel-provider-adapter.md.
 
@@ -100,14 +100,14 @@ export function createSteelAdapter(options = {}) {
     },
   };
 
-  // Bind the executable through Agent Browser's daemon connection environment.
-  // This is structural: selector, URL, and value text is never searched or
-  // rewritten, even when it contains the literal `agent-browser `.
+  // Bind every generated executable token through Agent Browser's documented
+  // global --cdp option. The scanner skips quoted caller data, so a selector,
+  // URL, or value containing the text `agent-browser` remains inert.
   const execDecorator = (session, code, safeTrace = code) => {
     const url = session.steel_cdp_url;
     if (!url) return { exec: code, trace: safeTrace };
     return {
-      exec: `export AGENT_BROWSER_CDP=${shellQuote(url)}; ${code}`,
+      exec: bindAgentBrowserCdp(code, url),
       trace: { command: safeTrace, remote_target: TRACE_PLACEHOLDER },
     };
   };
@@ -119,5 +119,63 @@ export function createSteelAdapter(options = {}) {
     execDecorator,
     runShell: options.runShell ?? defaultRunShell,
     ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
+    ...(options.connectOverCDP ? { connectOverCDP: options.connectOverCDP } : {}),
   });
+}
+
+function bindAgentBrowserCdp(code, url) {
+  const rewritten = rewriteProgramTokens(code);
+  return `agent_browser_remote() { command agent-browser --cdp ${shellQuote(url)} "$@"; }; ${rewritten}`;
+}
+
+function rewriteProgramTokens(code) {
+  let output = "";
+  let quote = null;
+  for (let index = 0; index < code.length;) {
+    const char = code[index];
+    if (quote === "'") {
+      output += char;
+      index += 1;
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      output += char;
+      index += 1;
+      if (char === "\\" && index < code.length) {
+        output += code[index];
+        index += 1;
+      } else if (char === '"') {
+        quote = null;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      output += char;
+      index += 1;
+      continue;
+    }
+    if (char === "\\" && index + 1 < code.length) {
+      output += code.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+    if (
+      code.startsWith("agent-browser", index) &&
+      isProgramBoundary(code[index - 1]) &&
+      isProgramBoundary(code[index + "agent-browser".length])
+    ) {
+      output += "agent_browser_remote";
+      index += "agent-browser".length;
+      continue;
+    }
+    output += char;
+    index += 1;
+  }
+  return output;
+}
+
+function isProgramBoundary(value) {
+  return value === undefined || /[\s;|&()]/.test(value);
 }

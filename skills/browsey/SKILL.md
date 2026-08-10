@@ -105,7 +105,14 @@ whole promotion. Replay returns `repair_required` and null output on declared
 page drift; do fresh discovery and validate a new version before activation.
 Do not treat a candidate as active merely because compilation succeeded.
 Recipe schema v2 adds explicit current-state entry guards; v1 stays valid.
-There is no automatic capture-to-Batch-Plan promotion.
+Recipe v3 adds explicit typed stable-URL inputs and remains the preferred
+replay shape. Recipe v4 is only for exact native GET forms behind Browsey's
+`protocol_read_only_v1` egress guard. It can set supported native controls and
+submit a privately inspected GET form; it cannot run generic clicks, POST,
+scripts, calendar-grid interaction, or profile writeback. A v4 capture must
+start with the guard active, so use `session start --input - --capture ...`
+with the closed network-policy JSON. There is no automatic capture-to-Batch-
+Plan promotion.
 
 ## Prerequisite
 

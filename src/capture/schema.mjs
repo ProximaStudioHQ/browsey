@@ -488,7 +488,7 @@ function shapeOperation(operation, input, receipt, ok) {
         representability: { status: "discovery_only", reason: null },
       };
     case "stop_session":
-      return representable({ kind: "stop_session" });
+      return shapeStop(receipt);
     default:
       return unrepresentable(
         CAPTURE_REASON.UNSUPPORTED_OPERATION,
@@ -511,12 +511,18 @@ function shapeStart(input) {
       kind: "start_session",
       url: normalizedUrl.value,
       profile_required: Boolean(input?.profile_key || input?.storage_state),
+      ...(input?.network_policy?.mode === "protocol_read_only_v1"
+        ? { protocol_read_only: true, profile_writeback: input?.profile_writeback !== false }
+        : {}),
     });
   }
   return representable({
     kind: "start_session",
     url: null,
     profile_required: Boolean(input?.profile_key || input?.storage_state),
+    ...(input?.network_policy?.mode === "protocol_read_only_v1"
+      ? { protocol_read_only: true, profile_writeback: input?.profile_writeback !== false }
+      : {}),
   });
 }
 
@@ -553,6 +559,31 @@ function shapeAction(input, receipt) {
       target.name.trim() !== "" &&
       target.exact !== false;
     if (!exactSemanticLink || !proof) {
+      const exactSemanticButton = isPlainObject(target) &&
+        target.role === "button" &&
+        typeof target.name === "string" &&
+        target.name.trim() !== "" &&
+        target.exact !== false;
+      if (exactSemanticButton && receipt.action?.proof?.passed === true) {
+        return {
+          candidate: {
+            kind: "interactive_click",
+            target: {
+              role: "button",
+              name: boundedString(target.name.trim(), "action.target.name", CAPTURE_LIMITS.MAX_ITEM_STRING_LENGTH),
+              exact: true,
+            },
+          },
+          discoveryOnly: false,
+          representability: {
+            status: "unrepresentable",
+            reason: {
+              code: CAPTURE_REASON.UNSUPPORTED_ACTION,
+              message: "The exact button click requires an explicit Recipe v4 GET-form declaration.",
+            },
+          },
+        };
+      }
       return unrepresentable(
         CAPTURE_REASON.UNSUPPORTED_ACTION,
         "Recipe v1 supports only exact semantic link clicks with URL proofs.",
@@ -579,10 +610,57 @@ function shapeAction(input, receipt) {
     });
   }
 
+  if (["fill", "select", "check", "uncheck"].includes(action.type)) {
+    const target = action.target;
+    if (
+      isPlainObject(target) &&
+      typeof target.role === "string" &&
+      typeof target.name === "string" &&
+      target.name.trim() !== "" &&
+      target.exact !== false &&
+      receipt.action?.proof?.passed === true
+    ) {
+      return {
+        candidate: {
+          kind: "interactive_action",
+          action_type: action.type,
+          target: {
+            role: boundedString(target.role, "action.target.role", 64),
+            name: boundedString(target.name.trim(), "action.target.name", CAPTURE_LIMITS.MAX_ITEM_STRING_LENGTH),
+            exact: true,
+          },
+        },
+        discoveryOnly: false,
+        representability: {
+          status: "unrepresentable",
+          reason: {
+            code: CAPTURE_REASON.UNSUPPORTED_ACTION,
+            message: "The typed action requires an explicit Recipe v4 input binding.",
+          },
+        },
+      };
+    }
+  }
+
   return unrepresentable(
     CAPTURE_REASON.UNSUPPORTED_ACTION,
     "The typed action is not part of Recipe v1.",
   );
+}
+
+function shapeStop(receipt) {
+  const attestation = receipt?.output?.protocol_read_only;
+  return representable({
+    kind: "stop_session",
+    ...(isPlainObject(attestation)
+      ? { protocol_read_only: {
+          complete: attestation.complete === true,
+          active: attestation.active === true,
+          violated: attestation.violated === true,
+          dispatch_observed: attestation.dispatch_observed === true,
+        } }
+      : {}),
+  });
 }
 
 function shapePageMap(pageMap) {

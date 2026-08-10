@@ -3,6 +3,7 @@ import { isChallengeLabel, isCoreLabel, LABEL } from "../core/labels.mjs";
 import { createErrorReceipt } from "../core/receipts.mjs";
 import { snapshotNativeCapabilities } from "../core/sessions.mjs";
 import { isReceiptStatus, STATUS } from "../core/statuses.mjs";
+import { PROTOCOL_GUARD_CONTROL } from "./local/protocol-guard.mjs";
 
 export const PROVIDER_ADAPTER_METHODS = Object.freeze([
   "capabilities",
@@ -88,6 +89,10 @@ export function snapshotProviderAdapter(adapter) {
     if (observeActionState !== undefined && typeof observeActionState !== "function") {
       throw new TypeError();
     }
+    const protocolGuardControl = adapter[PROTOCOL_GUARD_CONTROL];
+    if (protocolGuardControl !== undefined && typeof protocolGuardControl !== "function") {
+      throw new TypeError();
+    }
 
     const nativeCapabilities = snapshotNativeCapabilities(
       operations.capabilities(),
@@ -101,6 +106,10 @@ export function snapshotProviderAdapter(adapter) {
       observe_action_state:
         typeof observeActionState === "function"
           ? observeActionState.bind(adapter)
+          : null,
+      protocol_guard_control:
+        typeof protocolGuardControl === "function"
+          ? protocolGuardControl.bind(adapter)
           : null,
     });
   } catch {
