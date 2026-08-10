@@ -138,6 +138,72 @@ test(
       );
       assertSucceeded(offscreenClicked, "offscreen click");
       assertProof(offscreenClicked, "caller", "text_visible");
+
+      const nestedClicked = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: { role: "button", name: "Nested action" },
+          },
+          postcondition: { kind: "text_visible", text: "Nested clicked" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(nestedClicked, "nested scroll click");
+
+      const delayedOverlay = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: { role: "button", name: "Show delayed overlay" },
+          },
+          postcondition: { kind: "text_visible", text: "Overlay ready" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(delayedOverlay, "delayed overlay click");
+
+      const cssOnly = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: { role: "button", name: "Toggle active state" },
+          },
+          postcondition: { kind: "page_changed" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(cssOnly, "CSS-only click");
+
+      const map = await browsey.page_map({ session_id: sessionId }, context);
+      assert.equal(map.ok, true, failure("repeated-control map", map));
+      const removes = map.page_map.elements.filter(
+        (candidate) => candidate.role === "button" && candidate.label === "Remove",
+      );
+      assert.equal(removes.length, 2);
+      const pinned = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: {
+              ref: removes[1].ref,
+              role: "button",
+              name: "Remove",
+            },
+          },
+          postcondition: { kind: "text_visible", text: "Removed second" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(pinned, "ref-pinned repeated control");
     } finally {
       if (sessionId) {
         const receipt = await browsey.stop_session({ session_id: sessionId }, context);
@@ -188,11 +254,42 @@ async function startFixture() {
             <div style="height: 200vh" aria-hidden="true"></div>
             <button id="offscreen-action" type="button">Offscreen action</button>
             <p id="offscreen-status" aria-live="polite">Offscreen ready</p>
+            <div id="nested-scroll" style="height: 120px; overflow: auto; border: 1px solid black">
+              <div style="height: 500px" aria-hidden="true"></div>
+              <button id="nested-action" type="button">Nested action</button>
+            </div>
+            <p id="nested-status" aria-live="polite">Nested ready</p>
+            <button id="delayed-overlay-action" type="button">Show delayed overlay</button>
+            <div id="delayed-overlay" role="status" hidden>Overlay ready</div>
+            <button id="css-only-action" type="button">Toggle active state</button>
+            <section id="css-only-target" class="inactive" aria-label="CSS state target"></section>
+            <div>
+              <button type="button" data-row="first">Remove</button>
+              <button type="button" data-row="second">Remove</button>
+            </div>
+            <p id="remove-status" aria-live="polite">No row removed</p>
           </main>
           <script>
             document.querySelector("#offscreen-action").addEventListener("click", () => {
               document.querySelector("#offscreen-status").textContent = "Offscreen clicked";
             });
+            document.querySelector("#nested-action").addEventListener("click", () => {
+              document.querySelector("#nested-status").textContent = "Nested clicked";
+            });
+            document.querySelector("#delayed-overlay-action").addEventListener("click", () => {
+              setTimeout(() => {
+                document.querySelector("#delayed-overlay").hidden = false;
+              }, 150);
+            });
+            document.querySelector("#css-only-action").addEventListener("click", () => {
+              document.querySelector("#css-only-target").className = "active";
+            });
+            for (const button of document.querySelectorAll("[data-row]")) {
+              button.addEventListener("click", () => {
+                document.querySelector("#remove-status").textContent =
+                  "Removed " + button.dataset.row;
+              });
+            }
           </script>
         </body>
       </html>`);

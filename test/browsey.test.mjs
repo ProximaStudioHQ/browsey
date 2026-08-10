@@ -1300,6 +1300,41 @@ test("submitted values stay scrubbed from later receipts until session teardown"
   assert.equal(later.page_map.text, "[redacted-command-value]");
 });
 
+test("read-only wait text is not remembered as a secret in later page maps", async () => {
+  const expected = "ABCD public assertion";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => createReceipt({
+    operation: "run_command",
+    ok: false,
+    session_id: input.session_id,
+    provider: "fake",
+    label: LABEL.TIMEOUT,
+    error: { label: LABEL.TIMEOUT, message: "The wait timed out." },
+  }, context);
+  adapter.page_map = async (input, context) => createReceipt({
+    operation: "page_map",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    current_url: "https://example.test/result",
+    page_map: {
+      url: "https://example.test/result",
+      text: expected,
+      elements: [],
+    },
+  }, context);
+  const browsey = createBrowsey({ adapter });
+
+  await browsey.run_command(
+    { session_id: "bsn_1", command: ["wait", "--text", expected] },
+    { trace: false },
+  );
+  const later = await browsey.page_map({ session_id: "bsn_1" }, { trace: false });
+
+  assert.equal(later.page_map.text, expected);
+  assert.doesNotMatch(JSON.stringify(later), /redacted-command-value/);
+});
+
 test("createBrowsey records command traces under the artifact root", async () => {
   const adapter = createReceiptAdapter();
   const browsey = createBrowsey({ adapter });

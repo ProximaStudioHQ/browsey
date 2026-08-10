@@ -131,8 +131,8 @@ reported bug gets a suite that reproduces it — write the suite first, watch
 it fail against the bug, fix the bug, watch it turn green, then keep the
 suite as a permanent regression guard for that bug.
 
-The watched checks (`no_console_errors`, `no_failed_requests`) give every
-suite a free "nothing exploded" baseline for the whole run. Layer targeted
+The watched checks (`no_console_errors`, `no_failed_requests`) give
+command-backed suites a "nothing exploded" baseline for the whole run. Layer targeted
 `text_visible`/`visible` assertions on top for the specific behavior you
 changed — the baseline catches the unexpected, the targeted assertions
 confirm the expected.
@@ -169,8 +169,21 @@ desktop layout after a suite requested mobile dimensions.
 named browser profile) or `storage_state` (a path to a saved storage-state
 JSON file) — never both, never neither.
 
-Each entry in `steps` is an object with **exactly one verb key** (e.g. `open`,
-`click`, `fill`, `wait`, `run`), plus an optional `expect`:
+Each entry in `steps` is either a typed action or an object with **exactly one
+command verb key** (e.g. `open`, `click`, `fill`, `wait`, `run`), plus an
+optional `expect`.
+
+A typed action uses the same proved contract as `browsey action`. A click must
+declare its observable effect:
+
+```json
+{
+  "action": { "type": "click", "target": { "role": "button", "name": "Save" } },
+  "postcondition": { "kind": "text_visible", "text": "Saved" }
+}
+```
+
+For command steps:
 
 - **String value** → `[verb, value]`.
   `{ "open": "http://localhost:3000/login" }` → runs `open http://localhost:3000/login`.
@@ -236,6 +249,9 @@ pass/fail conditions, and per-kind scalar-shorthand quirks):
 watcher was verified active — a PASS means "watched, and clean", never "saw
 nothing because nobody was looking". If the watcher wasn't confirmed active,
 the check FAILS with `watcher_inactive: true`, it never passes by default.
+Typed action receipts currently suppress raw channel evidence, so a channel
+check covering a typed action fails closed rather than claiming an unobserved
+window was clean.
 
 Both accept an `{ ignore }` allowlist (a substring or regex pattern to
 exclude), applied *after* the watcher-active gate — `ignore` can't be used to

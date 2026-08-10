@@ -8,7 +8,8 @@
 // `parseSuite(obj)` validates and normalizes to a PLAN the runner consumes:
 //
 //   { suite, target, viewport, session, runChecks,
-//     steps: [{ command: [argv], expects: [...] }] }
+//     steps: [{ kind: "command", command: [argv], expects: [...] } |
+//             { kind: "action", action, postcondition, expects: [...] }] }
 //
 // The runner takes the normalized plan, NOT raw JSON/YAML — so a YAML loader can
 // be added later (load -> object -> parseSuite) WITHOUT touching the runner.
@@ -22,9 +23,11 @@
 
 import process from "node:process";
 
+import { validateRunActionInput } from "../actions/validation.mjs";
 import { ASSERTION_KINDS, isAssertionKind } from "./assertions.mjs";
 
-const RESERVED_STEP_KEYS = new Set(["expect"]);
+const RESERVED_STEP_KEYS = new Set(["expect", "postcondition"]);
+const SUITE_VALIDATION_SESSION_ID = "bsn_suite_validation";
 
 // When an assertion's value is a bare scalar (e.g. `{ url_contains: "/x" }`),
 // it maps to the kind's primary positional arg field. Mirrors the postcondition
@@ -171,10 +174,33 @@ function parseStep(step, index) {
   }
 
   const verb = verbKeys[0];
-  const command = normalizeCommand(verb, step[verb], index);
   const expects = parseExpect(step.expect, `step ${index} expect`);
 
-  return { command, expects };
+  if (verb === "action") {
+    const validated = validateRunActionInput({
+      session_id: SUITE_VALIDATION_SESSION_ID,
+      action: step.action,
+      postcondition: step.postcondition,
+    });
+    if (!validated.ok) {
+      throw new SuiteError(
+        `Step ${index} action is invalid: ${validated.receipt?.error?.message ?? "invalid action"}`,
+      );
+    }
+    return {
+      kind: "action",
+      action: validated.input.action,
+      postcondition: validated.input.postcondition,
+      expects,
+    };
+  }
+
+  if (step.postcondition !== undefined) {
+    throw new SuiteError(`Step ${index} postcondition is only valid with an action step.`);
+  }
+
+  const command = normalizeCommand(verb, step[verb], index);
+  return { kind: "command", command, expects };
 }
 
 // string value  -> [verb, value]

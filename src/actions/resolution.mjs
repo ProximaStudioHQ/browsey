@@ -20,6 +20,15 @@ export function resolveActionTarget(observation, target) {
   }
 
   const matches = elements.filter((element) => semanticMatch(element, target));
+  const requestedRef = normalizeRef(target?.ref);
+  if (requestedRef !== null) {
+    const guarded = matches.filter(
+      (element) => normalizeRef(element.ref) === requestedRef,
+    );
+    if (guarded.length === 1) {
+      return resolved(guarded[0], "ref_guarded", false);
+    }
+  }
   if (matches.length === 0) {
     return failure(LABEL.TARGET_NOT_FOUND, {
       strategy,
@@ -49,23 +58,35 @@ export function resolveActionTarget(observation, target) {
     }, safeCandidates(matches));
   }
 
-  const requestedRef = normalizeRef(target?.ref);
   const reResolved = requestedRef !== null && requestedRef !== ref;
 
+  return resolved(
+    element,
+    reResolved ? "semantic_recovery" : requestedRef === null ? "semantic" : "ref_guarded",
+    reResolved,
+  );
+}
+
+function resolved(element, strategy, reResolved) {
+  const ref = normalizeRef(element.ref);
+  if (ref === null) {
+    return failure(LABEL.OBSERVATION_FAILED, {
+      strategy,
+      match_count: null,
+      ref: null,
+      re_resolved: false,
+    }, safeCandidates([element]));
+  }
   return {
     ok: true,
     resolution: {
-      strategy: reResolved
-        ? "semantic_recovery"
-        : requestedRef === null
-          ? "semantic"
-          : "ref_guarded",
+      strategy,
       match_count: 1,
       ref,
       re_resolved: reResolved,
     },
     element,
-    candidates: safeCandidates(matches),
+    candidates: safeCandidates([element]),
   };
 }
 

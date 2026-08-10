@@ -1043,11 +1043,29 @@ test("run_command rejects a missing open URL before provider execution", async (
   assertNoProviderSecrets(receipt);
 });
 
-test("run_command evaluates URL postconditions without extra observation calls", async () => {
+test("run_command evaluates URL postconditions against fresh browser state", async () => {
   const fetch = createFetch([
     createJsonResponse(200, { id: "fc_raw_session" }),
     createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: { origin: "https://example.com/account", refs: {}, snapshot: "" },
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
     createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    createJsonResponse(200, {
+      stdout: JSON.stringify({
+        success: true,
+        data: { origin: "https://example.com/account", refs: {}, snapshot: "" },
+      }),
+      stderr: "",
+      exitCode: 0,
+      killed: false,
+    }),
   ]);
   const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
   const start = await adapter.start_session({}, { idFactory: ids() });
@@ -1063,11 +1081,45 @@ test("run_command evaluates URL postconditions without extra observation calls",
     postcondition: { kind: "url_contains", text: "/checkout" },
   });
 
-  assert.equal(fetch.calls.length, 3);
+  assert.equal(fetch.calls.length, 5);
+  assert.equal(
+    JSON.parse(fetch.calls[2].init.body).code,
+    "agent-browser --json snapshot --urls -d 5",
+  );
   assert.equal(passed.ok, true);
   assert.equal(failed.ok, false);
   assert.equal(failed.label, LABEL.POSTCONDITION_FAILED);
   assertNoProviderSecrets(failed);
+});
+
+test("url_changed compares fresh before and after browser observations", async () => {
+  const snapshot = createJsonResponse(200, {
+    stdout: JSON.stringify({
+      success: true,
+      data: { origin: "https://example.com/live", refs: {}, snapshot: "" },
+    }),
+    stderr: "",
+    exitCode: 0,
+    killed: false,
+  });
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_raw_session" }),
+    snapshot,
+    createJsonResponse(200, { stdout: "", stderr: "", exitCode: 0, killed: false }),
+    snapshot,
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["wait", "0"],
+    postcondition: { kind: "url_changed" },
+  });
+
+  assert.equal(fetch.calls.length, 4);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
 });
 
 test("run_command observes page state for text postconditions", async () => {

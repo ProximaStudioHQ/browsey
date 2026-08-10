@@ -167,6 +167,7 @@ function installerEnv(fixture, extra = {}) {
   return {
     ...process.env,
     HOME: fixture.home,
+    CODEX_HOME: path.join(fixture.home, ".codex"),
     PATH: `${fixture.binDir}:${fixture.fakeBin}:${process.env.PATH}`,
     BROWSEY_TEST_PACKAGE_SOURCE: fixture.packageRoot,
     BROWSEY_TEST_AGENT_BROWSER: fixture.fakeAgentBrowser,

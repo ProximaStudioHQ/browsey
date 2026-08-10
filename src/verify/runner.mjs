@@ -3,11 +3,13 @@
 // `runPlan(plan, { client })` drives a NORMALIZED plan (from `parseSuite`)
 // against an injectable BrowseyClient and returns a structured result:
 //
-//   { suite, ok, steps:[{ command, receipt, assertions:[{kind, ok, ...}] }],
+//   { suite, ok, steps:[{ kind, command|action, receipt,
+//     assertions:[{kind, ok, ...}] }],
 //     runChecks:[...], evidence_refs, summary }
 //
-// Flow: start_session(target + session) -> for each step run_command(argv) and
-// evaluate that step's `expects` -> evaluate suite-level `runChecks`
+// Flow: start_session(target + session) -> for each step run_command(argv) or
+// run_action(action + postcondition), evaluate that step's `expects`, and stop
+// on the first failure -> evaluate suite-level `runChecks`
 // (console/network over the whole run) -> stop_session (ALWAYS, even on
 // failure/throw).
 //
@@ -22,12 +24,9 @@ import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { POSTCONDITION_ASSERTION_KINDS, evaluateAssertion } from "./assertions.mjs";
 
-// url-only postconditions evaluate from the receipt's current_url alone; the
-// rest need page-map element/text state, so the runner fetches a page_map.
-const URL_ONLY_KINDS = new Set(["url_contains", "url_changed"]);
-const NEEDS_PAGE_MAP_KINDS = new Set(
-  POSTCONDITION_ASSERTION_KINDS.filter((kind) => !URL_ONLY_KINDS.has(kind)),
-);
+// Every state assertion uses a fresh page map. A command receipt's current_url
+// is session metadata and may lag same-document or SPA navigation.
+const NEEDS_PAGE_MAP_KINDS = new Set(POSTCONDITION_ASSERTION_KINDS);
 
 export function defaultClient(options = {}) {
   const adapter = options.adapter ?? createLocalAdapter(options.local ?? {});
@@ -60,17 +59,24 @@ export async function runPlan(plan, options = {}) {
     } else {
       if (startReceipt.current_url) priorState = { url: startReceipt.current_url, page_map: null };
 
-      for (const step of plan.steps) {
+      for (const [index, step] of plan.steps.entries()) {
         const stepResult = await runStep(client, sessionId, step, priorState, context);
         steps.push(stepResult.public);
         collectEvidenceRefs(evidenceRefs, stepResult.receipt);
+        if (stepResult.observationReceipt) {
+          collectEvidenceRefs(evidenceRefs, stepResult.observationReceipt);
+        }
         if (stepResult.screenshotReceipt) {
           collectEvidenceRefs(evidenceRefs, stepResult.screenshotReceipt);
         }
-        // Unconditional: aggregation step numbers are 1-based positions in this
-        // list, so every plan step must contribute exactly one report.
         runReports.push(stepResult.report);
         priorState = stepResult.afterState;
+        if (!stepResult.public.ok) {
+          for (const remaining of plan.steps.slice(index + 1)) {
+            steps.push(skippedStep(remaining));
+          }
+          break;
+        }
       }
     }
   } catch (error) {
@@ -91,25 +97,50 @@ export async function runPlan(plan, options = {}) {
 }
 
 async function runStep(client, sessionId, step, priorState, context) {
-  const receipt = await client.run_command(
-    { session_id: sessionId, command: step.command },
-    context,
-  );
+  let preparationReceipt = null;
+  let receipt;
+  if (step.kind === "action") {
+    receipt = await client.run_action(
+      {
+        session_id: sessionId,
+        action: step.action,
+        postcondition: step.postcondition,
+      },
+      context,
+    );
+  } else {
+    const preparation = clickPreparation(step.command);
+    if (preparation) {
+      preparationReceipt = await client.run_command(
+        { session_id: sessionId, command: preparation },
+        context,
+      );
+    }
+    receipt = preparationReceipt?.ok === false
+      ? preparationReceipt
+      : await client.run_command(
+          { session_id: sessionId, command: step.command },
+          context,
+        );
+  }
 
-  const report = receiptReport(receipt);
+  const report = receiptReport(receipt, { missingIsUnwatched: step.kind === "action" });
   const afterState = {
     url: receipt.current_url ?? priorState.url,
     page_map: null,
     text: null,
   };
 
-  // Only fetch a page_map if some assertion needs element/text/page state.
+  let observationReceipt = null;
+  // Read live browser state for every state assertion, including URL checks.
   if (step.expects.some((a) => NEEDS_PAGE_MAP_KINDS.has(a.kind))) {
-    const pageMapReceipt = await client.page_map({ session_id: sessionId }, context);
-    afterState.page_map = pageMapReceipt.page_map ?? null;
+    observationReceipt = await client.page_map({ session_id: sessionId }, context);
+    afterState.page_map = observationReceipt.page_map ?? null;
     // The page_map carries the page's visible-text proxy; `text_visible` reads it.
-    afterState.text = pageMapReceipt.page_map?.text ?? null;
-    if (pageMapReceipt.current_url) afterState.url = pageMapReceipt.current_url;
+    afterState.text = observationReceipt.page_map?.text ?? null;
+    afterState.url = observationReceipt.current_url
+      ?? observationReceipt.page_map?.url
+      ?? afterState.url;
   }
 
   const state = {
@@ -124,7 +155,9 @@ async function runStep(client, sessionId, step, priorState, context) {
   }));
 
   // A non-ok command receipt is itself a step failure even with no assertions.
-  const ok = receipt.ok !== false && assertions.every((a) => a.ok);
+  const ok = receipt.ok !== false
+    && observationReceipt?.ok !== false
+    && assertions.every((a) => a.ok);
 
   // Best-effort diagnostic screenshot on failure, so the agent gets pixels next
   // to the facts. Skipped when the failure means the session itself is gone
@@ -150,16 +183,68 @@ async function runStep(client, sessionId, step, priorState, context) {
 
   return {
     public: {
-      command: summarizeCommandForTrace(step.command),
+      kind: step.kind,
+      ...(step.kind === "action"
+        ? { action: summarizeAction(step.action) }
+        : { command: summarizeCommandForTrace(step.command) }),
+      ...(preparationReceipt ? { preparation_receipt: preparationReceipt } : {}),
+      ...(observationReceipt ? { observation_receipt: observationReceipt } : {}),
       receipt,
       assertions,
       ok,
+      skipped: false,
       failure_screenshot: failureScreenshot,
     },
     receipt,
     report,
     afterState,
+    observationReceipt,
     screenshotReceipt,
+  };
+}
+
+function clickPreparation(command) {
+  if (!Array.isArray(command) || !["click", "dblclick"].includes(command[0])) return null;
+  const target = command[1];
+  if (typeof target !== "string" || target.trim() === "") return null;
+  if (command.length >= 3 && isNumericToken(command[1]) && isNumericToken(command[2])) {
+    return null;
+  }
+  return ["scrollintoview", target];
+}
+
+function isNumericToken(value) {
+  return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value));
+}
+
+function summarizeAction(action) {
+  if (action.type === "navigate") {
+    return { type: "navigate", url: summarizeCommandForTrace(["open", action.url])[1] };
+  }
+  return {
+    type: action.type,
+    target: {
+      ...(action.target.ref ? { ref: redactEvidenceString(action.target.ref) } : {}),
+      role: redactEvidenceString(action.target.role),
+      name: redactEvidenceString(action.target.name),
+      exact: action.target.exact !== false,
+    },
+    ...(["fill", "select"].includes(action.type) ? { value: "[redacted]" } : {}),
+  };
+}
+
+function skippedStep(step) {
+  return {
+    kind: step.kind,
+    ...(step.kind === "action"
+      ? { action: summarizeAction(step.action) }
+      : { command: summarizeCommandForTrace(step.command) }),
+    receipt: null,
+    assertions: [],
+    ok: null,
+    skipped: true,
+    skip_reason: "prerequisite_failed",
+    failure_screenshot: null,
   };
 }
 
@@ -223,17 +308,17 @@ function buildStartInput(plan) {
 //     observed page activity; it does not count toward suite-level attestation.
 //   - block present: watched is true ONLY when the adapter attested
 //     watched === true. Evidence without attestation is unwatched, not trusted.
-function receiptReport(receipt) {
+function receiptReport(receipt, { missingIsUnwatched = false } = {}) {
   const evidence = receipt?.evidence ?? {};
   return {
-    console: channelReport(evidence.console, "issues"),
-    network: channelReport(evidence.network, "failing"),
+    console: channelReport(evidence.console, "issues", missingIsUnwatched),
+    network: channelReport(evidence.network, "failing", missingIsUnwatched),
   };
 }
 
-function channelReport(block, failKey) {
+function channelReport(block, failKey, missingIsUnwatched) {
   if (!block || typeof block !== "object") {
-    return { entries: [], [failKey]: [], watched: null };
+    return { entries: [], [failKey]: [], watched: missingIsUnwatched ? false : null };
   }
   return {
     entries: block.entries ?? [],
@@ -266,13 +351,14 @@ function buildResult(
   driverError,
   cleanup,
 ) {
-  const stepsOk = steps.every((s) => s.ok);
+  const stepsOk = steps.every((s) => s.ok === true);
   const checksOk = runChecks.every((c) => c.ok);
   const startedOk = !startFailureReceipt;
   const cleanupOk = cleanup?.ok === true;
   const ok = startedOk && !driverError && stepsOk && checksOk && cleanupOk;
 
-  const failedSteps = steps.filter((s) => !s.ok).length;
+  const failedSteps = steps.filter((s) => s.ok === false).length;
+  const skippedSteps = steps.filter((s) => s.skipped === true).length;
   const failedChecks = runChecks.filter((c) => !c.ok).length;
 
   return {
@@ -288,6 +374,7 @@ function buildResult(
     summary: {
       steps: steps.length,
       failed_steps: failedSteps,
+      skipped_steps: skippedSteps,
       run_checks: runChecks.length,
       failed_run_checks: failedChecks,
       start_failed: !startedOk,

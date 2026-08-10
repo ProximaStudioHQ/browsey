@@ -57,6 +57,23 @@ function decodeBatchInput(code) {
   return JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
 }
 
+test("rendered-text waits lower to one fixed browser predicate with inert caller data", () => {
+  const expected = `Issue dossier ' " $() ; --session`;
+  const lowered = buildExecuteCode([
+    "wait",
+    "--text",
+    expected,
+    "--timeout",
+    "20000",
+  ]).code;
+
+  assert.match(lowered, /^agent-browser 'wait' '--fn'/);
+  assert.match(lowered, /document\.body\.innerText/);
+  assert.match(lowered, /'--timeout' '20000'$/);
+  assert.doesNotMatch(lowered, /agent-browser 'wait' '--text'/);
+  assert.equal(lowered.split("agent-browser ").length - 1, 1);
+});
+
 test("typed screenshot lowering preserves the managed destination and safe quoting", () => {
   assert.equal(buildExecuteCode(["screenshot"]).code, SCREENSHOT_COMMAND);
   assert.match(SCREENSHOT_COMMAND, /trap cleanup EXIT HUP INT TERM/);

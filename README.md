@@ -327,18 +327,23 @@ browser — it can only reach **public sites**, not `localhost`.
 ## Suite format
 
 A suite is a JSON file: a `target` URL, an optional top-level `viewport`, an
-optional suite-level `expect`, and a non-empty `steps` array. Each step is a
-single **verb key** plus an optional `expect`. The `target` URL is opened
-automatically at session start.
+optional suite-level `expect`, and a non-empty `steps` array. A step is either
+a low-level command verb or a typed `action` with a declared `postcondition`.
+The `target` URL is opened automatically at session start.
 
 ```json
 {
   "suite": "home-page",
   "target": "https://example.com",
   "viewport": { "width": 390, "height": 844 },
-  "expect": ["no_console_errors", "no_failed_requests"],
   "steps": [
-    { "open": "https://example.com", "expect": { "text_visible": "Example Domain" } }
+    {
+      "action": {
+        "type": "click",
+        "target": { "role": "button", "name": "Save" }
+      },
+      "postcondition": { "kind": "text_visible", "text": "Saved" }
+    }
   ]
 }
 ```
@@ -353,13 +358,23 @@ default size.
 - **Step `expect`** takes one assertion or an array. `text_visible`,
   `url_contains`, `visible`, `gone`, `checked`, and others map a bare value
   to their primary arg (`{ "text_visible": "Welcome" }`).
+- **Typed action steps** use the same action and proof contract as
+  `browsey action`. A click therefore cannot pass merely because the browser
+  driver accepted it; its declared outcome must be observed.
+- Typed action receipts currently suppress raw console and network evidence.
+  A console/network assertion covering a typed action therefore fails closed
+  instead of claiming that unobserved activity was clean.
+- **Command steps** remain the explicit low-level rail. When they declare a
+  state assertion, Browsey reads fresh page state before deciding the step.
+- Verification stops after the first failed step. Later dependent steps are
+  returned as `skipped` instead of running against an unknown page state.
 
 `page_map` separates visible `content` from actionable `elements`. Display-only
 headings, paragraphs, summaries, totals, and status text are available to
 `text_visible`, `visible`, and `gone`; form-control values are deliberately
 excluded from public suite observations. Typed `fill` and `select` actions
-privately prove their resulting value. Suite-level value proof is deferred to
-the typed-suite action work rather than exposing field values in page maps.
+privately prove their resulting value without exposing field values in page
+maps.
 
 ### Multi-argument commands
 

@@ -55,6 +55,18 @@ function createFakeClient(options = {}) {
           },
         };
       }
+      if (verb === "scrollintoview") {
+        const failed = options.failPreparation === true;
+        return {
+          ok: !failed,
+          operation: "run_command",
+          provider: "fake",
+          session_id: input.session_id,
+          current_url: currentUrl,
+          label: failed ? LABEL.ACTION_FAILED : LABEL.TASK_SUCCEEDED,
+          evidence: {},
+        };
+      }
       stepIndex += 1;
       if (verb === "open") currentUrl = input.command[1];
       const failed = failCommands.has(stepIndex);
@@ -68,6 +80,25 @@ function createFakeClient(options = {}) {
         evidence: reports[stepIndex] ?? {
           console: { entries: [], issues: [], watched: true },
           network: { entries: [], failing: [], watched: true },
+        },
+      };
+    },
+    async run_action(input) {
+      calls.push(["run_action", input]);
+      stepIndex += 1;
+      const failed = failCommands.has(stepIndex);
+      return {
+        ok: !failed,
+        operation: "run_action",
+        provider: "fake",
+        session_id: input.session_id,
+        current_url: currentUrl,
+        label: failed ? options.failLabel ?? LABEL.POSTCONDITION_FAILED : LABEL.TASK_SUCCEEDED,
+        evidence: reports[stepIndex] ?? {},
+        action: {
+          schema_version: 1,
+          type: input.action.type,
+          proof: { passed: !failed, items: [] },
         },
       };
     },
@@ -148,12 +179,20 @@ test("runPlan starts a session, runs steps in order, then stops the session", as
     "run_command",
     "run_command",
     "run_command",
+    "run_command",
+    "run_command",
     "stop_session",
   ]);
   // commands ran in declared order
   assert.deepEqual(
     client.calls.filter((c) => c[0] === "run_command").map((c) => c[1]),
-    [["open", "http://localhost:3000/a"], ["click", "@e1"], ["click", "@e2"]],
+    [
+      ["open", "http://localhost:3000/a"],
+      ["scrollintoview", "@e1"],
+      ["click", "@e1"],
+      ["scrollintoview", "@e2"],
+      ["click", "@e2"],
+    ],
   );
   // start_session received the target url
   assert.equal(client.calls[0][1].url, "http://localhost:3000");
@@ -186,6 +225,179 @@ test("runPlan forwards suite viewport independently of optional auth", async () 
     await runPlan(plan, { client });
     assert.deepEqual(client.calls[0][1].viewport, { width: 390, height: 844 });
   }
+});
+
+test("runPlan routes a typed verification action through the proved action rail", async () => {
+  const client = createFakeClient();
+  const action = {
+    type: "click",
+    target: { role: "button", name: "Save" },
+  };
+  const postcondition = { kind: "text_visible", text: "Saved" };
+  const plan = parseSuite({
+    suite: "typed-action",
+    target: "http://localhost:3000",
+    steps: [{ action, postcondition }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(callKinds(client), ["start_session", "run_action", "stop_session"]);
+  assert.deepEqual(client.calls[1][1], {
+    session_id: "bsn_fake",
+    action: { ...action, target: { ...action.target, exact: true } },
+    postcondition,
+  });
+  assert.equal(result.steps[0].kind, "action");
+  assert.equal(result.steps[0].receipt.action.proof.passed, true);
+});
+
+test("typed actions fail console checks closed when their watcher evidence is unavailable", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "typed-action-console-truth",
+    target: "http://localhost:3000",
+    expect: "no_console_errors",
+    steps: [{
+      action: { type: "click", target: { role: "button", name: "Save" } },
+      postcondition: { kind: "text_visible", text: "Saved" },
+    }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.runChecks[0].details.watcher_inactive, true);
+  assert.deepEqual(result.runChecks[0].details.unwatched_steps, [1]);
+});
+
+test("runPlan reads a fresh page map for URL assertions after SPA navigation", async () => {
+  const client = createFakeClient();
+  client.run_command = async (input) => {
+    client.calls.push(["run_command", input.command]);
+    return {
+      ok: true,
+      operation: "run_command",
+      provider: "fake",
+      session_id: input.session_id,
+      current_url: "https://example.test/issues",
+      label: LABEL.TASK_SUCCEEDED,
+      evidence: {},
+    };
+  };
+  client.page_map = async (input) => {
+    client.calls.push(["page_map", input.session_id]);
+    return {
+      ok: true,
+      operation: "page_map",
+      provider: "fake",
+      session_id: input.session_id,
+      current_url: "https://example.test/issues/ISS-29",
+      page_map: {
+        url: "https://example.test/issues/ISS-29",
+        text: "Issue dossier",
+        elements: [],
+      },
+    };
+  };
+  const plan = parseSuite({
+    suite: "spa-url",
+    target: "https://example.test/issues",
+    steps: [{ run: ["wait", "7000"], expect: { url_contains: "/ISS-29" } }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.ok(callKinds(client).includes("page_map"));
+  assert.equal(result.steps[0].assertions[0].ok, true);
+});
+
+test("runPlan positions a selector click before dispatch", async () => {
+  const client = createFakeClient({
+    pageMaps: {
+      0: {
+        url: "http://localhost:3000",
+        text: "Citation document 2 viewer",
+        elements: [],
+      },
+    },
+  });
+  const plan = parseSuite({
+    suite: "nested-scroll",
+    target: "http://localhost:3000",
+    steps: [{
+      click: "button[aria-label^='Open citation 1:']",
+      expect: { text_visible: "Citation document 2 viewer" },
+    }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(
+    client.calls.filter(([kind]) => kind === "run_command").map(([, command]) => command),
+    [
+      ["scrollintoview", "button[aria-label^='Open citation 1:']"],
+      ["click", "button[aria-label^='Open citation 1:']"],
+    ],
+  );
+});
+
+test("runPlan leaves coordinate clicks on the explicit low-level rail", async () => {
+  const client = createFakeClient();
+  const plan = parseSuite({
+    suite: "coordinate-click",
+    target: "http://localhost:3000",
+    steps: [{ run: ["click", "120", "240"] }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(issuedCommands(client), [["click", "120", "240"]]);
+});
+
+test("runPlan stops after one failed prerequisite and marks later steps skipped", async () => {
+  const client = createFakeClient({ failCommands: new Set([0]) });
+  const plan = parseSuite({
+    suite: "fail-fast",
+    target: "http://localhost:3000",
+    steps: [
+      { open: "http://localhost:3000/missing" },
+      { click: "#dependent", expect: { visible: "Overlay" } },
+      { snapshot: "-i" },
+    ],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, false);
+  assert.equal(client.calls.filter(([kind]) => kind === "run_command").length, 2,
+    "only the failed command and its diagnostic screenshot execute");
+  assert.equal(result.steps[0].ok, false);
+  assert.equal(result.steps[1].skipped, true);
+  assert.equal(result.steps[2].skipped, true);
+  assert.equal(result.summary.failed_steps, 1);
+  assert.equal(result.summary.skipped_steps, 2);
+});
+
+test("runPlan does not dispatch a selector click when positioning fails", async () => {
+  const client = createFakeClient({ failPreparation: true });
+  const plan = parseSuite({
+    suite: "position-failed",
+    target: "http://localhost:3000",
+    steps: [{ click: "#submit", expect: { text_visible: "Submitted" } }],
+  });
+
+  const result = await runPlan(plan, { client });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    issuedCommands(client).filter((command) => command[0] !== "screenshot"),
+    [["scrollintoview", "#submit"]],
+  );
 });
 
 test("runPlan always stops the session even when a step fails", async () => {
@@ -474,7 +686,7 @@ test("runPlan fetches a page_map for element-level assertions and evaluates them
   assert.equal(result.steps[0].assertions[0].ok, true);
 });
 
-test("runPlan does NOT fetch a page_map when no assertion needs page state", async () => {
+test("runPlan fetches a fresh page_map for URL-only assertions", async () => {
   const client = createFakeClient();
   const plan = parseSuite({
     suite: "no-pm",
@@ -483,7 +695,7 @@ test("runPlan does NOT fetch a page_map when no assertion needs page state", asy
   });
 
   await runPlan(plan, { client });
-  assert.ok(!callKinds(client).includes("page_map"), "no page_map fetched for url-only assertions");
+  assert.ok(callKinds(client).includes("page_map"), "live URL comes from a fresh page map");
 });
 
 // --- auto-screenshot on step failure -----------------------------------------
@@ -804,7 +1016,7 @@ test("runAdhoc drives the same engine from an in-memory spec", async () => {
   );
 
   assert.equal(result.ok, true);
-  assert.deepEqual(callKinds(client), ["start_session", "run_command", "stop_session"]);
+  assert.deepEqual(callKinds(client), ["start_session", "run_command", "page_map", "stop_session"]);
   assert.equal(result.steps[0].assertions[0].ok, true);
 });
 

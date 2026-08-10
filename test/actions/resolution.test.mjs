@@ -118,7 +118,7 @@ test("recovers a stale ref from the same unique semantic identity", () => {
   });
 });
 
-test("never lets a ref choose among multiple semantic matches", () => {
+test("a matching ref pins one element among repeated semantic controls", () => {
   const result = resolveActionTarget(
     observation([
       element({ ref: "first" }),
@@ -127,19 +127,29 @@ test("never lets a ref choose among multiple semantic matches", () => {
     target({ ref: "first" }),
   );
 
-  assert.equal(result.ok, false);
-  assert.equal(result.label, "target_ambiguous");
-  assert.equal(Object.hasOwn(result, "element"), false);
+  assert.equal(result.ok, true);
+  assert.equal(result.element.ref, "first");
   assert.deepEqual(result.resolution, {
     strategy: "ref_guarded",
-    match_count: 2,
-    ref: null,
+    match_count: 1,
+    ref: "first",
     re_resolved: false,
   });
-  assert.deepEqual(result.candidates.map((candidate) => candidate.ref), [
-    "first",
-    "second",
-  ]);
+  assert.deepEqual(result.candidates.map((candidate) => candidate.ref), ["first"]);
+});
+
+test("a stale ref cannot choose among repeated semantic controls", () => {
+  const result = resolveActionTarget(
+    observation([
+      element({ ref: "first" }),
+      element({ ref: "second" }),
+    ]),
+    target({ ref: "gone" }),
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.label, "target_ambiguous");
+  assert.equal(result.resolution.match_count, 2);
 });
 
 test("reports a missing semantic target without exposing private element state", () => {

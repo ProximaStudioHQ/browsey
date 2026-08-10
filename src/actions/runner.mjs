@@ -14,7 +14,9 @@ import {
 import { resolveActionTarget } from "./resolution.mjs";
 import { redactEvidenceString, redactPublicUrl } from "../core/evidence.mjs";
 import { LABEL, LABELS } from "../core/labels.mjs";
+import { PAGE_STATE_SIGNATURE_EXPRESSION } from "../core/page-state-signature.mjs";
 import { createReceipt } from "../core/receipts.mjs";
+import { renderedTextLiteralExpression } from "../core/rendered-text.mjs";
 import { STATUS } from "../core/statuses.mjs";
 
 const MIN_PROVIDER_TIMEOUT_MS = 1000;
@@ -125,6 +127,12 @@ export async function runActionTransaction({
     ) {
       runtime.summary.execution.state = "not_needed";
     }
+  }
+
+  if (runtime.input.postcondition.kind === "page_changed") {
+    const signature = await observePageSignature(runtime, runtime.beforeState);
+    if (!signature.ok) return terminate(runtime, signature.failure);
+    runtime.beforeState = signature.state;
   }
 
   if (runtime.summary.execution.state !== "not_needed") {
@@ -464,6 +472,19 @@ async function proveOutcome(runtime) {
       state = enrichElementState(state, runtime.resolvedRef, { checked: checked.value });
     }
 
+    if (runtime.input.postcondition.kind === "page_changed") {
+      const signature = await observePageSignature(runtime, state);
+      if (!signature.ok) {
+        lastFailure = signature.failure;
+        if (isTerminalProviderFailure(signature.failure.label)) {
+          return terminate(runtime, signature.failure);
+        }
+        if (!(await waitForPoll(runtime))) break;
+        continue;
+      }
+      state = signature.state;
+    }
+
     runtime.afterState = state;
     updateAfter(runtime, state);
     updateEffects(runtime);
@@ -551,7 +572,7 @@ async function supplementCallerProof(runtime, evaluation) {
       "--timeout",
       "0",
       "--fn",
-      renderedTextAttestationExpression(literalMatch),
+      renderedTextLiteralExpression(literalMatch),
     ],
     "observation",
   );
@@ -781,6 +802,34 @@ async function runInternalCommand(runtime, argv, mode, options = {}) {
     };
   }
   return { ok: true, receipt };
+}
+
+async function observePageSignature(runtime, state) {
+  const result = await runInternalCommand(
+    runtime,
+    ["eval", PAGE_STATE_SIGNATURE_EXPRESSION],
+    "observation",
+  );
+  if (!result.ok) return result;
+  const parsed = parseStringProbe(result.receipt?.output ?? result.receipt);
+  const signature = parsed.observed ? normalizePageSignature(parsed.value) : null;
+  if (signature === null) {
+    return { ok: false, failure: observationFailure(runtime.summary.phase) };
+  }
+  return { ok: true, state: { ...state, page_signature: signature } };
+}
+
+function normalizePageSignature(value) {
+  const candidate = String(value).trim();
+  if (/^v1:\d+:[0-9a-f]+$/i.test(candidate)) return candidate;
+  try {
+    const decoded = JSON.parse(candidate);
+    return typeof decoded === "string" && /^v1:\d+:[0-9a-f]+$/i.test(decoded)
+      ? decoded
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function createActionSummary(input) {
@@ -1078,13 +1127,6 @@ function parseStringProbe(output) {
   const candidate = findStringProbe(output);
   if (candidate === null) return { observed: false, value: null };
   return { observed: true, value: candidate.replace(/\r?\n$/, "") };
-}
-
-function renderedTextAttestationExpression(literalMatch) {
-  const dataLiteral = JSON.stringify(literalMatch)
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
-  return `document.body !== null && document.body.innerText.includes(${dataLiteral})`;
 }
 
 function findStringProbe(value, depth = 0, seen = new Set()) {

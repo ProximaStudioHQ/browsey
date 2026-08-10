@@ -266,6 +266,38 @@ test("all targeted mutation actions resolve, prove outcomes, and never echo valu
   }
 });
 
+test("page_changed proves a CSS-only mutation with a value-safe page signature", async () => {
+  let clicked = false;
+  const h = harness(observation({ elements: [element()] }), {
+    command: ({ argv }) => {
+      if (argv[0] === "eval") {
+        return {
+          ok: true,
+          output: { stdout: JSON.stringify(clicked ? "v1:4:bbbb" : "v1:4:aaaa") + "\n" },
+        };
+      }
+      if (argv[0] === "click") {
+        clicked = true;
+        return { ok: true };
+      }
+      return undefined;
+    },
+  });
+
+  const receipt = await run(
+    input(
+      { type: "click", target: target("button", "Save") },
+      { kind: "page_changed" },
+    ),
+    h,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.action.proof.passed, true);
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 1);
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "eval").length, 2);
+});
+
 test("read-only rendered body text can positively attest text_visible", async () => {
   const privateRenderedText = "Action fixture\nSAVED   now\n";
   const h = harness(observation({

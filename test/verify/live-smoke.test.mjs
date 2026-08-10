@@ -16,11 +16,26 @@ test(
     const fixture = await startFixture();
     try {
       const plan = parseSuite({
-        suite: "mobile-viewport",
+        suite: "truthful-live-verification",
         target: fixture.url,
         viewport: { width: 390, height: 844 },
         steps: [
           { run: ["wait", "--timeout", "0", "--text", "Mobile layout active"] },
+          {
+            click: "#nested-action",
+            expect: { text_visible: "Nested clicked" },
+          },
+          {
+            action: {
+              type: "click",
+              target: { role: "link", name: "Open issue" },
+            },
+            postcondition: { kind: "url_contains", text: "/issues/ISS-29" },
+          },
+          {
+            run: ["wait", "--timeout", "0", "--text", "Issue dossier"],
+            expect: { url_contains: "/issues/ISS-29" },
+          },
         ],
       });
       const client = createBrowsey({ adapter: createLocalAdapter() });
@@ -49,11 +64,29 @@ async function startFixture() {
               #mobile { display: block; }
               #desktop { display: none; }
             }
+            #nested-scroll { height: 100px; overflow: auto; }
           </style>
         </head>
         <body>
           <p id="mobile">Mobile layout active</p>
           <p id="desktop">Desktop layout active</p>
+          <div id="nested-scroll">
+            <div style="height: 400px" aria-hidden="true"></div>
+            <button id="nested-action" type="button">Nested action</button>
+          </div>
+          <p id="nested-status" aria-live="polite">Nested ready</p>
+          <a id="spa-action" href="/issues/ISS-29">Open issue</a>
+          <h2 id="issue-heading">Issue list</h2>
+          <script>
+            document.querySelector("#nested-action").addEventListener("click", () => {
+              document.querySelector("#nested-status").textContent = "Nested clicked";
+            });
+            document.querySelector("#spa-action").addEventListener("click", (event) => {
+              event.preventDefault();
+              history.pushState({}, "", "/issues/ISS-29");
+              document.querySelector("#issue-heading").textContent = "Issue dossier";
+            });
+          </script>
         </body>
       </html>`);
   });

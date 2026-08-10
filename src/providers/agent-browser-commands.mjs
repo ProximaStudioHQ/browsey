@@ -11,6 +11,8 @@
 // secrets; local has none), so the page-map normalizer takes an injected
 // `redact(value) -> value` string redactor. It defaults to identity.
 
+import { renderedTextNormalizedExpression } from "../core/rendered-text.mjs";
+
 // Full accessibility snapshot: `-i` drops ordinary rendered text (paragraphs,
 // KPI values, summaries). Browsey parses this into separate bounded content and
 // actionable-element collections, excluding value-bearing control subtrees.
@@ -80,9 +82,42 @@ export function buildExecuteCode(command, screenshotOptions = null) {
     };
   }
 
+  const renderedTextWait = buildRenderedTextWait(command, verb);
+  if (renderedTextWait) {
+    return {
+      code: `agent-browser ${renderedTextWait.map(shellQuote).join(" ")}`,
+      verb,
+    };
+  }
+
   const protectedInput = protectDashPrefixedInputValue(command, verb);
   if (protectedInput) return { code: protectedInput, verb };
   return { code: `agent-browser ${command.map(shellQuote).join(" ")}`, verb };
+}
+
+function buildRenderedTextWait(command, verb) {
+  if (verb !== "wait") return null;
+
+  let expected = null;
+  const remaining = [];
+  for (let index = 1; index < command.length; index += 1) {
+    const token = command[index];
+    const normalized = String(token).toLowerCase();
+    if (normalized === "--text" || normalized === "-t") {
+      if (index + 1 >= command.length) return null;
+      expected = command[index + 1];
+      index += 1;
+      continue;
+    }
+    if (normalized.startsWith("--text=")) {
+      expected = token.slice(token.indexOf("=") + 1);
+      continue;
+    }
+    remaining.push(token);
+  }
+
+  if (expected === null) return null;
+  return ["wait", "--fn", renderedTextNormalizedExpression(expected), ...remaining];
 }
 
 function buildScreenshotCommand(options) {

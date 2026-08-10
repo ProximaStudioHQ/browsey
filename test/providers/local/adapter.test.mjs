@@ -788,7 +788,14 @@ test("typed screenshot transforms stored bytes and reports bounded image metadat
 });
 
 test("run_command evaluates a url_contains postcondition", async () => {
-  const shell = createShell();
+  let observedUrl = "https://example.com/dashboard";
+  const shell = createShell({
+    "--json snapshot": {
+      get stdout() {
+        return JSON.stringify({ data: { origin: observedUrl, refs: {}, snapshot: "" } });
+      },
+    },
+  });
   const adapter = createLocalAdapter({ runShell: shell });
   const start = await adapter.start_session({ url: "https://example.com/login" }, { idFactory: ids() });
 
@@ -801,7 +808,9 @@ test("run_command evaluates a url_contains postcondition", async () => {
     { idFactory: ids() },
   );
   assert.equal(pass.ok, true);
+  assert.equal(pass.current_url, "https://example.com/dashboard");
 
+  observedUrl = "https://example.com/settings";
   const fail = await adapter.run_command(
     {
       session_id: start.session_id,
@@ -812,6 +821,61 @@ test("run_command evaluates a url_contains postcondition", async () => {
   );
   assert.equal(fail.ok, false);
   assert.equal(fail.label, LABEL.POSTCONDITION_FAILED);
+});
+
+test("run_command refreshes a stale cached URL before evaluating an SPA URL proof", async () => {
+  const liveUrl = "https://example.com/issues/ISS-000029";
+  const shell = createShell({
+    "--json snapshot": {
+      stdout: JSON.stringify({
+        data: { origin: liveUrl, refs: {}, snapshot: '- heading "Issue dossier"' },
+      }),
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session(
+    { url: "https://example.com/issues" },
+    { idFactory: ids() },
+  );
+
+  const receipt = await adapter.run_command(
+    {
+      session_id: start.session_id,
+      command: ["wait", "7000"],
+      postcondition: { kind: "url_contains", text: "/issues/ISS-000029" },
+    },
+    { idFactory: ids() },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.current_url, liveUrl);
+  assert.ok(codesOf(shell).some((code) => code.includes("--json snapshot")));
+});
+
+test("url_changed compares two fresh observations instead of stale session metadata", async () => {
+  let snapshots = 0;
+  const shell = createShell({
+    "--json snapshot": {
+      get stdout() {
+        snapshots += 1;
+        return JSON.stringify({
+          data: { origin: "https://example.com/live", refs: {}, snapshot: "" },
+        });
+      },
+    },
+  });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.run_command({
+    session_id: start.session_id,
+    command: ["wait", "0"],
+    postcondition: { kind: "url_changed" },
+  }, { idFactory: ids() });
+
+  assert.equal(snapshots, 2);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
 });
 
 test("run_command writes console evidence from native reads and network evidence from the observer readback", async () => {

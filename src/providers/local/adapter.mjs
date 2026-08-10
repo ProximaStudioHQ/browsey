@@ -481,7 +481,7 @@ export class LocalAdapter {
 
     try {
       let beforeState = { url: session.current_url };
-      if (input.postcondition?.kind === "page_changed") {
+      if (["page_changed", "url_changed"].includes(input.postcondition?.kind)) {
         const observation = await this.#observeState(session, input.timeout_ms, context);
         if (!observation.ok) {
           return postconditionObservationFailedReceipt("run_command", session, null, observation, context);
@@ -1508,7 +1508,7 @@ function originFromUrl(url) {
 }
 
 function needsPostconditionObservation(kind) {
-  return !["none", "url_contains", "url_changed"].includes(kind);
+  return kind !== "none";
 }
 
 async function recordPostconditionTrace(context, postcondition, result) {

@@ -437,6 +437,14 @@ function evaluatePageChanged(before, after) {
 }
 
 function knownPageDifference(before, after) {
+  if (
+    typeof before.page_signature === "string" &&
+    typeof after.page_signature === "string" &&
+    before.page_signature !== after.page_signature
+  ) {
+    return true;
+  }
+
   if (observedUrl(before) && observedUrl(after) && before.url !== after.url) {
     return true;
   }

@@ -302,7 +302,7 @@ export class FirecrawlAdapter {
 
     try {
       let beforeState = { url: session.current_url };
-      if (input.postcondition?.kind === "page_changed") {
+      if (["page_changed", "url_changed"].includes(input.postcondition?.kind)) {
         const observation = await observePostconditionState(
           this.#client,
           session,
@@ -782,7 +782,7 @@ async function recordPostconditionTrace(context, operation, postcondition, resul
 }
 
 function needsPostconditionObservation(kind) {
-  return !["none", "url_contains", "url_changed"].includes(kind);
+  return kind !== "none";
 }
 
 function operationSignal(context) {

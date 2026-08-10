@@ -62,6 +62,39 @@ test("parseSuite accepts a storage_state session", () => {
   assert.deepEqual(plan.session, { storage_state: "./fixtures/auth.storage.json" });
 });
 
+test("parseSuite adds a typed action step without inventing a second action schema", () => {
+  const action = {
+    type: "click",
+    target: { ref: "e7", role: "button", name: "Save", exact: true },
+  };
+  const postcondition = { kind: "text_visible", text: "Saved" };
+  const plan = parseSuite({
+    suite: "proved-save",
+    target: "http://localhost:3000",
+    steps: [{ action, postcondition, expect: "no_console_errors" }],
+  });
+
+  assert.deepEqual(plan.steps[0], {
+    kind: "action",
+    action,
+    postcondition,
+    expects: [{ kind: "no_console_errors" }],
+  });
+});
+
+test("parseSuite rejects a typed click without its required outcome proof", () => {
+  rejects(
+    {
+      suite: "unproved-click",
+      target: "http://localhost:3000",
+      steps: [{
+        action: { type: "click", target: { role: "button", name: "Save" } },
+      }],
+    },
+    /postcondition/i,
+  );
+});
+
 test("parseSuite defaults an absent session to null and absent expect to empty", () => {
   const plan = parseSuite({
     suite: "anon",

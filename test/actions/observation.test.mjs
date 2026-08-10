@@ -649,6 +649,15 @@ test("page_changed reports a known change but refuses a guessed non-change", () 
     "mismatch",
   );
 
+  const cssOnlyChange = { ...structuredClone(before), page_signature: "v1:4:bbbb" };
+  assert.equal(
+    evaluateCallerProof(
+      { kind: "page_changed" },
+      { before: { ...before, page_signature: "v1:4:aaaa" }, after: cssOnlyChange },
+    ).state,
+    "passed",
+  );
+
   const unknown = structuredClone(before);
   unknown.elements[0].observed.visible = false;
   assert.equal(
