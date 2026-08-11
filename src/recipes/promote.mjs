@@ -78,8 +78,8 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
     return notCompilable(captureId, reasons);
   }
 
-  if (promotion.value.schema_version === 4) {
-    return promoteCaptureV4({
+  if ([4, 5].includes(promotion.value.schema_version)) {
+    return promoteInteractiveCapture({
       capture: normalizedCapture,
       promotion: promotion.value,
       recipeStore,
@@ -333,7 +333,8 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
   };
 }
 
-async function promoteCaptureV4({ capture, promotion, recipeStore }) {
+async function promoteInteractiveCapture({ capture, promotion, recipeStore }) {
+  const schemaVersion = promotion.schema_version;
   const reasons = [];
   const recordsBySequence = new Map(capture.records.map((record) => [record.sequence, record]));
   const startRecords = capture.records.filter((record) => record.operation === "start_session");
@@ -350,7 +351,7 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
       sequence: start?.sequence ?? 0,
       code: "unsupported_operation",
       operation: "start_session",
-      message: "Recipe v4 capture must arm the protocol-read-only guard and disable profile writeback before navigation.",
+      message: `Recipe v${schemaVersion} capture must arm the protocol-read-only guard and disable profile writeback before navigation.`,
     });
   }
   const attestation = stop?.candidate?.protocol_read_only;
@@ -363,10 +364,25 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
       sequence: stop?.sequence ?? 0,
       code: "incomplete_observation",
       operation: "stop_session",
-      message: "Recipe v4 capture requires complete, unviolated protocol attestation through cleanup.",
+      message: `Recipe v${schemaVersion} capture requires complete, unviolated protocol attestation through cleanup.`,
     });
   }
 
+  // A bounded-repeat click declaration covers additional captured clicks of
+  // the same exact proved button only inside its own capture window: strictly
+  // after its mapped click and strictly before the next explicitly mapped
+  // interaction. A same-named click earlier, later, or on a later page is
+  // separate evidence and must be mapped explicitly.
+  const mappedSequences = promotion.nodes
+    .map((node) => node.capture_sequence)
+    .sort((left, right) => left - right);
+  const repeatClickWindows = promotion.nodes
+    .filter((node) => node.kind === "click_button" && isPlainRepeat(node.repeat))
+    .map((node) => ({
+      target: node.target,
+      after: node.capture_sequence,
+      before: mappedSequences.find((sequence) => sequence > node.capture_sequence) ?? Infinity,
+    }));
   const selected = new Set(promotion.nodes.map((node) => node.capture_sequence));
   for (const record of capture.records) {
     if (record.ok !== true) {
@@ -374,30 +390,31 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
         sequence: record.sequence,
         code: "failed_operation",
         operation: record.operation,
-        message: "Every operation in a Recipe v4 capture must complete successfully.",
+        message: `Every operation in a Recipe v${schemaVersion} capture must complete successfully.`,
       });
     }
     if (
       !selected.has(record.sequence) &&
-      !["start_session", "stop_session", "page_map", "screenshot"].includes(record.operation)
+      !["start_session", "stop_session", "page_map", "screenshot"].includes(record.operation) &&
+      !coveredByRepeatClick(record, repeatClickWindows)
     ) {
       addReason(reasons, {
         sequence: record.sequence,
         code: "unsupported_operation",
         operation: record.operation,
-        message: "Every captured interaction must be explicitly mapped into Recipe v4.",
+        message: `Every captured interaction must be explicitly mapped into Recipe v${schemaVersion}.`,
       });
     }
   }
 
   const nodes = promotion.nodes.map(({ capture_sequence: sequence, ...node }) => {
     const record = recordsBySequence.get(sequence);
-    if (!v4NodeMatchesRecord(node, record)) {
+    if (!interactiveNodeMatchesRecord(node, record)) {
       addReason(reasons, {
         sequence,
         code: node.kind === "extract_page_map" ? "missing_extraction_declaration" : "unsupported_action",
         operation: record?.operation ?? "missing",
-        message: "The explicit Recipe v4 node does not match its captured operation.",
+        message: `The explicit Recipe v${schemaVersion} node does not match its captured operation.`,
       });
     }
     return node;
@@ -405,7 +422,7 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
 
   if (reasons.length > 0) return notCompilable(capture.capture_id, reasons);
   const draft = {
-    schema_version: 4,
+    schema_version: schemaVersion,
     recipe_id: promotion.recipe_id,
     source_capture_id: capture.capture_id,
     tool: promotion.tool,
@@ -424,7 +441,7 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
       sequence: 0,
       code: "invalid_recipe",
       operation: "promote",
-      message: validation.errors[0]?.message ?? "The generated Recipe v4 is invalid.",
+      message: validation.errors[0]?.message ?? `The generated Recipe v${schemaVersion} is invalid.`,
     });
     return notCompilable(capture.capture_id, reasons);
   }
@@ -439,7 +456,7 @@ async function promoteCaptureV4({ capture, promotion, recipeStore }) {
   };
 }
 
-function v4NodeMatchesRecord(node, record) {
+function interactiveNodeMatchesRecord(node, record) {
   if (!record || record.ok !== true) return false;
   const candidate = record.candidate;
   if (node.kind === "navigate") {
@@ -465,10 +482,24 @@ function v4NodeMatchesRecord(node, record) {
       expectedTypes.includes(candidate.action_type) &&
       sameTarget(node.target, candidate.target);
   }
-  return node.kind === "submit_get_form" &&
+  return ["submit_get_form", "click_button"].includes(node.kind) &&
     record.operation === "run_action" &&
     candidate?.kind === "interactive_click" &&
     sameTarget(node.target, candidate.target);
+}
+
+function isPlainRepeat(repeat) {
+  return Boolean(repeat) && typeof repeat === "object";
+}
+
+function coveredByRepeatClick(record, windows) {
+  return record.operation === "run_action" &&
+    record.candidate?.kind === "interactive_click" &&
+    windows.some((window) => (
+      record.sequence > window.after &&
+      record.sequence < window.before &&
+      sameTarget(window.target, record.candidate.target)
+    ));
 }
 
 function sameTarget(left, right) {

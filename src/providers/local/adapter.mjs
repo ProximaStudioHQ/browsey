@@ -194,6 +194,10 @@ export class LocalAdapter {
       return session.protocol_guard.inspectControl(input);
     } else if (operation === "inspect_get_form") {
       return session.protocol_guard.inspectGetForm(input);
+    } else if (operation === "inspect_click_button") {
+      return session.protocol_guard.inspectClickButton(input);
+    } else if (operation === "count_semantic") {
+      return session.protocol_guard.countSemantic(input);
     } else if (operation === "inspect_result_proofs") {
       return session.protocol_guard.inspectResultProofs(input);
     } else if (operation !== "status") {

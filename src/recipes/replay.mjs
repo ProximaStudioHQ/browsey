@@ -97,7 +97,7 @@ export async function replayRecipe({
   }
 
   if (
-    normalizedRecipe.schema_version === 4 &&
+    [4, 5].includes(normalizedRecipe.schema_version) &&
     !supportsProtocolReadOnly(client)
   ) {
     return finish(base, startedAt, clock, {
@@ -133,9 +133,9 @@ export async function replayRecipe({
   }
 
   let parameterBinding = null;
-  if ([3, 4].includes(normalizedRecipe.schema_version)) {
+  if ([3, 4, 5].includes(normalizedRecipe.schema_version)) {
     try {
-      parameterBinding = normalizedRecipe.schema_version === 4
+      parameterBinding = [4, 5].includes(normalizedRecipe.schema_version)
         ? bindInteractiveRecipe(normalizedRecipe, inputValidation.value)
         : bindParameterizedRecipe(normalizedRecipe, inputValidation.value);
       callContext = createInternalActionContext(callContext, {
@@ -173,9 +173,9 @@ export async function replayRecipe({
     const startInput = profileInput === null
       ? {}
       : { profile_key: inputValidation.value[profileInput] };
-    if ([3, 4].includes(normalizedRecipe.schema_version)) {
+    if ([3, 4, 5].includes(normalizedRecipe.schema_version)) {
       startInput.network_policy = {
-        ...(normalizedRecipe.schema_version === 4
+        ...([4, 5].includes(normalizedRecipe.schema_version)
           ? { mode: "protocol_read_only_v1" }
           : {}),
         allowed_hosts: normalizedRecipe.network_policy.allowed_hosts,
@@ -183,7 +183,7 @@ export async function replayRecipe({
           normalizedRecipe.network_policy.allow_private_networks,
       };
     }
-    if (normalizedRecipe.schema_version === 4) {
+    if ([4, 5].includes(normalizedRecipe.schema_version)) {
       startInput.profile_writeback = false;
       startInput.url = parameterBinding.urls[normalizedRecipe.nodes[0].id];
     }
@@ -196,11 +196,11 @@ export async function replayRecipe({
     sessionId = ownedSessionId(start);
     if (start?.ok !== true || !sessionId) {
       terminal = fromOperationFailure(start, null, -1, false);
-    } else if (normalizedRecipe.schema_version === 4) {
+    } else if ([4, 5].includes(normalizedRecipe.schema_version)) {
       protocolGuardActivated = true;
     }
 
-    if (terminal === null && normalizedRecipe.schema_version === 4) {
+    if (terminal === null && [4, 5].includes(normalizedRecipe.schema_version)) {
       const mapReceipt = await client.page_map({ session_id: sessionId }, callContext);
       collectEvidence(evidenceRefs, mapReceipt);
       const expectedUrl = parameterBinding.urls[normalizedRecipe.nodes[0].id];
@@ -290,7 +290,7 @@ export async function replayRecipe({
       }
     }
 
-    const firstNodeIndex = normalizedRecipe.schema_version === 4 ? 1 : 0;
+    const firstNodeIndex = [4, 5].includes(normalizedRecipe.schema_version) ? 1 : 0;
     for (let index = firstNodeIndex; terminal === null && index < normalizedRecipe.nodes.length; index += 1) {
       const node = normalizedRecipe.nodes[index];
       if (node.kind === "navigate" || node.kind === "follow_link") {
@@ -315,7 +315,7 @@ export async function replayRecipe({
         continue;
       }
 
-      if (["set_field", "select_option", "set_checked", "submit_get_form", "await_state"].includes(node.kind)) {
+      if (["set_field", "select_option", "set_checked", "submit_get_form", "await_state", "click_button"].includes(node.kind)) {
         const result = await runInteractiveNode({
           client,
           sessionId,
@@ -632,6 +632,27 @@ async function runInteractiveNode({
       };
     }
 
+    if (node.kind === "click_button") {
+      const clicked = await runClickButtonNode({
+        client,
+        sessionId,
+        node,
+        context,
+        proof,
+      });
+      if (!clicked.ok) return clicked;
+      const result = await pollResultProofs({
+        client,
+        sessionId,
+        proofs: node.result_proofs,
+        binding,
+        context,
+        timeoutMs: 30_000,
+        pollIntervalMs: 250,
+      });
+      return { ...result, proofs: [...clicked.proofs, ...result.proofs] };
+    }
+
     if (node.kind === "submit_get_form") {
       const controls = node.control_nodes.map((id) => {
         const controlNode = recipe.nodes.find((candidate) => candidate.id === id);
@@ -696,6 +717,137 @@ async function runInteractiveNode({
       proofs: [proof("interactive_node", false)],
     };
   }
+}
+
+async function runClickButtonNode({ client, sessionId, node, context, proof }) {
+  const repeat = node.repeat ?? null;
+  const maxClicks = repeat === null ? 1 : repeat.max_clicks;
+  const proofs = [];
+  let clicks = 0;
+  let provedCount = null;
+
+  if (repeat !== null) {
+    const baseline = await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "count_semantic",
+      match: repeat.progress.match,
+    });
+    if (baseline?.ok !== true || !Number.isInteger(baseline.count)) {
+      return {
+        ok: false,
+        label: baseline?.label ?? "observation_failed",
+        proofs: [proof("click_progress", false)],
+      };
+    }
+    provedCount = baseline.count;
+  }
+
+  for (;;) {
+    // The target is resolved fresh before every iteration; a stale resolution
+    // can never justify a dispatch.
+    const inspected = await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "inspect_click_button",
+      target: node.target,
+    });
+    if (inspected?.ok !== true) {
+      return {
+        ok: false,
+        label: inspected?.label ?? "observation_failed",
+        proofs: [...proofs, proof("click_button", false)],
+      };
+    }
+    if (inspected.resolution === "gone") {
+      if (clicks === 0) {
+        // Disappearance before any proved click is indistinguishable from
+        // renamed-target drift, so it can never claim terminal success.
+        return {
+          ok: false,
+          label: "target_not_found",
+          proofs: [...proofs, proof("click_button", false)],
+        };
+      }
+      proofs.push(proof("click_terminal", true));
+      return { ok: true, label: null, proofs };
+    }
+    if (clicks >= maxClicks) {
+      // The declared terminal condition never held within the strict bound,
+      // so the acquisition cannot claim completeness.
+      return {
+        ok: false,
+        label: "postcondition_failed",
+        proofs: [...proofs, proof("click_terminal", false)],
+      };
+    }
+
+    await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "mark_dispatch",
+    });
+    const receipt = await client.run_action({
+      session_id: sessionId,
+      action: { type: "click", target: semanticActionTarget(node.target) },
+      postcondition: { kind: "page_changed" },
+    }, context);
+    clicks += 1;
+    if (receipt?.ok !== true) {
+      return {
+        ok: false,
+        label: receipt?.label ?? "action_failed",
+        proofs: [...proofs, proof("click_button", false, receipt?.trace_id)],
+      };
+    }
+    proofs.push(proof("click_button", true, receipt.trace_id));
+    if (repeat === null) return { ok: true, label: null, proofs };
+
+    const progressed = await pollSemanticProgress({
+      client,
+      sessionId,
+      match: repeat.progress.match,
+      above: provedCount,
+      context,
+      timeoutMs: 30_000,
+      pollIntervalMs: 250,
+    });
+    if (!progressed.ok) {
+      return {
+        ok: false,
+        label: progressed.label,
+        proofs: [...proofs, proof("click_progress", false, receipt.trace_id)],
+      };
+    }
+    provedCount = progressed.count;
+    proofs.push(proof("click_progress", true, receipt.trace_id));
+  }
+}
+
+async function pollSemanticProgress({
+  client,
+  sessionId,
+  match,
+  above,
+  context,
+  timeoutMs,
+  pollIntervalMs,
+}) {
+  const now = context.monotonicNow ?? Date.now;
+  const deadline = now() + timeoutMs;
+  do {
+    const counted = await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "count_semantic",
+      match,
+    });
+    if (counted?.ok !== true || !Number.isInteger(counted.count)) {
+      return { ok: false, label: counted?.label ?? "observation_failed" };
+    }
+    if (counted.count > above) return { ok: true, count: counted.count };
+    if (now() >= deadline) break;
+    await (context.delay
+      ? context.delay(pollIntervalMs)
+      : new Promise((resolve) => setTimeout(resolve, pollIntervalMs)));
+  } while (now() <= deadline);
+  return { ok: false, label: "postcondition_failed" };
 }
 
 function supportsProtocolReadOnly(client) {

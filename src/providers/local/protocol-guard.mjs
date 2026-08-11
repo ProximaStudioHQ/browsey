@@ -199,27 +199,49 @@ export async function armProtocolReadOnlyGuard({
       const form = await submit.evaluate((element) => {
         const owner = element.form;
         if (!owner) return null;
+        // Submit-button overrides are read presence-aware: the reflected IDL
+        // values (formMethod/formAction) collapse an absent attribute into a
+        // default that is indistinguishable from an explicit one.
         return {
           method: String(owner.method || "get").toUpperCase(),
           action: owner.action,
           has_file: owner.querySelector('input[type="file"]') !== null,
           submit_type: String(element.type || "submit").toLowerCase(),
+          formmethod: element.hasAttribute("formmethod")
+            ? String(element.getAttribute("formmethod"))
+            : null,
+          formaction: element.hasAttribute("formaction")
+            ? String(element.formAction)
+            : null,
+          formenctype: element.hasAttribute("formenctype")
+            ? String(element.getAttribute("formenctype"))
+            : null,
         };
       });
       if (
         form === null ||
         form.method !== "GET" ||
         form.has_file ||
-        form.submit_type !== "submit"
+        form.submit_type !== "submit" ||
+        (form.formmethod !== null && form.formmethod.toLowerCase() !== "get") ||
+        (form.formenctype !== null &&
+          form.formenctype.toLowerCase() !== "application/x-www-form-urlencoded")
       ) return { ok: false, label: "protocol_policy_violation" };
-      let action;
-      try {
-        action = new URL(form.action);
-      } catch {
-        return { ok: false, label: "protocol_policy_violation" };
-      }
-      if (!["http:", "https:"].includes(action.protocol) || !allowed.has(action.hostname)) {
-        return { ok: false, label: "protocol_policy_violation" };
+      // The effective submission URL is the button's formaction override when
+      // the attribute is present, and the form's action otherwise. Both must
+      // stay inside the declared read-only boundary.
+      for (const candidate of form.formaction === null
+        ? [form.action]
+        : [form.action, form.formaction]) {
+        let action;
+        try {
+          action = new URL(candidate);
+        } catch {
+          return { ok: false, label: "protocol_policy_violation" };
+        }
+        if (!["http:", "https:"].includes(action.protocol) || !allowed.has(action.hostname)) {
+          return { ok: false, label: "protocol_policy_violation" };
+        }
       }
 
       for (const control of controls) {
@@ -245,6 +267,40 @@ export async function armProtocolReadOnlyGuard({
       }
       return { ok: true, label: null };
     },
+    async inspectClickButton({ target }) {
+      this.assertHealthy({ after_dispatch: state.dispatch_observed });
+      const page = activePage(targetPage);
+      const locator = page.getByRole("button", {
+        name: target.name,
+        exact: true,
+      });
+      const count = await locator.count();
+      if (count === 0) return { ok: true, label: null, resolution: "gone" };
+      if (count !== 1) return { ok: false, label: "target_ambiguous" };
+      if (!(await locator.isVisible()) || !(await locator.isEnabled())) {
+        return { ok: false, label: "target_not_actionable" };
+      }
+      // A click_button target must not be a form submitter: form dispatch is
+      // exclusively the declared submit_get_form vocabulary. The check runs
+      // fresh in the DOM before every dispatch rather than trusting any
+      // declared control type.
+      const meta = await locator.evaluate((element) => ({
+        tag: String(element.tagName || "").toLowerCase(),
+        effective_type: String(element.type || "").toLowerCase(),
+        form_owner: Boolean(element.form),
+      }));
+      const submits =
+        (meta.tag === "input" && meta.effective_type !== "button") ||
+        (meta.tag === "button" && meta.form_owner && meta.effective_type !== "button");
+      if (submits) return { ok: false, label: "protocol_policy_violation" };
+      return { ok: true, label: null, resolution: "actionable" };
+    },
+    async countSemantic({ match }) {
+      this.assertHealthy({ after_dispatch: state.dispatch_observed });
+      const page = activePage(targetPage);
+      const locator = page.getByRole(match.role, semanticNameOption(match));
+      return { ok: true, label: null, count: await locator.count() };
+    },
     async inspectResultProofs({ proofs }) {
       this.assertHealthy({ after_dispatch: state.dispatch_observed });
       const page = activePage(targetPage);
@@ -269,7 +325,9 @@ export async function armProtocolReadOnlyGuard({
         const visible = count === 1 && await locator.isVisible();
         results.push({
           kind: proof.kind,
-          ok: proof.kind === "semantic_visible" ? visible : !visible,
+          // "Gone" means the exact semantic target is absent. Multiple
+          // matches are ambiguous, not evidence that the target disappeared.
+          ok: proof.kind === "semantic_visible" ? visible : count === 0,
         });
       }
       return { ok: true, results };
@@ -294,6 +352,23 @@ export async function armProtocolReadOnlyGuard({
       });
     },
   });
+}
+
+// Role selectors match only elements exposed to the accessibility tree, so a
+// count is a visible-content measurement without extra visibility filtering.
+function semanticNameOption(match) {
+  if (typeof match.name === "string") return { name: match.name, exact: true };
+  if (typeof match.name_prefix === "string") {
+    return { name: new RegExp(`^${escapeRegExp(match.name_prefix)}`) };
+  }
+  if (typeof match.name_contains === "string") {
+    return { name: new RegExp(escapeRegExp(match.name_contains)) };
+  }
+  return {};
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function activePage(page) {

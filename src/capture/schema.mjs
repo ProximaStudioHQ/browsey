@@ -579,7 +579,7 @@ function shapeAction(input, receipt) {
             status: "unrepresentable",
             reason: {
               code: CAPTURE_REASON.UNSUPPORTED_ACTION,
-              message: "The exact button click requires an explicit Recipe v4 GET-form declaration.",
+              message: "The exact button click requires an explicit Recipe v4 GET-form or Recipe v5 proved-click declaration.",
             },
           },
         };

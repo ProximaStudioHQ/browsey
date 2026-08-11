@@ -194,6 +194,24 @@ test("lost final attestation after dispatch is effect-uncertain with no automati
   assert.equal(result.failure.retry_hint, null);
 });
 
+test("Recipe schema v5 preserves the complete v4 interactive machinery unchanged", async () => {
+  const client = clientFixture();
+  const result = await replayRecipe({
+    client,
+    recipe: recipeV4({ schema_version: 5 }),
+    inputs: { play_date: "2026-08-10", players: 2 },
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.failure));
+  assert.equal(result.status, "acquisition_complete");
+  assert.deepEqual(result.output, { slots: [{ name: "Tee time 07:30" }] });
+  assert.deepEqual(
+    client.calls.filter(([kind]) => kind === "run_action").map(([, input]) => input.action.type),
+    ["fill", "fill", "click"],
+  );
+  assert.ok(result.proofs.some((proof) => proof.kind === "protocol_read_only" && proof.ok));
+});
+
 test("Recipe v4 rejects a provider without the guard before browser acquisition", async () => {
   let starts = 0;
   const client = clientFixture();

@@ -263,9 +263,32 @@ printf '%s' '{"url":"https://golf.example/search","profile_writeback":false,"net
 
 Promotion remains explicit: its v4 declaration maps every captured control
 and GET submit to a typed node. The capture must have used the same guard and
-must end with a complete, unviolated cleanup attestation. SPA Apply buttons,
-calendar-grid clicks, login POSTs, GraphQL POSTs, file inputs, and WebSockets
-remain unsupported instead of being mislabeled safe.
+must end with a complete, unviolated cleanup attestation. Calendar-grid
+clicks, login POSTs, GraphQL POSTs, file inputs, and WebSockets remain
+unsupported instead of being mislabeled safe.
+
+Recipe schema v5 adds proved read-only semantic button clicks behind the same
+guard: exactly one button identified by role and accessible name — no
+selectors, coordinates, refs, scripts, or generic links. It covers two closed
+forms. A one-click node must prove a closed observable result (a semantic
+element appearing or disappearing, or a declared URL query value). A bounded
+repeat node covers the generic Show-more shape: re-resolve the exact button
+fresh before every iteration, mark dispatch, click once through the typed
+action transaction, prove strictly monotonic progress (a declared semantic
+element count grows), and stop only when the exact target is gone after at
+least one proved click — under a strict small `max_clicks` bound. A target
+already gone before any click (indistinguishable from a renamed button), a
+still-present button at the bound, missing progress, drift, or ambiguity
+fails closed with null output. A fixed
+pre-dispatch inspection refuses any form-submitting control, so form dispatch
+stays exclusively in v4's inspected GET-form vocabulary; v4 additionally
+refuses submit buttons whose present `formmethod`/`formaction`/`formenctype`
+attributes would override the proved GET before dispatch is ever marked.
+Promotion to v5 stays explicit: captured exact proved button clicks are
+evidence, and the declaration must supply the closed repeat and proof
+semantics; repeated captured clicks are covered only by a declared bounded
+repeat of the same exact button, and only between its mapped click and the
+next explicitly mapped interaction.
 
 ## Repeat a bounded action safely
 

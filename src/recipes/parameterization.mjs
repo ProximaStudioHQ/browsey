@@ -272,8 +272,8 @@ export function getDerivationBaselineValues(value) {
 
 export function bindParameterizedRecipe(recipe, inputs) {
   const normalized = assertValidRecipe(recipe);
-  if (![3, 4].includes(normalized.schema_version)) {
-    throw new TypeError("Parameterized binding requires Recipe schema v3 or v4.");
+  if (![3, 4, 5].includes(normalized.schema_version)) {
+    throw new TypeError("Parameterized binding requires Recipe schema v3, v4, or v5.");
   }
   const inputValidation = validateJsonSchema(normalized.input_schema, inputs);
   if (!inputValidation.ok) throw invalidInputError(inputValidation.errors);
@@ -301,8 +301,8 @@ export function bindParameterizedRecipe(recipe, inputs) {
 
 export function bindInteractiveRecipe(recipe, inputs) {
   const normalized = assertValidRecipe(recipe);
-  if (normalized.schema_version !== 4) {
-    throw new TypeError("Interactive binding requires Recipe schema v4.");
+  if (![4, 5].includes(normalized.schema_version)) {
+    throw new TypeError("Interactive binding requires Recipe schema v4 or v5.");
   }
   const urlBinding = bindParameterizedRecipe(normalized, inputs);
   const values = {};
@@ -344,8 +344,8 @@ export function bindInteractiveRecipe(recipe, inputs) {
 
 export function createRecipeToolDefinition(recipe) {
   const normalized = assertValidRecipe(recipe);
-  if (![3, 4].includes(normalized.schema_version)) {
-    throw new TypeError("Generated Recipe tools require Recipe schema v3 or v4.");
+  if (![3, 4, 5].includes(normalized.schema_version)) {
+    throw new TypeError("Generated Recipe tools require Recipe schema v3, v4, or v5.");
   }
   return deepFreeze({
     schema_version: 1,

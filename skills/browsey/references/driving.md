@@ -178,10 +178,27 @@ Recipe v4 covers exact native GET filters that cannot be represented as a
 stable v3 URL. Local and Steel arm an active CDP-level policy before target
 navigation, allow only bodyless GET/HEAD/OPTIONS to declared exact hosts,
 block WebSockets, and discard profile changes. V4 exposes only typed field,
-select, checkbox, GET-submit, and bounded result-wait nodes. Promotion maps
-every captured action explicitly and requires complete, unviolated cleanup
-attestation. Output is null on any disagreement; guard loss after submit is
-`effect_uncertain` and must not be automatically retried.
+select, checkbox, GET-submit, and bounded result-wait nodes; its GET-form
+inspection also refuses submit buttons whose present `formmethod`,
+`formaction`, or `formenctype` attributes would override the proved GET.
+Promotion maps every captured action explicitly and requires complete,
+unviolated cleanup attestation. Output is null on any disagreement; guard
+loss after submit is `effect_uncertain` and must not be automatically retried.
+
+Recipe v5 covers proved read-only clicks of one exact semantic button (role
+plus accessible name; never selectors, refs, coordinates, or scripts) behind
+the same guard. A one-click node requires a closed observable result proof; a
+bounded repeat node covers the generic Show-more shape — fresh target
+resolution before every iteration, one typed proved click at a time, strictly
+monotonic semantic progress after each click, an explicit `target_gone`
+terminal that can hold only after at least one proved click, and a strict
+`max_clicks` bound. Form-submitting buttons are refused before dispatch; a
+target already gone before any click, reaching the bound with the button
+still present, missing progress, drift, and ambiguity all fail closed with
+null output. Promotion to v5 requires the same guarded capture and explicit
+declaration — captured proved clicks are evidence, never an implied grant,
+and a bounded repeat covers extra captured clicks only between its mapped
+click and the next explicitly mapped interaction.
 
 Guarded capture start can carry its closed provider input on stdin:
 

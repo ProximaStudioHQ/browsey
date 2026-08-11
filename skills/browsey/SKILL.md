@@ -108,11 +108,16 @@ Recipe schema v2 adds explicit current-state entry guards; v1 stays valid.
 Recipe v3 adds explicit typed stable-URL inputs and remains the preferred
 replay shape. Recipe v4 is only for exact native GET forms behind Browsey's
 `protocol_read_only_v1` egress guard. It can set supported native controls and
-submit a privately inspected GET form; it cannot run generic clicks, POST,
-scripts, calendar-grid interaction, or profile writeback. A v4 capture must
-start with the guard active, so use `session start --input - --capture ...`
-with the closed network-policy JSON. There is no automatic capture-to-Batch-
-Plan promotion.
+submit a privately inspected GET form; it cannot run POST, scripts,
+calendar-grid interaction, or profile writeback. Recipe v5 adds proved
+read-only clicks of one exact semantic button (role + accessible name only)
+behind the same guard: a one-click form with a closed observable result
+proof, or a bounded Show-more repetition that proves monotonic progress after
+every click and stops only when that exact button is gone after at least one
+proved click, under a strict `max_clicks` bound. Form-submitting buttons are refused there — GET submission
+stays in v4. A v4/v5 capture must start with the guard active, so use
+`session start --input - --capture ...` with the closed network-policy JSON.
+There is no automatic capture-to-Batch-Plan promotion.
 
 ## Prerequisite
 
