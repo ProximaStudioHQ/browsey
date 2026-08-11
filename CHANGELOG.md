@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.6.0...v1.7.0) (2026-08-11)
+
+
+### Features
+
+* add proved read-only click recipes ([#73](https://github.com/yusuf-jkhan1/browsey/issues/73)) ([0909e22](https://github.com/yusuf-jkhan1/browsey/commit/0909e22aa0ef50c17a852d6d92c243ed6a358a6d))
+
 ## [1.6.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.5.1...v1.6.0) (2026-08-10)
 
 
