@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.7.0...v1.8.0) (2026-08-18)
+
+
+### Features
+
+* ship truthful progressive page maps and issue hardening ([#77](https://github.com/yusuf-jkhan1/browsey/issues/77)) ([b4de82c](https://github.com/yusuf-jkhan1/browsey/commit/b4de82cb68942c31821df90f5361427352dc195c))
+
 ## [1.7.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.6.0...v1.7.0) (2026-08-11)
 
 

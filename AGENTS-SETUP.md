@@ -9,7 +9,7 @@ edit loop, backed by a small suite library checked into this repo.
 
 <!-- x-release-please-start-version -->
 ```sh
-npm install --save-dev github:yusuf-jkhan1/browsey#v1.7.0
+npm install --save-dev github:yusuf-jkhan1/browsey#v1.8.0
 npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
 npm run --silent browsey -- init --json
 npx agent-browser install
@@ -49,7 +49,7 @@ runtime and provide its URL.
 ## 3. Set up auth, if the app needs it
 
 <!-- x-release-please-start-version -->
-Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.7.0/skills/browsey/references/auth.md)
+Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/skills/browsey/references/auth.md)
 (also shipped at `node_modules/browsey/skills/browsey/references/auth.md`
 after step 1) for the general principle: figure out the login path for this
 app's auth provider ONCE, then compile it into a reusable artifact — either a
@@ -101,7 +101,7 @@ changing anything, then fix and re-run.
 The same suites double as a CI gate — no rewrite. A copy-paste starting point
 for GitHub Actions lives at
 <!-- x-release-please-start-version -->
-[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.7.0/examples/github-actions-verify.yml):
+[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/examples/github-actions-verify.yml):
 it installs Browsey + headless Chrome, starts your app, and runs
 the local Browsey npm script so the exit code gates the build. Credentials flow
 from GitHub Actions secrets → env → `${VAR}` in the suite (a missing secret
@@ -126,6 +126,6 @@ fails the run loudly instead of logging in blank).
 
 For the full suite schema, assertion vocabulary, and CLI flags, see
 <!-- x-release-please-start-version -->
-[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.7.0/skills/browsey/SKILL.md)
-and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.7.0/README.md).
+[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/skills/browsey/SKILL.md)
+and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/README.md).
 <!-- x-release-please-end -->
