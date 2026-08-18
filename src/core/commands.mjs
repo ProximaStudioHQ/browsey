@@ -15,6 +15,10 @@ export const POSTCONDITION_KINDS = Object.freeze([
   "page_changed",
 ]);
 
+const POSTCONDITION_KIND_VALUES = POSTCONDITION_KINDS.join(" | ");
+const POSTCONDITION_KIND_RETRY_HINT =
+  `Set postcondition.kind to one of: ${POSTCONDITION_KIND_VALUES}.`;
+
 const TARGET_POSTCONDITIONS = new Set([
   "visible",
   "gone",
@@ -57,7 +61,7 @@ const ALLOWED_VERBS = new Set([
 ]);
 
 const ALLOWED_GROUPED_COMMANDS = new Map([
-  ["get", new Set(["text", "title", "url", "count", "box", "styles"])],
+  ["get", new Set(["text", "title", "url", "count"])],
   ["is", new Set(["visible", "enabled", "checked"])],
   ["keyboard", new Set(["type", "inserttext"])],
   ["mouse", new Set(["move", "down", "up", "wheel"])],
@@ -143,6 +147,15 @@ export function denyFilterCommand(command) {
     return reject(
       LABEL.COMMAND_REJECTED,
       "Command form is not part of the public browser-control vocabulary.",
+    );
+  }
+
+  if (verb === "get" && ["box", "styles"].includes(String(command[1] ?? "").toLowerCase())) {
+    return reject(
+      LABEL.COMMAND_REJECTED,
+      String(command[1]).toLowerCase() === "box"
+        ? "Agent Browser does not return usable geometry data for get box; use Browsey page or screenshot evidence instead."
+        : "Agent Browser does not return usable style data for get styles; use Browsey screenshot evidence instead.",
     );
   }
 
@@ -257,7 +270,6 @@ const RECEIPT_IDENTITY_KEYS = new Set([
   "evidence_id",
   "kind",
   "label",
-  "name",
   "operation",
   "provider",
   "session_id",
@@ -501,11 +513,23 @@ export function normalizePostcondition(postcondition) {
   }
 
   const kind = postcondition.kind;
+  if (kind === undefined) {
+    return {
+      ...reject(
+        LABEL.VALIDATION_FAILED,
+        `postcondition.kind is required. Accepted values: ${POSTCONDITION_KIND_VALUES}.`,
+      ),
+      retry_hint: POSTCONDITION_KIND_RETRY_HINT,
+    };
+  }
   if (typeof kind !== "string" || !POSTCONDITION_KINDS.includes(kind)) {
-    return reject(
-      LABEL.VALIDATION_FAILED,
-      `Unsupported postcondition: ${String(kind)}`,
-    );
+    return {
+      ...reject(
+        LABEL.VALIDATION_FAILED,
+        `postcondition.kind must be one of: ${POSTCONDITION_KIND_VALUES}.`,
+      ),
+      retry_hint: POSTCONDITION_KIND_RETRY_HINT,
+    };
   }
 
   if ((kind === "url_contains" || kind === "text_visible") && !hasText(postcondition)) {

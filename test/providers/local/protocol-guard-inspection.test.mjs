@@ -24,10 +24,16 @@ function fakeElement({
   };
 }
 
-function fakeForm({ method = "get", action = "https://golf.example/search", hasFile = false } = {}) {
+function fakeForm({
+  method = "get",
+  action = "https://golf.example/search",
+  enctype = "application/x-www-form-urlencoded",
+  hasFile = false,
+} = {}) {
   return {
     method,
     action,
+    enctype,
     querySelector: () => (hasFile ? {} : null),
   };
 }
@@ -146,6 +152,12 @@ async function inspectClick(element) {
   return guard.inspectClickButton({ target: clickTarget });
 }
 
+async function inspectButtonMetadata(element) {
+  const page = pageWith([{ role: "button", name: "Show more", element }]);
+  const guard = await armedGuard(page);
+  return guard.inspectButtonMetadata({ target: clickTarget });
+}
+
 test("click inspection resolves gone, ambiguous, and non-actionable targets honestly", async () => {
   assert.deepEqual(await inspectClick(null), { ok: true, label: null, resolution: "gone" });
 
@@ -184,6 +196,25 @@ test("click inspection accepts non-submitting semantic buttons", async () => {
       resolution: "actionable",
     });
   }
+});
+
+test("button metadata distinguishes plain buttons from native GET-form submitters", async () => {
+  assert.deepEqual(
+    await inspectButtonMetadata(fakeElement({ tag: "button", type: "button", form: fakeForm() })),
+    { ok: true, label: null, button_kind: "plain_button" },
+  );
+  assert.deepEqual(
+    await inspectButtonMetadata(fakeElement({ tag: "button", type: "submit", form: fakeForm() })),
+    { ok: true, label: null, button_kind: "native_get_form_submitter" },
+  );
+  assert.deepEqual(
+    await inspectButtonMetadata(fakeElement({
+      tag: "button",
+      type: "submit",
+      form: fakeForm({ method: "post" }),
+    })),
+    { ok: true, label: null, button_kind: "unsupported_button" },
+  );
 });
 
 test("semantic counting applies exact, prefix, and contains name predicates", async () => {

@@ -909,6 +909,123 @@ test("client disconnect aborts its in-flight browser operation", async () => {
   await drainHttpServer(server, { timeout_ms: 200 });
 });
 
+test("a start that succeeds after caller disconnect is routed before bounded cleanup", async () => {
+  let startSignal;
+  let releaseStart;
+  const startGate = new Promise((resolve) => { releaseStart = resolve; });
+  const routes = [];
+  const released = [];
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      startSignal = ctx.signal;
+      await startGate;
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_late_caller",
+      };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+    onSessionOwned: async (receipt) => routes.push(receipt.session_id),
+    onSessionReleased: async (sessionId) => released.push(sessionId),
+  }));
+
+  const req = openRequest(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await waitFor(() => startSignal);
+  req.destroy();
+  await waitFor(() => startSignal.aborted);
+  releaseStart();
+  await waitFor(() => client.calls.some((call) => call.op === "stop_session"));
+  await waitFor(() => released.length === 1);
+
+  assert.deepEqual(routes, ["bsn_late_caller"]);
+  assert.equal(client.calls.find((call) => call.op === "stop_session").input.reason, "caller_disconnected");
+  assert.deepEqual(released, ["bsn_late_caller"]);
+  await drainHttpServer(server, { timeout_ms: 200 });
+});
+
+test("a managed start is registered before its external route becomes observable", async () => {
+  let publishEntered = false;
+  let releasePublish;
+  const publishGate = new Promise((resolve) => { releasePublish = resolve; });
+  const server = await listen(createHttpServer({
+    client: createFakeClient(),
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+    onSessionOwned: async () => {
+      publishEntered = true;
+      await publishGate;
+    },
+  }));
+
+  const starting = request(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await waitFor(() => publishEntered);
+  const listed = await request(server, {
+    method: "GET",
+    path: "/sessions",
+    headers: auth(),
+  });
+
+  assert.deepEqual(listed.json.sessions.map((session) => session.session_id), ["bsn_fake"]);
+  releasePublish();
+  const started = await starting;
+  assert.equal(started.json.ok, true);
+  await drainHttpServer(server, { timeout_ms: 200 });
+});
+
+test("failed daemon session-route persistence cleans up and reports the safe cause", async () => {
+  const noSpace = new Error("private path must not escape");
+  noSpace.code = "route_persistence_failed";
+  noSpace.cause_code = "ENOSPC";
+  noSpace.public_message = "The filesystem containing Browsey's private runtime state has no free space.";
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+    onSessionOwned: async () => { throw noSpace; },
+  }));
+  try {
+    const response = await request(server, {
+      method: "POST",
+      path: "/sessions",
+      headers: auth(),
+      body: {},
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.json.ok, false);
+    assert.equal(response.json.error.code, "route_persistence_failed");
+    assert.deepEqual(response.json.error.cause, {
+      code: "ENOSPC",
+      message: "The filesystem containing Browsey's private runtime state has no free space.",
+    });
+    assert.equal(response.json.cleanup.ok, true);
+    assert.doesNotMatch(response.text, /private path/);
+  } finally {
+    await drainHttpServer(server, { timeout_ms: 200 });
+  }
+});
+
 test("drain aborts a pending start before closing the listener", async () => {
   let startSignal;
   let startSettled = false;
@@ -980,6 +1097,57 @@ test("a start that succeeds after drain cancellation is adopted and stopped once
   assert.equal(stops.length, 1);
   assert.equal(stops[0].input.session_id, "bsn_late");
   assert.equal(stops[0].input.reason, "server_draining");
+});
+
+test("a cancelled start never claims release when cleanup is unconfirmed", async () => {
+  let startSignal;
+  const client = createFakeClient({
+    async start_session(input, ctx) {
+      this.calls.push({ op: "start_session", input, ctx });
+      startSignal = ctx.signal;
+      await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+      return {
+        ok: true,
+        operation: "start_session",
+        provider: "fake",
+        session_id: "bsn_late_uncertain",
+      };
+    },
+    async stop_session(input, ctx) {
+      this.calls.push({ op: "stop_session", input, ctx });
+      return {
+        ok: false,
+        operation: "stop_session",
+        provider: "fake",
+        session_id: input.session_id,
+        label: "provider_failed",
+      };
+    },
+  });
+  const server = await listen(createHttpServer({
+    client,
+    apiKey: API_KEY,
+    log: () => {},
+    reapIntervalMs: 0,
+  }));
+
+  const pending = request(server, {
+    method: "POST",
+    path: "/sessions",
+    headers: auth(),
+    body: {},
+  });
+  await waitFor(() => startSignal);
+  const draining = drainHttpServer(server, { timeout_ms: 200 });
+  const response = await pending;
+  const drainResult = await draining;
+
+  assert.equal(drainResult.ok, false);
+  assert.equal(response.json.label, "cleanup_failed");
+  assert.equal(response.json.cleanup.ok, false);
+  assert.match(response.json.error.message, /cleanup was not confirmed/);
+  assert.match(response.json.error.message, /retained ownership/);
+  assert.doesNotMatch(response.json.error.message, /was released/);
 });
 
 test("an explicit DELETE untracks the session so drain never stops it twice", async () => {
@@ -1099,6 +1267,62 @@ test("POST /sessions/:id/action uses the path session and returns domain outcome
     assert.equal(res.json.ok, false, "domain failure remains an HTTP success");
     const call = client.calls.find((entry) => entry.op === "run_action");
     assert.equal(call.input.session_id, "bsn_path");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("the real action HTTP path returns a self-correcting postcondition kind diagnostic", async () => {
+  const never = async () => {
+    throw new Error("validation should fail before provider dispatch");
+  };
+  const adapter = {
+    name: "fake",
+    capabilities() {
+      return {
+        schema_version: 1,
+        provider: "fake",
+        session_prompt: false,
+        sessionless_prompt: false,
+        command: "raw_passthrough",
+        page_map: true,
+        start_options: {
+          initial_url: true,
+          profile_key: true,
+          storage_state: true,
+          viewport: true,
+          live_view: false,
+          network_policy: true,
+        },
+        residential_proxy: false,
+        captcha_solving: false,
+      };
+    },
+    start_session: never,
+    run_prompt: never,
+    run_command: never,
+    page_map: never,
+    stop_session: never,
+  };
+  const client = createBrowsey({ adapter });
+  const server = await listen(createHttpServer({ client, apiKey: API_KEY, log: () => {} }));
+  try {
+    const res = await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_path/action",
+      headers: auth(),
+      body: {
+        action: { type: "navigate", url: "https://example.com" },
+        postcondition: { type: "page_map" },
+      },
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, false);
+    assert.equal(res.json.label, "validation_failed");
+    assert.match(res.json.error.message, /postcondition\.kind/);
+    assert.match(res.json.error.message, /none.*url_contains.*page_changed/);
+    assert.match(res.json.retry_hint, /postcondition\.kind/);
   } finally {
     await closeServer(server);
   }

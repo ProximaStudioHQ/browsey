@@ -103,6 +103,21 @@ const LEGACY_NODE_KINDS = new Set([
   "extract_page_map",
 ]);
 const MAX_REPEAT_CLICKS = 25;
+const PLAYWRIGHT_SEMANTIC_ROLES = new Set([
+  "alert", "alertdialog", "application", "article", "banner", "blockquote",
+  "button", "caption", "cell", "checkbox", "code", "columnheader",
+  "combobox", "complementary", "contentinfo", "definition", "deletion",
+  "dialog", "directory", "document", "emphasis", "feed", "figure", "form",
+  "generic", "grid", "gridcell", "group", "heading", "img", "insertion",
+  "link", "list", "listbox", "listitem", "log", "main", "marquee", "math",
+  "meter", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio",
+  "navigation", "none", "note", "option", "paragraph", "presentation",
+  "progressbar", "radio", "radiogroup", "region", "row", "rowgroup",
+  "rowheader", "scrollbar", "search", "searchbox", "separator", "slider",
+  "spinbutton", "status", "strong", "subscript", "superscript", "switch",
+  "tab", "table", "tablist", "tabpanel", "term", "textbox", "time", "timer",
+  "toolbar", "tooltip", "tree", "treegrid", "treeitem",
+]);
 
 export function validateRecipe(value, options = {}) {
   const graph = cloneJsonGraph(value);
@@ -746,6 +761,17 @@ function validateSemanticCountMatch(value, path, errors) {
     errors,
   )) return;
   requireBoundedText(value.role, `${path}.role`, errors, 64);
+  if (
+    typeof value.role === "string" &&
+    !PLAYWRIGHT_SEMANTIC_ROLES.has(value.role)
+  ) {
+    addError(
+      errors,
+      `${path}.role`,
+      "invalid_target",
+      "Progress role must be supported by Browsey's semantic locator.",
+    );
+  }
   const predicates = ["name", "name_prefix", "name_contains"]
     .filter((field) => Object.hasOwn(value, field));
   if (predicates.length > 1) {

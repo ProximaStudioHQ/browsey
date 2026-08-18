@@ -284,16 +284,28 @@ export async function armProtocolReadOnlyGuard({
       // exclusively the declared submit_get_form vocabulary. The check runs
       // fresh in the DOM before every dispatch rather than trusting any
       // declared control type.
-      const meta = await locator.evaluate((element) => ({
-        tag: String(element.tagName || "").toLowerCase(),
-        effective_type: String(element.type || "").toLowerCase(),
-        form_owner: Boolean(element.form),
-      }));
-      const submits =
-        (meta.tag === "input" && meta.effective_type !== "button") ||
-        (meta.tag === "button" && meta.form_owner && meta.effective_type !== "button");
-      if (submits) return { ok: false, label: "protocol_policy_violation" };
+      const meta = await locator.evaluate(buttonMetadata);
+      if (isFormSubmittingButton(meta)) {
+        return { ok: false, label: "protocol_policy_violation" };
+      }
       return { ok: true, label: null, resolution: "actionable" };
+    },
+    async inspectButtonMetadata({ target }) {
+      this.assertHealthy({ after_dispatch: state.dispatch_observed });
+      const page = activePage(targetPage);
+      const locator = page.getByRole("button", {
+        name: target.name,
+        exact: true,
+      });
+      const count = await locator.count();
+      if (count === 0) return { ok: false, label: "target_not_found" };
+      if (count !== 1) return { ok: false, label: "target_ambiguous" };
+      const meta = await locator.evaluate(buttonMetadata);
+      return {
+        ok: true,
+        label: null,
+        button_kind: classifyCapturedButton(meta),
+      };
     },
     async countSemantic({ match }) {
       this.assertHealthy({ after_dispatch: state.dispatch_observed });
@@ -388,6 +400,43 @@ function controlMetadata(element) {
       ? (element.checked ? "true" : "false")
       : String(element.value ?? ""),
   };
+}
+
+function buttonMetadata(element) {
+  const form = element.form;
+  return {
+    tag: String(element.tagName || "").toLowerCase(),
+    effective_type: String(element.type || "").toLowerCase(),
+    form_owner: Boolean(form),
+    form_method: form ? String(form.method || "get").toLowerCase() : null,
+    form_enctype: form
+      ? String(form.enctype || "application/x-www-form-urlencoded").toLowerCase()
+      : null,
+    formmethod: element.hasAttribute("formmethod")
+      ? String(element.getAttribute("formmethod") || "").toLowerCase()
+      : null,
+    formenctype: element.hasAttribute("formenctype")
+      ? String(element.getAttribute("formenctype") || "").toLowerCase()
+      : null,
+  };
+}
+
+function isFormSubmittingButton(meta) {
+  return (meta.tag === "input" && meta.effective_type !== "button") ||
+    (meta.tag === "button" && meta.form_owner && meta.effective_type !== "button");
+}
+
+function classifyCapturedButton(meta) {
+  if (!isFormSubmittingButton(meta)) return "plain_button";
+  const method = meta.formmethod ?? meta.form_method;
+  const enctype = meta.formenctype ?? meta.form_enctype;
+  if (
+    meta.form_owner === true &&
+    meta.effective_type === "submit" &&
+    method === "get" &&
+    enctype === "application/x-www-form-urlencoded"
+  ) return "native_get_form_submitter";
+  return "unsupported_button";
 }
 
 function controlTypeMatches(expected, meta) {

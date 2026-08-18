@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 import {
   ensureRuntime,
+  createRoutePersistenceError,
   listSessionRoutes,
   readSessionRoute,
   removeSessionRoute,
@@ -73,6 +74,75 @@ test("requestRuntime forwards an explicit capture header over the Unix socket", 
     await new Promise((resolve) => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("requestRuntime abort destroys a slow caller request", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-runtime-abort-"));
+  const socketPath = path.join(root, "runtime.sock");
+  let requestClosed = false;
+  let markRequestStarted;
+  const requestStarted = new Promise((resolve) => { markRequestStarted = resolve; });
+  const server = http.createServer((request) => {
+    markRequestStarted();
+    request.once("close", () => { requestClosed = true; });
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+    const controller = new AbortController();
+    const pending = requestRuntime({
+      socket_path: socketPath,
+      method: "POST",
+      path: "/sessions",
+      body: {},
+    }, { signal: controller.signal, timeout_ms: 1_000 });
+
+    await requestStarted;
+    controller.abort();
+    await assert.rejects(pending, (error) => error?.code === "ABORT_ERR");
+    for (let count = 0; count < 20 && !requestClosed; count += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(requestClosed, true);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("route writes clean temporary files after persistence failure", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-route-write-failure-"));
+  const env = { ...process.env, BROWSEY_HOME: root };
+  const paths = runtimePaths("local", env);
+  try {
+    await mkdir(path.join(paths.sessions_dir, "bsn_collision.json"), { recursive: true });
+    await assert.rejects(
+      writeSessionRoute("bsn_collision", {
+        provider: "local",
+        socket_path: paths.socket_path,
+      }, { env }),
+    );
+    assert.deepEqual(
+      (await readdir(paths.sessions_dir)).filter((name) => name.startsWith(".bsn_collision")),
+      [],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("route persistence causes are normalized without retaining private paths", () => {
+  const cause = new Error("ENOSPC at /private/runtime/path");
+  cause.code = "ENOSPC";
+  const error = createRoutePersistenceError(cause);
+
+  assert.equal(error.code, "route_persistence_failed");
+  assert.equal(error.cause_code, "ENOSPC");
+  assert.match(error.public_message, /no free space/i);
+  assert.doesNotMatch(JSON.stringify(error), /private\/runtime/);
 });
 
 test("routing records are private, bounded, and contain no provider handle", async () => {

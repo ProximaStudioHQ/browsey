@@ -226,11 +226,11 @@ export class BrowseyClient {
   }
 
   async run_action(input = {}, context = {}) {
-    return this.#withCapture("run_action", input, context, (cleanContext) =>
-      this.#runAction(input, cleanContext));
+    return this.#withCapture("run_action", input, context, (cleanContext, captureMetadata) =>
+      this.#runAction(input, cleanContext, captureMetadata));
   }
 
-  async #runAction(input = {}, context = {}) {
+  async #runAction(input = {}, context = {}, captureMetadata = null) {
     const traceContext = this.#traceContext(context);
     const validation = validateRunActionInput(input, traceContext);
     if (!validation.ok) {
@@ -298,6 +298,28 @@ export class BrowseyClient {
             operation: "run_action",
             input: { phase },
           }),
+          beforeDispatch: typeof captureMetadata === "function" &&
+            validation.input.action.type === "click" &&
+            validation.input.action.target?.role === "button" &&
+            this.#protocolGuardControl !== null
+            ? async () => {
+                let metadata = null;
+                try {
+                  const inspected = await this.#protocolGuardControl({
+                    session_id: validation.input.session_id,
+                    operation: "inspect_button_metadata",
+                    target: validation.input.action.target,
+                  });
+                  if (inspected?.ok === true) {
+                    metadata = { button_kind: inspected.button_kind };
+                  }
+                } catch {
+                  // Missing structural evidence leaves the capture safely
+                  // unpromotable; it does not change the action transaction.
+                }
+                captureMetadata(metadata);
+              }
+            : null,
         });
         return finish(receipt);
       },
@@ -852,7 +874,10 @@ export class BrowseyClient {
       };
     }
 
-    const receipt = await execute(cleanContext);
+    let captureMetadata = null;
+    const receipt = await execute(cleanContext, (metadata) => {
+      captureMetadata = metadata;
+    });
     try {
       const record = createCaptureRecord({
         capture_id: captureId,
@@ -860,6 +885,7 @@ export class BrowseyClient {
         input,
         receipt,
         provider: this.#provider,
+        capture_metadata: captureMetadata,
       });
       await store.complete(captureId, reservation.sequence, record);
       return {

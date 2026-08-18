@@ -18,8 +18,11 @@ import {
 } from "./runtime-identity.mjs";
 import {
   claimRuntimePathCleanup,
+  createRoutePersistenceError,
+  removeSessionRoute,
   releaseRuntimePathCleanup,
   runtimePaths,
+  writeSessionRoute,
 } from "./runtime-transport.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
@@ -39,6 +42,8 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   const readPath = deps.readPath ?? ((filePath) => readFile(filePath, "utf8"));
   const claimPathCleanup = deps.claimPathCleanup ?? claimRuntimePathCleanup;
   const releasePathCleanup = deps.releasePathCleanup ?? releaseRuntimePathCleanup;
+  const persistSessionRoute = deps.persistSessionRoute ?? writeSessionRoute;
+  const discardSessionRoute = deps.discardSessionRoute ?? removeSessionRoute;
   const signalTarget = deps.signalTarget ?? process;
   const processLike = deps.processLike ?? process;
   const drain = deps.drain ?? drainHttpServer;
@@ -52,6 +57,19 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
     runtimeBuildIdentity: RUNTIME_BUILD_IDENTITY,
     runtimeConfigurationIdentity: runtimeConfigurationIdentity(parsed.provider, env),
     runtimeOwnerToken: parsed.owner_token,
+    onSessionOwned: async (receipt) => {
+      try {
+        await persistSessionRoute(receipt.session_id, {
+          provider: parsed.provider,
+          socket_path: parsed.socket_path,
+        }, { env });
+      } catch (cause) {
+        throw createRoutePersistenceError(cause);
+      }
+    },
+    onSessionReleased: async (sessionId) => {
+      await discardSessionRoute(sessionId, { env });
+    },
     ...leaseOptions(env),
   });
 

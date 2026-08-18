@@ -482,9 +482,13 @@ function interactiveNodeMatchesRecord(node, record) {
       expectedTypes.includes(candidate.action_type) &&
       sameTarget(node.target, candidate.target);
   }
-  return ["submit_get_form", "click_button"].includes(node.kind) &&
-    record.operation === "run_action" &&
+  if (!["submit_get_form", "click_button"].includes(node.kind)) return false;
+  const expectedButtonKind = node.kind === "click_button"
+    ? "plain_button"
+    : "native_get_form_submitter";
+  return record.operation === "run_action" &&
     candidate?.kind === "interactive_click" &&
+    candidate.button_kind === expectedButtonKind &&
     sameTarget(node.target, candidate.target);
 }
 
@@ -495,6 +499,7 @@ function isPlainRepeat(repeat) {
 function coveredByRepeatClick(record, windows) {
   return record.operation === "run_action" &&
     record.candidate?.kind === "interactive_click" &&
+    record.candidate.button_kind === "plain_button" &&
     windows.some((window) => (
       record.sequence > window.after &&
       record.sequence < window.before &&

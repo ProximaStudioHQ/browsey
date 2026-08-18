@@ -18,6 +18,74 @@ const TARGET_A = process.env.BROWSEY_LOCAL_E2E_URL_A || "https://example.com/";
 const TARGET_B = process.env.BROWSEY_LOCAL_E2E_URL_B || "https://www.iana.org/help/example-domains";
 
 test(
+  "local page maps expose compact structure, semantic drill-down, and active-dialog priority",
+  { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
+  async () => {
+    const fixture = await startPageMapFixture();
+    const browsey = createBrowsey({ adapter: createLocalAdapter() });
+    let sessionId = null;
+    try {
+      const started = await browsey.start_session({ url: fixture.url });
+      assert.equal(started.ok, true, JSON.stringify(started.error ?? started.label));
+      sessionId = started.session_id;
+
+      const structure = await browsey.page_map({
+        session_id: sessionId,
+        detail: "structure",
+      });
+      assert.equal(structure.ok, true, JSON.stringify(structure.error ?? structure.label));
+      assert.equal(
+        structure.page_map.structure.some((entry) =>
+          entry.role === "dialog" && entry.name === "Confirm booking"),
+        true,
+      );
+
+      const scoped = await browsey.page_map({
+        session_id: sessionId,
+        within: {
+          role: "dialog",
+          name: "Confirm booking",
+          exact: true,
+          occurrence: 1,
+        },
+      });
+      assert.equal(scoped.ok, true, JSON.stringify(scoped.error ?? scoped.label));
+      assert.equal(scoped.page_map.scope.selected, true);
+      assert.deepEqual(
+        scoped.page_map.elements.map((element) => element.label),
+        ["Confirm", "Switch mode"],
+      );
+
+      const bounded = await browsey.page_map({ session_id: sessionId, max_elements: 1 });
+      assert.deepEqual(bounded.page_map.active_surface, {
+        role: "dialog",
+        name: "Confirm booking",
+      });
+      assert.equal(bounded.page_map.elements[0].label, "Confirm");
+
+      const switched = await browsey.run_action({
+        session_id: sessionId,
+        action: {
+          type: "click",
+          target: { role: "button", name: "Switch mode", exact: true },
+        },
+        postcondition: { kind: "text_visible", text: "ARIA confirm" },
+      });
+      assert.equal(switched.ok, true, JSON.stringify(switched.error ?? switched.label));
+      const ariaModal = await browsey.page_map({ session_id: sessionId, max_elements: 1 });
+      assert.deepEqual(ariaModal.page_map.active_surface, {
+        role: "dialog",
+        name: "Confirm booking",
+      });
+      assert.equal(ariaModal.page_map.elements[0].label, "ARIA confirm");
+    } finally {
+      if (sessionId) await browsey.stop_session({ session_id: sessionId });
+      await fixture.close();
+    }
+  },
+);
+
+test(
   "local Agent Browser daemon reaps its exact session when the SDK owner disappears",
   { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
   async () => {
@@ -488,6 +556,38 @@ async function startBatchFixture() {
   const html = `<!doctype html><html><body><h1>Batch fixture</h1>${
     ["one", "two", "three"].map(item).join("")
   }</body></html>`;
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(html);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startPageMapFixture() {
+  const html = "<!doctype html><html><body><main><h1>Book a tee time</h1>" +
+    '<section role="region" aria-label="Morning tee times"><button>08:10</button></section>' +
+    '<dialog aria-label="Confirm booking"><button>Confirm</button><button id="switch-mode">Switch mode</button></dialog>' +
+    '<div role="dialog" aria-label="Confirm booking"><button>Nonmodal action</button></div>' +
+    "<script>" +
+    "const nativeDialog=document.querySelector('dialog');nativeDialog.showModal();" +
+    "document.getElementById('switch-mode').addEventListener('click',()=>{" +
+    "nativeDialog.close();nativeDialog.remove();" +
+    "const ariaDialog=document.querySelector('[role=dialog]');" +
+    "ariaDialog.setAttribute('aria-modal','true');" +
+    "ariaDialog.querySelector('button').textContent='ARIA confirm';" +
+    "});" +
+    "</script></main></body></html>";
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(html);

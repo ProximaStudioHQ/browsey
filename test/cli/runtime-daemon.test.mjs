@@ -88,6 +88,12 @@ test("runtime daemon owns one private socket and converges signals on bounded dr
       env,
       signalTarget: signals,
       processLike,
+      persistSessionRoute: async (sessionId, route, options) => {
+        calls.push({ persistSessionRoute: { sessionId, route, options } });
+      },
+      discardSessionRoute: async (sessionId, options) => {
+        calls.push({ discardSessionRoute: { sessionId, options } });
+      },
       createClient: () => ({ capabilities() {}, stop_session() {} }),
       createServer: (options) => {
         calls.push({ create: options });
@@ -124,6 +130,17 @@ test("runtime daemon owns one private socket and converges signals on bounded dr
       pidPath: paths.pid_path,
       pid: 456,
       ownerToken: OWNER_TOKEN,
+    });
+    await calls[0].create.onSessionOwned({ session_id: "bsn_daemon_owned" });
+    await calls[0].create.onSessionReleased("bsn_daemon_owned");
+    assert.deepEqual(calls.find((call) => call.persistSessionRoute).persistSessionRoute, {
+      sessionId: "bsn_daemon_owned",
+      route: { provider: "local", socket_path: paths.socket_path },
+      options: { env },
+    });
+    assert.deepEqual(calls.find((call) => call.discardSessionRoute).discardSessionRoute, {
+      sessionId: "bsn_daemon_owned",
+      options: { env },
     });
 
     signals.emit("SIGTERM");

@@ -35,6 +35,7 @@ function clientFixture(options = {}) {
     detailsVisible: false,
     clicks: 0,
     dispatch: false,
+    transientDisabledInspections: 0,
   };
   const pageMap = () => ({
     source: "agent-browser",
@@ -87,6 +88,9 @@ function clientFixture(options = {}) {
           state.detailsVisible = true;
           if (state.clicks >= (options.clicksUntilGone ?? 2)) {
             state.buttonPresent = false;
+          } else {
+            state.transientDisabledInspections =
+              options.transientDisabledInspectionsAfterProgress ?? 0;
           }
         }
       }
@@ -125,6 +129,10 @@ function clientFixture(options = {}) {
       }
       if (input.operation === "inspect_click_button") {
         if (options.clickInspection) return options.clickInspection;
+        if (state.transientDisabledInspections > 0) {
+          state.transientDisabledInspections -= 1;
+          return { ok: false, label: "target_not_actionable" };
+        }
         return state.buttonPresent
           ? { ok: true, label: null, resolution: "actionable" }
           : { ok: true, label: null, resolution: "gone" };
@@ -196,6 +204,39 @@ test("every repeat iteration re-resolves the target and marks dispatch before th
     "mark_dispatch",
     "inspect_click_button",
   ]);
+});
+
+test("a proved repeat briefly waits for the exact target to become actionable again", async () => {
+  const client = clientFixture({ transientDisabledInspectionsAfterProgress: 3 });
+  const result = await replayRecipe({
+    client,
+    recipe: recipeV5(),
+    inputs: {},
+    context: fakeClock(),
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.failure));
+  assert.equal(client.state.clicks, 2);
+  assert.equal(
+    client.guardOps.filter((operation) => operation === "inspect_click_button").length,
+    6,
+  );
+});
+
+test("repeat readiness stays bounded and fails closed when the target never re-enables", async () => {
+  const client = clientFixture({ transientDisabledInspectionsAfterProgress: Infinity });
+  const result = await replayRecipe({
+    client,
+    recipe: recipeV5(),
+    inputs: {},
+    context: fakeClock(),
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.output, null);
+  assert.equal(result.failure.label, "target_not_actionable");
+  assert.equal(client.state.clicks, 1);
+  assert.equal(client.guardOps.includes("mark_dispatch"), true);
 });
 
 test("Recipe v5 one-click requires the click and proves the observable result", async () => {

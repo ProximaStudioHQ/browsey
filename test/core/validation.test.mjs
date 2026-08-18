@@ -322,3 +322,48 @@ test("validates and clamps page_map input", () => {
   assert.equal(result.ok, false);
   assert.equal(result.receipt.label, LABEL.VALIDATION_FAILED);
 });
+
+test("validates progressive page_map structure and semantic drill-down inputs", () => {
+  const structure = validatePageMapInput({
+    session_id: "bsn_123",
+    detail: "structure",
+    max_structure: 999,
+  });
+  assert.equal(structure.ok, true);
+  assert.equal(structure.input.detail, "structure");
+  assert.equal(structure.input.max_structure, 200);
+
+  const scoped = validatePageMapInput({
+    session_id: "bsn_123",
+    within: {
+      role: "region",
+      name: "Available tee times",
+      exact: true,
+      occurrence: 2,
+    },
+  });
+  assert.equal(scoped.ok, true);
+  assert.deepEqual(scoped.input.within, {
+    role: "region",
+    name: "Available tee times",
+    exact: true,
+    occurrence: 2,
+  });
+
+  for (const input of [
+    { session_id: "bsn_123", detail: "everything" },
+    { session_id: "bsn_123", within: { role: "button", name: "Save" } },
+    { session_id: "bsn_123", within: { role: "region", selector: "#secret" } },
+    { session_id: "bsn_123", within: { role: "region", occurrence: 0 } },
+  ]) {
+    const rejected = validatePageMapInput(input);
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.receipt.label, LABEL.VALIDATION_FAILED);
+  }
+
+  const highOccurrence = validatePageMapInput({
+    session_id: "bsn_123",
+    within: { role: "region", occurrence: 200 },
+  });
+  assert.equal(highOccurrence.ok, true);
+});

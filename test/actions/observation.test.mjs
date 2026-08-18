@@ -5,7 +5,6 @@ import {
   createSafeTargetFacts,
   evaluateCallerProof,
   evaluateIntrinsicProof,
-  findNormalizedRawTextMatch,
   parseBooleanProbe,
   validatePrivateActionObservation,
 } from "../../src/actions/observation.mjs";
@@ -389,51 +388,6 @@ test("caller URL and text proofs preserve matching semantics only when attested"
     ).state,
     "unobservable",
   );
-});
-
-test("maps normalized case and whitespace matches back to literal raw text", () => {
-  assert.equal(
-    findNormalizedRawTextMatch(
-      "Action fixture\n  SAVED \n\t now\nReady",
-      "saved   now",
-    ),
-    "SAVED \n\t now",
-  );
-});
-
-test("keeps quotes, shell metacharacters, and line separators literal", () => {
-  const literal = "'\"$()`\\\n\u2028\u2029Next";
-  assert.equal(
-    findNormalizedRawTextMatch(`prefix ${literal} suffix`, "'\"$()`\\ next"),
-    literal,
-  );
-});
-
-test("returns null when normalized text does not match", () => {
-  for (const [value, expected] of [
-    ["Action fixture\nReady", "Saved"],
-    ["Saved", ""],
-    ["Saved", " \n\t "],
-    [" \n\t ", "saved"],
-    [null, "saved"],
-    ["Saved", null],
-  ]) {
-    assert.equal(findNormalizedRawTextMatch(value, expected), null);
-  }
-});
-
-test("excludes leading and trailing whitespace outside the normalized match", () => {
-  assert.equal(
-    findNormalizedRawTextMatch(" \n\t Saved now \u2028 ", "  saved now  "),
-    "Saved now",
-  );
-});
-
-test("maps every expanded lowercase code unit to its raw Unicode character", () => {
-  assert.equal(findNormalizedRawTextMatch("😀 İSTANBUL", "i̇stanbul"), "İSTANBUL");
-  assert.equal(findNormalizedRawTextMatch("😀 İSTANBUL", "i"), "İ");
-  assert.equal(findNormalizedRawTextMatch("😀 İSTANBUL", "̇"), "İ");
-  assert.equal(findNormalizedRawTextMatch("ΟΣ", "ος"), "ΟΣ");
 });
 
 test("text proof can match attested form values but never returns them", () => {

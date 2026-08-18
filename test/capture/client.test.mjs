@@ -4,6 +4,7 @@ import test from "node:test";
 import { BrowseyClient } from "../../src/browsey.mjs";
 import { getStartRuntimeContext } from "../../src/core/provider-context.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
+import { PROTOCOL_GUARD_CONTROL } from "../../src/providers/local/protocol-guard.mjs";
 
 const CAPTURE_ID = "bcp_0123456789abcdef";
 
@@ -127,6 +128,52 @@ function captureStore(overrides = {}) {
   };
 }
 
+function actionCaptureAdapter(buttonKind) {
+  const provider = adapter();
+  let clicked = false;
+  provider.observe_action_state = async () => ({
+    ok: true,
+    state: {
+      url: "https://example.test/",
+      url_observed: true,
+      text: clicked ? "Saved" : "Ready",
+      text_observed: true,
+      text_truncated: false,
+      content: [{ role: "status", text: clicked ? "Saved" : "Ready", visible: true }],
+      content_complete: true,
+      elements: [{
+        ref: "e1",
+        role: "button",
+        label: "Save",
+        text: "Save",
+        value: null,
+        visible: true,
+        enabled: true,
+        checked: null,
+        observed: { visible: true, enabled: true, checked: false, value: false },
+      }],
+      enumeration_complete: true,
+    },
+  });
+  provider.run_command = async (input, context) => {
+    provider.calls.push({ operation: "run_command", input, context });
+    if (input.command[0] === "click") clicked = true;
+    const stdout = input.command[0] === "is" ? "true\n" : "";
+    return createReceipt({
+      ok: true,
+      operation: "run_command",
+      provider: "fake",
+      session_id: input.session_id,
+      output: { stdout },
+    }, context);
+  };
+  provider[PROTOCOL_GUARD_CONTROL] = async (input) => {
+    provider.calls.push({ operation: input.operation, input });
+    return { ok: true, label: null, button_kind: buttonKind };
+  };
+  return provider;
+}
+
 test("capture context reserves before dispatch, persists after dispatch, and never reaches the provider", async () => {
   const provider = adapter();
   const store = captureStore();
@@ -153,6 +200,39 @@ test("capture context reserves before dispatch, persists after dispatch, and nev
   assert.equal(Object.hasOwn(provider.calls[0].context, "capture_id"), false);
   assert.equal(store.calls[1][3].operation, "start_session");
   assert.equal(store.calls[1][3].candidate.url, "https://example.test/");
+});
+
+test("captured button actions record fixed pre-dispatch button metadata", async () => {
+  const provider = actionCaptureAdapter("plain_button");
+  const store = captureStore();
+  const client = new BrowseyClient(provider, { captureStore: store });
+  const context = {
+    capture_id: CAPTURE_ID,
+    trace: false,
+    idFactory: () => "fixed-identifier",
+  };
+  const started = await client.start_session({ url: "https://example.test/" }, context);
+  const sessionId = started.session_id;
+
+  const receipt = await client.run_action({
+    session_id: sessionId,
+    action: { type: "click", target: { role: "button", name: "Save" } },
+    postcondition: { kind: "text_visible", text: "Saved" },
+  }, context);
+
+  assert.equal(receipt.ok, true, JSON.stringify(receipt.error));
+  const actionRecord = store.calls
+    .filter(([operation]) => operation === "complete")
+    .at(-1)[3];
+  assert.equal(actionRecord.candidate.kind, "interactive_click");
+  assert.equal(actionRecord.candidate.button_kind, "plain_button");
+  const metadataIndex = provider.calls.findIndex(
+    ({ operation }) => operation === "inspect_button_metadata",
+  );
+  const clickIndex = provider.calls.findIndex(
+    ({ operation, input }) => operation === "run_command" && input.command[0] === "click",
+  );
+  assert.ok(metadataIndex >= 0 && metadataIndex < clickIndex);
 });
 
 test("capture reservation failure prevents provider dispatch", async () => {

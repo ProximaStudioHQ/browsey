@@ -11,6 +11,7 @@ import {
   createStopRuntimeContext,
 } from "../../../src/core/provider-context.mjs";
 import { STATUS } from "../../../src/core/statuses.mjs";
+import { ACTIVE_SURFACE_SNAPSHOT_COMMAND } from "../../../src/providers/agent-browser-commands.mjs";
 import { createFirecrawlAdapter } from "../../../src/providers/firecrawl/adapter.mjs";
 import { createFirecrawlClient } from "../../../src/providers/firecrawl/client.mjs";
 import { FirecrawlProviderError } from "../../../src/providers/firecrawl/errors.mjs";
@@ -1084,7 +1085,7 @@ test("run_command evaluates URL postconditions against fresh browser state", asy
   assert.equal(fetch.calls.length, 5);
   assert.equal(
     JSON.parse(fetch.calls[2].init.body).code,
-    "agent-browser --json snapshot --urls -d 5",
+    "agent-browser --json snapshot --urls",
   );
   assert.equal(passed.ok, true);
   assert.equal(failed.ok, false);
@@ -1500,7 +1501,7 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
     "https://api.firecrawl.test/v2/browser/fc_raw_session/execute",
   );
   assert.deepEqual(JSON.parse(fetch.calls[1].init.body), {
-    code: "agent-browser --json snapshot --urls -d 5",
+    code: "agent-browser --json snapshot --urls",
     language: "bash",
     timeout: 120,
   });
@@ -1549,6 +1550,72 @@ test("page_map executes agent-browser snapshot and returns a capped provider-neu
   });
   assert.doesNotMatch(JSON.stringify(receipt), /secret123/);
   assertNoProviderSecrets(receipt);
+});
+
+test("page_map prioritizes only a dialog proved by the fixed modal probe", async () => {
+  const fullPayload = {
+    success: true,
+    data: {
+      origin: "https://example.com/booking",
+      snapshot: [
+        '- main "Booking"',
+        '  - button "Background action" [ref=e1]',
+        '- dialog "Confirm booking" [ref=e2]',
+        '  - button "Confirm" [ref=e3]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "button", name: "Background action", visible: true },
+        e2: { role: "dialog", name: "Confirm booking", visible: true },
+        e3: { role: "button", name: "Confirm", visible: true },
+      },
+    },
+  };
+  const activePayload = {
+    success: true,
+    data: {
+      snapshot: [
+        '- dialog "Confirm booking" [ref=e2]',
+        '  - button "Confirm" [ref=e3]',
+      ].join("\n"),
+      refs: fullPayload.data.refs,
+    },
+  };
+  const executeResponse = (payload) => createJsonResponse(200, {
+    stdout: JSON.stringify(payload),
+    stderr: "",
+    exitCode: 0,
+    killed: false,
+  });
+  const fetch = createFetch([
+    createJsonResponse(200, {
+      id: "fc_raw_session",
+      cdpUrl: "wss://cdp.firecrawl.test/raw",
+      liveViewUrl: "https://live.firecrawl.test/view",
+    }),
+    executeResponse(fullPayload),
+    executeResponse(activePayload),
+  ]);
+  const adapter = createFirecrawlAdapter({
+    apiKey: API_KEY,
+    fetch,
+    baseUrl: "https://api.firecrawl.test",
+  });
+  const started = await adapter.start_session({}, { idFactory: ids() });
+  const receipt = await adapter.page_map({
+    session_id: started.session_id,
+    max_elements: 1,
+  });
+
+  assert.equal(fetch.calls.length, 3);
+  assert.equal(
+    JSON.parse(fetch.calls[2].init.body).code,
+    ACTIVE_SURFACE_SNAPSHOT_COMMAND,
+  );
+  assert.deepEqual(receipt.page_map.active_surface, {
+    role: "dialog",
+    name: "Confirm booking",
+  });
+  assert.equal(receipt.page_map.elements[0].label, "Confirm");
 });
 
 test("observe_action_state returns state only from an unbounded full snapshot", async () => {

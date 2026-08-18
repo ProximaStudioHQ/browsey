@@ -12,11 +12,18 @@
 // `redact(value) -> value` string redactor. It defaults to identity.
 
 import { renderedTextNormalizedExpression } from "../core/rendered-text.mjs";
+import {
+  PAGE_MAP_DRILLABLE_ROLES,
+  PAGE_MAP_STRUCTURE_ROLES,
+} from "../core/page-map.mjs";
 
 // Full accessibility snapshot: `-i` drops ordinary rendered text (paragraphs,
-// KPI values, summaries). Browsey parses this into separate bounded content and
-// actionable-element collections, excluding value-bearing control subtrees.
-export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls -d 5";
+// KPI values, summaries). Browsey bounds the normalized public result instead
+// of depth-capping the source; a depth-limited source cannot truthfully prove
+// structure completeness or semantic-scope absence.
+export const PAGE_MAP_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls";
+export const ACTIVE_SURFACE_SNAPSHOT_COMMAND =
+  "agent-browser --json snapshot --urls -s ':modal, [role=\"dialog\"][aria-modal=\"true\"], [role=\"alertdialog\"][aria-modal=\"true\"]'";
 // Action resolution must enumerate the whole accessibility tree. The result is
 // still capped in memory and explicitly marked incomplete when that cap is hit.
 export const ACTION_OBSERVATION_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls";
@@ -28,7 +35,7 @@ export const SCREENSHOT_COMMAND =
     "trap cleanup EXIT HUP INT TERM",
     'agent-browser screenshot "$tmp" >/dev/null',
     "status=$?",
-    'if [ "$status" -eq 0 ]; then base64 "$tmp"; status=$?; fi',
+    'if [ "$status" -eq 0 ]; then base64 < "$tmp"; status=$?; fi',
     'exit "$status"',
   ].join("; ");
 export const PAGE_MAP_SOURCE = "agent-browser-snapshot";
@@ -137,7 +144,7 @@ function buildScreenshotCommand(options) {
     "trap cleanup EXIT HUP INT TERM",
     `${args.join(" ")} >/dev/null`,
     "status=$?",
-    'if [ "$status" -eq 0 ]; then base64 "$tmp"; status=$?; fi',
+    'if [ "$status" -eq 0 ]; then base64 < "$tmp"; status=$?; fi',
     'exit "$status"',
   ].join("; ");
 }
@@ -219,7 +226,14 @@ export function summarizePageMapExecuteOutput(output, redact = identity) {
   };
 }
 
-export function normalizePageMap(raw, output, session, options, redact = identity) {
+export function normalizePageMap(
+  raw,
+  output,
+  session,
+  options,
+  redact = identity,
+  activeRaw = null,
+) {
   const extracted = extractAgentBrowserSnapshotPayload(raw, output);
   if (!extracted.ok) {
     return { ok: false, message: "Agent Browser snapshot output was not valid JSON." };
@@ -234,14 +248,37 @@ export function normalizePageMap(raw, output, session, options, redact = identit
   const refs = isPlainObject(data?.refs) ? data.refs : {};
   const snapshot = typeof data?.snapshot === "string" ? data.snapshot : "";
   const actionMode = options.mode === "action";
-  const snapshotEntries = extractSnapshotEntries(snapshot);
-  const allContent = extractSnapshotContent(snapshot, {
+  const url = firstString(data?.origin, data?.url, session.current_url);
+  const sourceTruncated = snapshotEnumerationTruncated(payload, data);
+  const selected = selectSnapshotScope(snapshot, options.within);
+  const activeSnapshot = activeRaw
+    ? snapshotText(activeRaw.raw ?? activeRaw, activeRaw.output ?? activeRaw)
+    : "";
+  const active = prioritizeActiveSurface(selected.snapshot, refs, activeSnapshot);
+
+  if (!actionMode && options.detail === "structure") {
+    return normalizePageMapStructure({
+      snapshot: selected.snapshot,
+      active,
+      selected,
+      refs,
+      url,
+      options,
+      sourceTruncated,
+      redact,
+    });
+  }
+
+  const observationSnapshot = active.snapshot;
+  const snapshotEntries = extractSnapshotEntries(observationSnapshot);
+  const allContent = extractSnapshotContent(observationSnapshot, {
     deduplicate: !actionMode,
   });
-  const elementRefs = orderedElementRefs(refs, snapshotEntries).filter(
+  const elementRefs = orderedElementRefs(refs, snapshotEntries, {
+    includeUnlisted: actionMode || !options.within,
+  }).filter(
     actionMode ? () => true : isInteractivePageMapEntry,
   );
-  const url = firstString(data?.origin, data?.url, session.current_url);
   const elements = elementRefs
     .slice(0, options.max_elements)
     .map((entry) => normalizePageMapElement(entry, options, redact))
@@ -266,7 +303,6 @@ export function normalizePageMap(raw, output, session, options, redact = identit
   const boundedText = redactedText.slice(0, PAGE_MAP_TEXT_MAX_CHARS);
   const contentTruncated = allContent.length > content.length;
   const textTruncated = redactedText.length > boundedText.length;
-  const sourceTruncated = snapshotEnumerationTruncated(payload, data);
 
   if (actionMode) {
     return {
@@ -289,7 +325,9 @@ export function normalizePageMap(raw, output, session, options, redact = identit
     ok: true,
     page_map: {
       source: PAGE_MAP_SOURCE,
-      scope: options.scope,
+      scope: selected.scope
+        ? redactPageMapScope(selected.scope, redact)
+        : options.scope,
       url: url ? redact(url) : null,
       text: boundedText || null,
       text_truncated: textTruncated,
@@ -303,6 +341,9 @@ export function normalizePageMap(raw, output, session, options, redact = identit
       raw_element_count: elementRefs.length,
       max_elements: options.max_elements,
       truncated: elementRefs.length > elements.length,
+      ...(active.active_surface
+        ? { active_surface: redactActiveSurface(active.active_surface, redact) }
+        : {}),
     },
   };
 }
@@ -316,6 +357,231 @@ export function snapshotText(raw, output) {
   return firstString(data?.snapshot, data?.text, output?.stdout) ?? "";
 }
 
+export function snapshotHasDialog(raw, output) {
+  return parseSnapshotNodes(snapshotText(raw, output)).some((node) =>
+    node.role === "dialog" || node.role === "alertdialog");
+}
+
+function selectSnapshotScope(snapshot, within) {
+  if (!within) return { snapshot, scope: null };
+
+  const nodes = parseSnapshotNodes(snapshot);
+  const matches = nodes.filter((node) => {
+    if (node.role !== within.role) return false;
+    if (within.name === null) return true;
+    const actual = normalizeSemanticText(node.name);
+    const expected = normalizeSemanticText(within.name);
+    return within.exact ? actual === expected : actual.includes(expected);
+  });
+  const match = matches[within.occurrence - 1] ?? null;
+
+  return {
+    snapshot: match ? snapshotLines(snapshot).slice(match.line, match.end_line).join("\n") : "",
+    scope: {
+      kind: "semantic_subtree",
+      requested: { ...within },
+      match_count: matches.length,
+      selected: match !== null,
+      ...(match
+        ? {
+            matched: {
+              role: match.role,
+              name: match.name,
+              occurrence: within.occurrence,
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+function prioritizeActiveSurface(snapshot, refs, activeSnapshot) {
+  const nodes = parseSnapshotNodes(snapshot);
+  const modalNodes = parseSnapshotNodes(activeSnapshot).filter((node) =>
+    ["alertdialog", "dialog"].includes(node.role));
+  const visibleDialogs = nodes.filter((node) =>
+    ["alertdialog", "dialog"].includes(node.role) && nodeIsVisible(node, refs));
+  const exactMatches = visibleDialogs.filter((node) =>
+    node.ref && modalNodes.some((modal) => modal.ref === node.ref));
+  const exactKeys = new Set(exactMatches.map(semanticNodeKey));
+  const sourceByKey = groupSemanticNodes(visibleDialogs);
+  const modalByKey = groupSemanticNodes(modalNodes);
+  const fallbackMatches = [];
+  for (const [key, matchingModalNodes] of modalByKey) {
+    if (exactKeys.has(key)) continue;
+    const matchingSourceNodes = sourceByKey.get(key) ?? [];
+    if (matchingSourceNodes.length !== 1 || matchingModalNodes.length !== 1) continue;
+    const sourceNode = matchingSourceNodes[0];
+    const modalNode = matchingModalNodes[0];
+    // Refs are authoritative when both observations provide them. A mismatch
+    // must not fall back to a coincidentally identical accessible name.
+    if (sourceNode.ref && modalNode.ref && sourceNode.ref !== modalNode.ref) continue;
+    fallbackMatches.push(sourceNode);
+  }
+  const candidates = [...exactMatches, ...fallbackMatches];
+  const selected = candidates.sort((left, right) =>
+    right.depth - left.depth || right.line - left.line)[0] ?? null;
+  if (!selected) {
+    return { snapshot, active_surface: null, range: null };
+  }
+
+  const lines = snapshotLines(snapshot);
+  const activeLines = lines.slice(selected.line, selected.end_line);
+  const backgroundLines = [
+    ...lines.slice(0, selected.line),
+    ...lines.slice(selected.end_line),
+  ];
+  return {
+    snapshot: [...activeLines, ...backgroundLines].join("\n"),
+    active_surface: { role: selected.role, name: selected.name },
+    range: { start: selected.line, end: selected.end_line },
+  };
+}
+
+function semanticNodeKey(node) {
+  return `${node.role}\u0000${normalizeSemanticText(node.name)}`;
+}
+
+function groupSemanticNodes(nodes) {
+  const grouped = new Map();
+  for (const node of nodes) {
+    const key = semanticNodeKey(node);
+    const group = grouped.get(key) ?? [];
+    group.push(node);
+    grouped.set(key, group);
+  }
+  return grouped;
+}
+
+function normalizePageMapStructure({
+  snapshot,
+  active,
+  selected,
+  refs,
+  url,
+  options,
+  sourceTruncated,
+  redact,
+}) {
+  const nodes = parseSnapshotNodes(snapshot);
+  const roleOccurrences = new Map();
+  const namedOccurrences = new Map();
+  const entries = nodes
+    .filter((node) =>
+      PAGE_MAP_STRUCTURE_ROLES.includes(node.role) && nodeIsVisible(node, refs))
+    .map((node) => {
+      const roleOccurrence = (roleOccurrences.get(node.role) ?? 0) + 1;
+      roleOccurrences.set(node.role, roleOccurrence);
+      const namedKey = `${node.role}\u0000${normalizeSemanticText(node.name)}`;
+      const namedOccurrence = (namedOccurrences.get(namedKey) ?? 0) + 1;
+      namedOccurrences.set(namedKey, namedOccurrence);
+      // A named drill filters by role + name, so its occurrence is within that
+      // identity. An unnamed drill filters by role alone, so it must use the
+      // role-wide occurrence to select the same node.
+      const occurrence = node.name ? namedOccurrence : roleOccurrence;
+      return {
+        role: node.role,
+        ...(node.name ? { name: redact(node.name) } : {}),
+        occurrence,
+        drillable: PAGE_MAP_DRILLABLE_ROLES.includes(node.role),
+        ...(node.level === null ? {} : { level: node.level }),
+        active: active.range !== null &&
+          node.line >= active.range.start && node.line < active.range.end,
+      };
+    });
+  const prioritized = [
+    ...entries.filter((entry) => entry.active),
+    ...entries.filter((entry) => !entry.active),
+  ];
+  const maxStructure = options.max_structure ?? 60;
+  const structure = prioritized.slice(0, maxStructure).map(({ active: _active, ...entry }) => entry);
+  const truncated = entries.length > structure.length;
+
+  return {
+    ok: true,
+    page_map: {
+      source: PAGE_MAP_SOURCE,
+      detail: "structure",
+      scope: selected.scope
+        ? redactPageMapScope(selected.scope, redact)
+        : options.scope,
+      url: url ? redact(url) : null,
+      structure,
+      structure_count: entries.length,
+      max_structure: maxStructure,
+      truncated,
+      complete: !truncated && !sourceTruncated,
+      ...(active.active_surface
+        ? { active_surface: redactActiveSurface(active.active_surface, redact) }
+        : {}),
+    },
+  };
+}
+
+function parseSnapshotNodes(snapshot) {
+  const nodes = [];
+  const stack = [];
+  const lines = snapshotLines(snapshot);
+
+  for (let line = 0; line < lines.length; line += 1) {
+    const match = lines[line].match(/^(\s*)-\s*([^\s"]+)/);
+    if (!match) continue;
+    const indent = match[1].length;
+    while (stack.length > 0 && stack.at(-1).indent >= indent) {
+      stack.pop().end_line = line;
+    }
+    const node = {
+      line,
+      end_line: lines.length,
+      indent,
+      depth: stack.length,
+      role: match[2].toLowerCase(),
+      name: extractQuotedSnapshotLabel(lines[line]),
+      ref: lines[line].match(/\bref=([^,\]\s]+)/)?.[1] ?? null,
+      level: Number.isInteger(Number(lines[line].match(/\blevel=(\d+)/)?.[1]))
+        ? Number(lines[line].match(/\blevel=(\d+)/)?.[1])
+        : null,
+    };
+    nodes.push(node);
+    stack.push(node);
+  }
+
+  while (stack.length > 0) stack.pop().end_line = lines.length;
+  return nodes;
+}
+
+function snapshotLines(snapshot) {
+  return snapshot === "" ? [] : snapshot.split(/\r?\n/);
+}
+
+function nodeIsVisible(node, refs) {
+  if (!node.ref) return true;
+  return isVisiblePageMapEntry(isPlainObject(refs[node.ref]) ? refs[node.ref] : {});
+}
+
+function normalizeSemanticText(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().toLowerCase() : "";
+}
+
+function redactActiveSurface(surface, redact) {
+  return {
+    role: surface.role,
+    ...(surface.name ? { name: redact(surface.name) } : {}),
+  };
+}
+
+function redactPageMapScope(scope, redact) {
+  const redactTarget = (target) => ({
+    ...target,
+    ...(typeof target?.name === "string" ? { name: redact(target.name) } : {}),
+  });
+  return {
+    ...scope,
+    requested: redactTarget(scope.requested),
+    ...(scope.matched ? { matched: redactTarget(scope.matched) } : {}),
+  };
+}
+
 function isInteractivePageMapEntry(entry) {
   return isInteractiveEntry(entry) && isVisiblePageMapEntry(entry.raw);
 }
@@ -326,8 +592,13 @@ function isInteractiveEntry(entry) {
 }
 
 function isVisiblePageMapEntry(raw) {
-  const hidden = firstBoolean(raw.hidden, raw.isHidden, raw.ariaHidden, raw["aria-hidden"]);
-  if (hidden === true) return false;
+  if ([
+    raw.hidden,
+    raw.isHidden,
+    raw.ariaHidden,
+    raw["aria-hidden"],
+    raw.inert,
+  ].some((value) => value === true)) return false;
 
   const visible = firstBoolean(raw.visible, raw.isVisible);
   return visible ?? true;
@@ -450,7 +721,7 @@ function extractQuotedSnapshotLabel(line) {
   }
 }
 
-function orderedElementRefs(refs, snapshotEntries) {
+function orderedElementRefs(refs, snapshotEntries, { includeUnlisted = true } = {}) {
   const ordered = [];
   const seen = new Set();
 
@@ -459,9 +730,11 @@ function orderedElementRefs(refs, snapshotEntries) {
     seen.add(entry.ref);
   }
 
-  for (const [ref, raw] of Object.entries(refs)) {
-    if (seen.has(ref)) continue;
-    ordered.push({ ref, raw: isPlainObject(raw) ? raw : {} });
+  if (includeUnlisted) {
+    for (const [ref, raw] of Object.entries(refs)) {
+      if (seen.has(ref)) continue;
+      ordered.push({ ref, raw: isPlainObject(raw) ? raw : {} });
+    }
   }
 
   return ordered;

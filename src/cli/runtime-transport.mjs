@@ -123,8 +123,14 @@ export function requestRuntime({
     const finishError = (error) => {
       if (settled) return;
       settled = true;
+      options.signal?.removeEventListener("abort", abort);
       request.destroy();
       reject(error);
+    };
+    const abort = () => {
+      const error = new Error("Browsey runtime request was aborted.");
+      error.code = "ABORT_ERR";
+      finishError(error);
     };
 
     request.setTimeout(timeoutMs, () => {
@@ -133,6 +139,8 @@ export function requestRuntime({
       finishError(error);
     });
     request.on("error", finishError);
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) abort();
     request.on("response", (response) => {
       response.on("data", (chunk) => {
         size += chunk.length;
@@ -146,6 +154,7 @@ export function requestRuntime({
       response.on("end", () => {
         if (settled) return;
         settled = true;
+        options.signal?.removeEventListener("abort", abort);
         let parsed;
         try {
           parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -164,8 +173,10 @@ export function requestRuntime({
         resolve(parsed);
       });
     });
-    if (payload) request.write(payload);
-    request.end();
+    if (!settled) {
+      if (payload) request.write(payload);
+      request.end();
+    }
   });
 }
 
@@ -185,8 +196,21 @@ export async function writeSessionRoute(sessionId, route, options = {}) {
     socket_path: route.socket_path,
     created_at: new Date().toISOString(),
   }, env);
-  await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
-  await rename(temporary, destination);
+  try {
+    await writeFile(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    await rename(temporary, destination);
+  } finally {
+    await safeUnlink(temporary);
+  }
+}
+
+export function createRoutePersistenceError(cause) {
+  const causeCode = normalizedPersistenceCauseCode(cause?.code);
+  const error = new Error("Browsey could not persist its private session-routing record.");
+  error.code = "route_persistence_failed";
+  error.cause_code = causeCode;
+  error.public_message = persistenceCauseMessage(causeCode);
+  return error;
 }
 
 export async function readSessionRoute(sessionId, options = {}) {
@@ -291,6 +315,26 @@ export async function removeSessionRoute(sessionId, options = {}) {
   assertSessionId(sessionId);
   const sessionPath = path.join(baseRunDirectory(options.env ?? process.env), "sessions", `${sessionId}.json`);
   await safeUnlink(sessionPath);
+}
+
+function normalizedPersistenceCauseCode(value) {
+  const code = typeof value === "string" ? value.toUpperCase() : "UNKNOWN";
+  return new Set(["ENOSPC", "EACCES", "EPERM", "EROFS", "EDQUOT"]).has(code)
+    ? code
+    : "UNKNOWN";
+}
+
+function persistenceCauseMessage(code) {
+  if (["ENOSPC", "EDQUOT"].includes(code)) {
+    return "The filesystem containing Browsey's private runtime state has no free space.";
+  }
+  if (["EACCES", "EPERM"].includes(code)) {
+    return "Browsey cannot write to its private runtime-state directory.";
+  }
+  if (code === "EROFS") {
+    return "Browsey's private runtime-state directory is on a read-only filesystem.";
+  }
+  return "Browsey could not write its private runtime-state record.";
 }
 
 export function runtimePaths(provider, env = process.env) {

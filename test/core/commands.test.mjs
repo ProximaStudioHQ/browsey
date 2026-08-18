@@ -261,6 +261,8 @@ test("closed policy rejects sensitive and unknown grouped command forms", () => 
     ["get", "value", "@password"],
     ["get", "html", "body"],
     ["get", "attr", "@password", "value"],
+    ["get", "box", "@e1"],
+    ["get", "styles", "#settings"],
     ["get", "future-secret-source"],
     ["is", "future-state", "@e1"],
     ["keyboard", "future-operation", "x"],
@@ -291,6 +293,18 @@ test("closed policy rejects sensitive and unknown grouped command forms", () => 
     assert.equal(result.ok, false, command.join(" "));
     assert.equal(result.label, LABEL.COMMAND_REJECTED, command.join(" "));
     assert.doesNotMatch(JSON.stringify(result), new RegExp(secret), command.join(" "));
+  }
+});
+
+test("unsupported Agent Browser geometry commands fail fast with an actionable diagnostic", () => {
+  for (const command of [
+    ["get", "box", "@e1"],
+    ["get", "styles", "#settings"],
+  ]) {
+    const result = denyFilterCommand(command);
+    assert.equal(result.ok, false);
+    assert.equal(result.label, LABEL.COMMAND_REJECTED);
+    assert.match(result.message, /does not return usable (geometry|style) data/i);
   }
 });
 
@@ -396,7 +410,9 @@ test("rejects unknown postcondition kinds before provider work", () => {
 
   assert.equal(result.ok, false);
   assert.equal(result.label, LABEL.VALIDATION_FAILED);
-  assert.match(result.message, /Unsupported postcondition/);
+  assert.match(result.message, /postcondition\.kind/);
+  assert.match(result.message, /none.*url_contains.*page_changed/);
+  assert.match(result.retry_hint, /postcondition\.kind/);
 });
 
 test("validates postcondition required fields", () => {

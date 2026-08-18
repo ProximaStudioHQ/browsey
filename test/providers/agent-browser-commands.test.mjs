@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  ACTIVE_SURFACE_SNAPSHOT_COMMAND,
   ACTION_OBSERVATION_SNAPSHOT_COMMAND,
+  PAGE_MAP_SNAPSHOT_COMMAND,
   buildExecuteCode,
   normalizePageMap,
   SCREENSHOT_COMMAND,
@@ -77,6 +79,8 @@ test("rendered-text waits lower to one fixed browser predicate with inert caller
 test("typed screenshot lowering preserves the managed destination and safe quoting", () => {
   assert.equal(buildExecuteCode(["screenshot"]).code, SCREENSHOT_COMMAND);
   assert.match(SCREENSHOT_COMMAND, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(SCREENSHOT_COMMAND, /base64 < "\$tmp"/);
+  assert.doesNotMatch(SCREENSHOT_COMMAND, /base64 "\$tmp"/);
   assert.match(SCREENSHOT_COMMAND, /exit "\$status"$/);
 
   const lowered = buildExecuteCode(["screenshot"], {
@@ -90,6 +94,8 @@ test("typed screenshot lowering preserves the managed destination and safe quoti
   });
   assert.match(lowered.code, /agent-browser screenshot --annotate/);
   assert.match(lowered.code, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(lowered.code, /base64 < "\$tmp"/);
+  assert.doesNotMatch(lowered.code, /base64 "\$tmp"/);
   assert.match(lowered.code, /main \[data-name=/);
   assert.match(lowered.code, /"\$tmp"/);
   assert.doesNotMatch(lowered.code, /jpeg|55/);
@@ -155,12 +161,375 @@ test("private page-map normalization preserves an observed empty value", () => {
   assert.equal(Object.hasOwn(publicMap.page_map.elements[0], "value"), false);
 });
 
+test("page-map structure is compact, semantic, and explicit about completeness", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://golf.example/search",
+      snapshot: [
+        '- banner "Course booking"',
+        '  - navigation "Primary"',
+        '    - link "Home" [ref=e1]',
+        '- main "Search results"',
+        '  - heading "Available tee times" [level=1]',
+        '  - region "Morning tee times"',
+        '    - heading "Morning" [level=2]',
+        '    - button "08:10" [ref=e2]',
+        '    - button "08:20" [ref=e3]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "link", name: "Home", visible: true },
+        e2: { role: "button", name: "08:10", visible: true },
+        e3: { role: "button", name: "08:20", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const options = {
+    scope: "viewport",
+    detail: "structure",
+    include_bounds: false,
+    include_selectors: false,
+    max_elements: 100,
+    max_structure: 20,
+  };
+
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, options);
+  assert.equal(normalized.ok, true);
+  assert.equal(normalized.page_map.detail, "structure");
+  assert.equal(normalized.page_map.complete, true);
+  assert.equal(normalized.page_map.truncated, false);
+  assert.deepEqual(
+    normalized.page_map.structure.map(({ role, name, drillable }) => ({ role, name, drillable })),
+    [
+      { role: "banner", name: "Course booking", drillable: true },
+      { role: "navigation", name: "Primary", drillable: true },
+      { role: "main", name: "Search results", drillable: true },
+      { role: "heading", name: "Available tee times", drillable: false },
+      { role: "region", name: "Morning tee times", drillable: true },
+      { role: "heading", name: "Morning", drillable: false },
+    ],
+  );
+  const standard = normalizePageMap(raw, raw, { current_url: null }, {
+    ...options,
+    detail: "standard",
+  });
+  assert.ok(
+    JSON.stringify(normalized.page_map).length < JSON.stringify(standard.page_map).length,
+  );
+});
+
+test("semantic page-map drill-down returns only the selected subtree and names its scope", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://golf.example/search",
+      snapshot: [
+        '- main "Search results"',
+        '  - region "Morning tee times"',
+        '    - button "08:10" [ref=e1]',
+        '  - region "Afternoon tee times"',
+        '    - button "14:20" [ref=e2]',
+        '- contentinfo "Footer"',
+        '  - link "Privacy" [ref=e3]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "button", name: "08:10", visible: true },
+        e2: { role: "button", name: "14:20", visible: true },
+        e3: { role: "link", name: "Privacy", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    within: { role: "region", name: "Afternoon tee times", exact: true, occurrence: 1 },
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 100,
+  });
+
+  assert.equal(normalized.ok, true);
+  assert.deepEqual(normalized.page_map.elements.map((element) => element.label), ["14:20"]);
+  assert.equal(normalized.page_map.scope.kind, "semantic_subtree");
+  assert.equal(normalized.page_map.scope.match_count, 1);
+  assert.equal(normalized.page_map.scope.selected, true);
+  assert.equal(normalized.page_map.content_complete, true);
+});
+
+test("unnamed structure occurrences round-trip to the same semantic subtree", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- region "Named results"',
+        '  - button "Named action" [ref=e1]',
+        "- region",
+        '  - button "Unnamed action" [ref=e2]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "button", name: "Named action", visible: true },
+        e2: { role: "button", name: "Unnamed action", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const structure = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    detail: "structure",
+    include_bounds: false,
+    include_selectors: false,
+    max_elements: 100,
+    max_structure: 20,
+  });
+  const unnamed = structure.page_map.structure.find((entry) =>
+    entry.role === "region" && !Object.hasOwn(entry, "name"));
+  assert.equal(unnamed.occurrence, 2);
+
+  const scoped = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    within: { role: "region", name: null, exact: true, occurrence: unnamed.occurrence },
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 100,
+  });
+  assert.deepEqual(scoped.page_map.elements.map((element) => element.label), ["Unnamed action"]);
+});
+
+test("active dialog receives bounded page-map budget before its background", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- main "Background"',
+        '  - button "Background action" [ref=e1]',
+        '- dialog "Confirm booking" [ref=e2]',
+        '  - heading "Confirm booking" [level=2]',
+        '  - button "Confirm" [ref=e3]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "button", name: "Background action", visible: true },
+        e2: { role: "dialog", name: "Confirm booking", visible: true },
+        e3: { role: "button", name: "Confirm", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const activePayload = {
+    success: true,
+    data: {
+      snapshot: [
+        '- dialog "Confirm booking" [ref=e2]',
+        '  - heading "Confirm booking" [level=2]',
+        '  - button "Confirm" [ref=e3]',
+      ].join("\n"),
+      refs: payload.data.refs,
+    },
+  };
+  const activeRaw = { stdout: JSON.stringify(activePayload), result: activePayload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 1,
+  }, undefined, activeRaw);
+
+  assert.equal(normalized.ok, true);
+  assert.equal(normalized.page_map.elements[0].label, "Confirm");
+  assert.deepEqual(normalized.page_map.active_surface, {
+    role: "dialog",
+    name: "Confirm booking",
+  });
+  assert.equal(normalized.page_map.truncated, true);
+});
+
+test("the deepest visible dialog wins and inert background controls stay excluded", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- button "Inert background" [ref=e1]',
+        '- dialog "Outer" [ref=e2]',
+        '  - button "Outer action" [ref=e3]',
+        '  - alertdialog "Inner" [ref=e4]',
+        '    - button "Inner action" [ref=e5]',
+      ].join("\n"),
+      refs: {
+        e1: {
+          role: "button",
+          name: "Inert background",
+          hidden: false,
+          inert: true,
+        },
+        e2: { role: "dialog", name: "Outer", visible: true },
+        e3: { role: "button", name: "Outer action", visible: true },
+        e4: { role: "alertdialog", name: "Inner", visible: true },
+        e5: { role: "button", name: "Inner action", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const activePayload = {
+    success: true,
+    data: {
+      snapshot: [
+        '- alertdialog "Inner" [ref=e4]',
+        '  - button "Inner action" [ref=e5]',
+      ].join("\n"),
+      refs: payload.data.refs,
+    },
+  };
+  const activeRaw = { stdout: JSON.stringify(activePayload), result: activePayload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 10,
+  }, undefined, activeRaw);
+
+  assert.deepEqual(normalized.page_map.active_surface, {
+    role: "alertdialog",
+    name: "Inner",
+  });
+  assert.equal(normalized.page_map.elements[0].label, "Inner action");
+  assert.equal(
+    normalized.page_map.elements.some((element) => element.label === "Inert background"),
+    false,
+  );
+});
+
+test("a merely visible non-modal dialog is never labeled active or prioritized", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- main "Primary"',
+        '  - button "Primary action" [ref=e1]',
+        '- dialog "Persistent help" [ref=e2]',
+        '  - button "Help action" [ref=e3]',
+      ].join("\n"),
+      refs: {
+        e1: { role: "button", name: "Primary action", visible: true },
+        e2: {
+          role: "dialog",
+          name: "Persistent help",
+          visible: true,
+          modal: false,
+          ariaModal: false,
+        },
+        e3: { role: "button", name: "Help action", visible: true },
+      },
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 1,
+  });
+
+  assert.equal(Object.hasOwn(normalized.page_map, "active_surface"), false);
+  assert.equal(normalized.page_map.elements[0].label, "Primary action");
+});
+
+test("an exact modal ref wins over a non-modal dialog with the same accessible name", () => {
+  const payload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- dialog "Confirm" [ref=m1]',
+        '  - button "Modal action" [ref=e1]',
+        '- dialog "Confirm" [ref=n1]',
+        '  - button "Nonmodal action" [ref=e2]',
+      ].join("\n"),
+      refs: {
+        m1: { role: "dialog", name: "Confirm", visible: true },
+        e1: { role: "button", name: "Modal action", visible: true },
+        n1: { role: "dialog", name: "Confirm", visible: true },
+        e2: { role: "button", name: "Nonmodal action", visible: true },
+      },
+    },
+  };
+  const activePayload = {
+    success: true,
+    data: {
+      snapshot: [
+        '- dialog "Confirm" [ref=m1]',
+        '  - button "Modal action" [ref=e1]',
+      ].join("\n"),
+      refs: payload.data.refs,
+    },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const activeRaw = { stdout: JSON.stringify(activePayload), result: activePayload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 1,
+  }, undefined, activeRaw);
+
+  assert.deepEqual(normalized.page_map.active_surface, {
+    role: "dialog",
+    name: "Confirm",
+  });
+  assert.equal(normalized.page_map.elements[0].label, "Modal action");
+});
+
+test("ambiguous modal names without a stable ref fail closed", () => {
+  const payload = {
+    success: true,
+    data: {
+      snapshot: [
+        '- dialog "Confirm" [ref=m1]',
+        '  - button "First action" [ref=e1]',
+        '- dialog "Confirm" [ref=n1]',
+        '  - button "Second action" [ref=e2]',
+      ].join("\n"),
+      refs: {
+        m1: { role: "dialog", name: "Confirm", visible: true },
+        e1: { role: "button", name: "First action", visible: true },
+        n1: { role: "dialog", name: "Confirm", visible: true },
+        e2: { role: "button", name: "Second action", visible: true },
+      },
+    },
+  };
+  const activePayload = {
+    success: true,
+    data: { snapshot: '- dialog "Confirm"', refs: {} },
+  };
+  const raw = { stdout: JSON.stringify(payload), result: payload };
+  const activeRaw = { stdout: JSON.stringify(activePayload), result: activePayload };
+  const normalized = normalizePageMap(raw, raw, { current_url: null }, {
+    scope: "viewport",
+    include_bounds: false,
+    include_selectors: true,
+    max_elements: 1,
+  }, undefined, activeRaw);
+
+  assert.equal(Object.hasOwn(normalized.page_map, "active_surface"), false);
+  assert.equal(normalized.page_map.elements[0].label, "First action");
+});
+
 test("action observation uses an unbounded-depth full snapshot command", () => {
   assert.equal(
     ACTION_OBSERVATION_SNAPSHOT_COMMAND,
     "agent-browser --json snapshot --urls",
   );
   assert.doesNotMatch(ACTION_OBSERVATION_SNAPSHOT_COMMAND, /(?:^|\s)-d(?:\s|$)/);
+});
+
+test("public page maps use a complete source and active surfaces require a modal probe", () => {
+  assert.equal(PAGE_MAP_SNAPSHOT_COMMAND, "agent-browser --json snapshot --urls");
+  assert.doesNotMatch(PAGE_MAP_SNAPSHOT_COMMAND, /(?:^|\s)-d(?:\s|$)/);
+  assert.match(ACTIVE_SURFACE_SNAPSHOT_COMMAND, /:modal/);
+  assert.match(ACTIVE_SURFACE_SNAPSHOT_COMMAND, /\[aria-modal=\"true\"\]/);
 });
 
 test("action-mode normalization retains hidden refs and explicitly preserves unknown facts", () => {

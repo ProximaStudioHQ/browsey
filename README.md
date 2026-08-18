@@ -100,6 +100,22 @@ npm run --silent browsey -- session status <session-id> --json
 npm run --silent browsey -- session stop <session-id> --json
 ```
 
+An authenticated session can reuse a Browsey-owned named profile or seed a
+provider-supported Playwright storage-state file. Send either option through
+stdin so its reference does not appear in the process list:
+
+```sh
+printf '%s' '{"url":"https://example.com/account","profile_key":"account"}' \
+  | npm run --silent browsey -- session start --input - --json
+
+printf '%s' '{"url":"https://example.com/account","storage_state":"./private/auth.storage.json"}' \
+  | npm run --silent browsey -- session start --input - --json
+```
+
+Use one mechanism per session. `profile_key` refers to state managed under
+Browsey's machine-local store; `storage_state` names an existing file and does
+not place its contents in the command or receipt.
+
 For a known long-running workflow, opt that session into longer bounded leases:
 
 ```sh
@@ -430,6 +446,30 @@ headings, paragraphs, summaries, totals, and status text are available to
 excluded from public suite observations. Typed `fill` and `select` actions
 privately prove their resulting value without exposing field values in page
 maps.
+
+Dense pages can be read progressively instead of placing the whole map in an
+agent's context. First request a compact semantic structure:
+
+```bash
+npm run --silent browsey -- page <session-id> --input '{"detail":"structure"}' --json
+```
+
+Then drill into one returned container by role, accessible name, and occurrence:
+
+```bash
+npm run --silent browsey -- page <session-id> --input '{
+  "within": {
+    "role": "region",
+    "name": "Available tee times",
+    "occurrence": 1
+  }
+}' --json
+```
+
+Selective maps return an explicit semantic `scope`, match count, and
+completeness/truncation fields. They never present one subtree as the whole
+page. Active accessible dialogs are placed first within bounded maps so modal
+controls are not crowded out by the inactive background.
 
 ### Multi-argument commands
 

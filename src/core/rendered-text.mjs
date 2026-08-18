@@ -1,7 +1,3 @@
-export function renderedTextLiteralExpression(literal) {
-  return `document.body !== null && document.body.innerText.includes(${dataLiteral(literal)})`;
-}
-
 export function renderedTextNormalizedExpression(expected) {
   const value = dataLiteral(expected);
   return "(() => {" +

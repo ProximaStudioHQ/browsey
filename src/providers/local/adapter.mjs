@@ -39,6 +39,7 @@ import {
   summarizePublicCommandOutput,
 } from "../../core/commands.mjs";
 import {
+  ACTIVE_SURFACE_SNAPSHOT_COMMAND,
   ACTION_OBSERVATION_MAX_ELEMENTS,
   ACTION_OBSERVATION_SNAPSHOT_COMMAND,
   PAGE_MAP_SNAPSHOT_COMMAND,
@@ -48,6 +49,7 @@ import {
   normalizePageMap,
   parseOpenUrl,
   shellQuote,
+  snapshotHasDialog,
   snapshotText,
   summarizePageMapExecuteOutput,
   summarizeScreenshotExecuteOutput,
@@ -196,6 +198,8 @@ export class LocalAdapter {
       return session.protocol_guard.inspectGetForm(input);
     } else if (operation === "inspect_click_button") {
       return session.protocol_guard.inspectClickButton(input);
+    } else if (operation === "inspect_button_metadata") {
+      return session.protocol_guard.inspectButtonMetadata(input);
     } else if (operation === "count_semantic") {
       return session.protocol_guard.countSemantic(input);
     } else if (operation === "inspect_result_proofs") {
@@ -762,6 +766,7 @@ export class LocalAdapter {
       session.protocol_guard?.assertHealthy({
         after_dispatch: session.protocol_dispatch_observed,
       });
+      const deadlineAt = Date.now() + options.timeout_ms;
       const output = await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, options.timeout_ms, context);
 
       if (output.exit_code !== 0 || output.killed) {
@@ -785,7 +790,30 @@ export class LocalAdapter {
         );
       }
 
-      const normalized = normalizePageMap(output, output, session, options);
+      let activeOutput = null;
+      const activeTimeout = deadlineAt - Date.now();
+      if (activeTimeout >= 1000 && snapshotHasDialog(output, output)) {
+        try {
+          const candidate = await this.#execRaw(
+            session,
+            ACTIVE_SURFACE_SNAPSHOT_COMMAND,
+            activeTimeout,
+            context,
+          );
+          if (candidate.exit_code === 0 && !candidate.killed) activeOutput = candidate;
+        } catch (error) {
+          await recordProviderError(context, "page_map.active_surface", error);
+        }
+      }
+
+      const normalized = normalizePageMap(
+        output,
+        output,
+        session,
+        options,
+        undefined,
+        activeOutput,
+      );
       if (!normalized.ok) {
         return createReceipt(
           {

@@ -299,7 +299,6 @@ test("page_changed proves a CSS-only mutation with a value-safe page signature",
 });
 
 test("read-only rendered body text can positively attest text_visible", async () => {
-  const privateRenderedText = "Action fixture\nSAVED   now\n";
   const h = harness(observation({
     text: "",
     content: [{ role: "status", text: "Saved now", visible: null }],
@@ -307,10 +306,7 @@ test("read-only rendered body text can positively attest text_visible", async ()
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
-        return { ok: true, output: { stdout: privateRenderedText } };
-      }
-      if (argv[0] === "wait") return { ok: true };
+      if (argv[0] === "eval") return { ok: true, output: { stdout: "true\n" } };
     },
   });
 
@@ -325,22 +321,50 @@ test("read-only rendered body text can positively attest text_visible", async ()
   assert.equal(receipt.ok, true);
   assert.equal(receipt.action.proof.items[0].passed, true);
   assert.ok(h.calls.some(([, argv]) => (
-    Array.isArray(argv) && argv.join(" ") === "get text body"
-  )));
-  assert.ok(h.calls.some(([, argv]) => (
     Array.isArray(argv) &&
-    argv.length === 5 &&
-    argv[0] === "wait" &&
-    argv[1] === "--timeout" &&
-    argv[2] === "0" &&
-    argv[3] === "--fn" &&
-    argv[4] ===
-      'document.body !== null && document.body.innerText.includes("SAVED   now")'
+    argv.length === 2 &&
+    argv[0] === "eval" &&
+    argv[1].includes("document.body.innerText") &&
+    argv[1].includes('"saved now"')
   )));
-  assert.doesNotMatch(JSON.stringify(receipt), /Action fixture|SAVED/);
+  assert.doesNotMatch(JSON.stringify(receipt), /Action fixture/);
 });
 
-test("a rendered body text miss remains unobservable", async () => {
+test("text_visible proves normalized rendered text browser-side without serializing a large body", async () => {
+  const h = harness(observation({
+    text: "",
+    content: [{ role: "status", text: "The routing rule", visible: null }],
+    elements: [element()],
+  }), {
+    command({ argv }) {
+      if (argv[0] === "click") return { ok: true };
+      if (argv.join(" ") === "get text body") {
+        return { ok: false, label: LABEL.TIMEOUT };
+      }
+      if (argv[0] === "eval") {
+        assert.equal(argv.length, 2);
+        assert.match(argv[1], /document\.body\.innerText/);
+        assert.match(argv[1], /routing rule/);
+        return { ok: true, output: { stdout: "true\n" } };
+      }
+    },
+  });
+
+  const receipt = await run(
+    input(
+      { type: "click", target: target("button", "Save") },
+      { kind: "text_visible", text: "routing rule" },
+    ),
+    h,
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.action.proof.passed, true);
+  assert.equal(h.calls.filter(([, argv]) => Array.isArray(argv) && argv.join(" ") === "get text body").length, 0);
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "eval").length, 1);
+});
+
+test("a rendered body text miss remains a proved mismatch", async () => {
   const h = harness(observation({
     text: "",
     content: [{ role: "status", text: "Ready", visible: null }],
@@ -348,9 +372,7 @@ test("a rendered body text miss remains unobservable", async () => {
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
-        return { ok: true, output: { stdout: "Action fixture\nReady\n" } };
-      }
+      if (argv[0] === "eval") return { ok: true, output: { stdout: "false\n" } };
     },
   });
 
@@ -364,9 +386,9 @@ test("a rendered body text miss remains unobservable", async () => {
   );
 
   assert.equal(receipt.ok, false);
-  assert.equal(receipt.label, LABEL.OBSERVATION_FAILED);
-  assert.equal(receipt.action.proof.passed, null);
-  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "wait").length, 0);
+  assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
+  assert.equal(receipt.action.proof.passed, false);
+  assert.ok(h.calls.some(([, argv]) => argv?.[0] === "eval"));
 });
 
 test("rendered body text can override an accessibility mismatch", async () => {
@@ -377,10 +399,7 @@ test("rendered body text can override an accessibility mismatch", async () => {
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
-        return { ok: true, output: { stdout: "Ready\nARIA-hidden rendered Saved\n" } };
-      }
-      if (argv[0] === "wait") return { ok: true };
+      if (argv[0] === "eval") return { ok: true, output: { stdout: "true\n" } };
     },
   });
 
@@ -394,7 +413,7 @@ test("rendered body text can override an accessibility mismatch", async () => {
 
   assert.equal(receipt.ok, true);
   assert.equal(receipt.action.proof.passed, true);
-  assert.ok(h.calls.some(([, argv]) => Array.isArray(argv) && argv[0] === "wait"));
+  assert.ok(h.calls.some(([, argv]) => Array.isArray(argv) && argv[0] === "eval"));
 });
 
 test("hidden textContent fallback preserves an accessibility mismatch", async () => {
@@ -405,18 +424,11 @@ test("hidden textContent fallback preserves an accessibility mismatch", async ()
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
-        return { ok: true, output: { stdout: "Hidden Saved\n" } };
-      }
-      if (argv[0] === "wait") {
-        assert.deepEqual(argv, [
-          "wait",
-          "--timeout",
-          "0",
-          "--fn",
-          'document.body !== null && document.body.innerText.includes("Hidden Saved")',
-        ]);
-        return { ok: false, label: LABEL.ACTION_FAILED };
+      if (argv[0] === "eval") {
+        assert.equal(argv.length, 2);
+        assert.match(argv[1], /document\.body\.innerText/);
+        assert.match(argv[1], /hidden saved/);
+        return { ok: true, output: { stdout: "false\n" } };
       }
     },
   });
@@ -433,7 +445,7 @@ test("hidden textContent fallback preserves an accessibility mismatch", async ()
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
   assert.equal(receipt.action.proof.passed, false);
-  assert.ok(h.calls.some(([, argv]) => Array.isArray(argv) && argv[0] === "wait"));
+  assert.ok(h.calls.some(([, argv]) => Array.isArray(argv) && argv[0] === "eval"));
 });
 
 test("rendered text equal to an Agent Browser global flag stays inert data", async () => {
@@ -444,18 +456,11 @@ test("rendered text equal to an Agent Browser global flag stays inert data", asy
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
-        return { ok: true, output: { stdout: "--json\n" } };
-      }
-      if (argv[0] === "wait") {
-        assert.deepEqual(argv, [
-          "wait",
-          "--timeout",
-          "0",
-          "--fn",
-          'document.body !== null && document.body.innerText.includes("--json")',
-        ]);
-        return { ok: true };
+      if (argv[0] === "eval") {
+        assert.equal(argv.length, 2);
+        assert.match(argv[1], /document\.body\.innerText/);
+        assert.match(argv[1], /--json/);
+        return { ok: true, output: { stdout: "true\n" } };
       }
     },
   });
@@ -913,9 +918,9 @@ test("a late rendered-text proof returns timeout before generic unobservable", a
   }), {
     command({ argv }) {
       if (argv[0] === "click") return { ok: true };
-      if (argv.join(" ") === "get text body") {
+      if (argv[0] === "eval") {
         h.setTime(1300);
-        return { ok: true, output: { stdout: "Saved" } };
+        return { ok: true, output: { stdout: "true\n" } };
       }
     },
   });
@@ -938,13 +943,8 @@ test("a late rendered-text proof returns timeout before generic unobservable", a
 });
 
 test("rendered-text probes preserve known provider failures", async (t) => {
-  for (const [failingProbe, late] of [
-    ["get", false],
-    ["wait", false],
-    ["get", true],
-    ["wait", true],
-  ]) {
-    await t.test(`${late ? "late " : ""}${failingProbe}`, async () => {
+  for (const late of [false, true]) {
+    await t.test(late ? "late eval" : "eval", async () => {
       const h = harness(observation({
         text: "",
         content: [{ role: "status", text: "Saved", visible: null }],
@@ -952,14 +952,7 @@ test("rendered-text probes preserve known provider failures", async (t) => {
       }), {
         command({ argv }) {
           if (argv[0] === "click") return { ok: true };
-          if (argv.join(" ") === "get text body") {
-            if (failingProbe === "get") {
-              if (late) h.setTime(1300);
-              return { ok: false, label: LABEL.PROVIDER_FAILED };
-            }
-            return { ok: true, output: { stdout: "Saved" } };
-          }
-          if (argv[0] === "wait") {
+          if (argv[0] === "eval") {
             if (late) h.setTime(1300);
             return { ok: false, label: LABEL.PROVIDER_FAILED };
           }
@@ -993,9 +986,9 @@ test("a late supplemental probe preserves an already observed mismatch item", as
       if (argv.join(" ") === "get value @e1") {
         return { ok: true, output: { stdout: "different\n" } };
       }
-      if (argv.join(" ") === "get text body") {
+      if (argv[0] === "eval") {
         h.setTime(1300);
-        return { ok: true, output: { stdout: "Saved" } };
+        return { ok: true, output: { stdout: "true\n" } };
       }
     },
   });

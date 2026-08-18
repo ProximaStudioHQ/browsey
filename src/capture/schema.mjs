@@ -158,6 +158,7 @@ export function createCaptureRecord({
   input = {},
   receipt = {},
   provider,
+  capture_metadata: captureMetadata = null,
   now,
 } = {}) {
   validateCaptureId(captureId);
@@ -168,7 +169,13 @@ export function createCaptureRecord({
     128,
   );
   const ok = publicReceipt.ok === true;
-  const shaped = shapeOperation(operationName, input, publicReceipt, ok);
+  const shaped = shapeOperation(
+    operationName,
+    input,
+    publicReceipt,
+    ok,
+    captureMetadata,
+  );
   const record = {
     schema_version: CAPTURE_SCHEMA_VERSION,
     capture_id: captureId,
@@ -466,7 +473,7 @@ export function canonicalStringify(value) {
   return JSON.stringify(canonicalize(value));
 }
 
-function shapeOperation(operation, input, receipt, ok) {
+function shapeOperation(operation, input, receipt, ok, captureMetadata) {
   if (!ok) {
     return unrepresentable(
       CAPTURE_REASON.FAILED_OPERATION,
@@ -478,7 +485,7 @@ function shapeOperation(operation, input, receipt, ok) {
     case "start_session":
       return shapeStart(input);
     case "run_action":
-      return shapeAction(input, receipt);
+      return shapeAction(input, receipt, captureMetadata);
     case "page_map":
       return shapePageMap(receipt.page_map);
     case "screenshot":
@@ -526,7 +533,7 @@ function shapeStart(input) {
   });
 }
 
-function shapeAction(input, receipt) {
+function shapeAction(input, receipt, captureMetadata) {
   const action = isPlainObject(input?.action) ? input.action : {};
   if (action.type === "navigate") {
     const normalizedUrl = executableUrl(action.url);
@@ -568,6 +575,7 @@ function shapeAction(input, receipt) {
         return {
           candidate: {
             kind: "interactive_click",
+            button_kind: capturedButtonKind(captureMetadata),
             target: {
               role: "button",
               name: boundedString(target.name.trim(), "action.target.name", CAPTURE_LIMITS.MAX_ITEM_STRING_LENGTH),
@@ -646,6 +654,13 @@ function shapeAction(input, receipt) {
     CAPTURE_REASON.UNSUPPORTED_ACTION,
     "The typed action is not part of Recipe v1.",
   );
+}
+
+function capturedButtonKind(value) {
+  return ["plain_button", "native_get_form_submitter", "unsupported_button"]
+    .includes(value?.button_kind)
+    ? value.button_kind
+    : "unobserved";
 }
 
 function shapeStop(receipt) {

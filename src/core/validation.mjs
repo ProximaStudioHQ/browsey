@@ -7,6 +7,10 @@ import {
 } from "./receipts.mjs";
 import { normalizeScreenshotOptions } from "../screenshots/schema.mjs";
 import { normalizeNetworkPolicy } from "./network-policy.mjs";
+import {
+  PAGE_MAP_DETAILS,
+  PAGE_MAP_DRILLABLE_ROLES,
+} from "./page-map.mjs";
 
 export function validateStartSessionInput(input = {}, context = {}, options = {}) {
   const object = requirePlainObject("start_session", input, context);
@@ -250,6 +254,14 @@ export function validatePageMapInput(input, context = {}) {
   );
   if (!includeSelectors.ok) return invalid("page_map", includeSelectors.message, context);
 
+  const detail = input.detail ?? "standard";
+  if (!PAGE_MAP_DETAILS.includes(detail)) {
+    return invalid("page_map", "detail must be standard or structure.", context);
+  }
+
+  const within = normalizePageMapWithin(input.within);
+  if (!within.ok) return invalid("page_map", within.message, context);
+
   const maxElements = normalizeInteger(input.max_elements, {
     field: "max_elements",
     defaultValue: 100,
@@ -257,6 +269,14 @@ export function validatePageMapInput(input, context = {}) {
     max: 200,
   });
   if (!maxElements.ok) return invalid("page_map", maxElements.message, context);
+
+  const maxStructure = normalizeInteger(input.max_structure, {
+    field: "max_structure",
+    defaultValue: 60,
+    min: 1,
+    max: 200,
+  });
+  if (!maxStructure.ok) return invalid("page_map", maxStructure.message, context);
 
   const timeout = normalizeInteger(input.timeout_ms, {
     field: "timeout_ms",
@@ -274,8 +294,67 @@ export function validatePageMapInput(input, context = {}) {
       include_bounds: includeBounds.value,
       include_selectors: includeSelectors.value,
       max_elements: maxElements.value,
+      ...(input.detail === undefined ? {} : { detail }),
+      ...(input.within === undefined ? {} : { within: within.value }),
+      ...(input.max_structure === undefined
+        ? {}
+        : { max_structure: maxStructure.value }),
       timeout_ms: timeout.value,
     },
+  };
+}
+
+function normalizePageMapWithin(value) {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (!isPlainObject(value)) {
+    return { ok: false, message: "within must be an object." };
+  }
+
+  const allowed = new Set(["role", "name", "exact", "occurrence"]);
+  if (Object.keys(value).some((field) => !allowed.has(field))) {
+    return {
+      ok: false,
+      message: "within supports only role, name, exact, and occurrence.",
+    };
+  }
+
+  const role = normalizeRequiredString(value.role, "within.role");
+  if (!role.ok) return role;
+  const normalizedRole = role.value.toLowerCase();
+  if (!PAGE_MAP_DRILLABLE_ROLES.includes(normalizedRole)) {
+    return {
+      ok: false,
+      message: `within.role must be one of: ${PAGE_MAP_DRILLABLE_ROLES.join(", ")}.`,
+    };
+  }
+
+  let name = null;
+  if (value.name !== undefined && value.name !== null) {
+    if (typeof value.name !== "string" || value.name.trim() === "") {
+      return { ok: false, message: "within.name must be a non-empty string." };
+    }
+    if (value.name.length > 200) {
+      return { ok: false, message: "within.name must contain at most 200 characters." };
+    }
+    name = value.name.trim();
+  }
+
+  const exact = value.exact ?? true;
+  if (typeof exact !== "boolean") {
+    return { ok: false, message: "within.exact must be a boolean." };
+  }
+
+  const occurrence = value.occurrence ?? 1;
+  if (!Number.isInteger(occurrence) || occurrence < 1 || occurrence > 10_000) {
+    return {
+      ok: false,
+      message: "within.occurrence must be an integer from 1 to 10000.",
+    };
+  }
+
+  return {
+    ok: true,
+    value: { role: normalizedRole, name, exact, occurrence },
   };
 }
 

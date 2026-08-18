@@ -343,22 +343,6 @@ export function evaluateCallerProof(postcondition = { kind: "none" }, state = {}
   }
 }
 
-export function findNormalizedRawTextMatch(value, expected) {
-  if (!hasText(value) || !hasText(expected)) return null;
-
-  const expectedText = normalize(expected);
-  const indexedText = normalizeWithRawOffsets(value);
-  if (!indexedText || !expectedText) return null;
-
-  const matchStart = indexedText.value.indexOf(expectedText);
-  if (matchStart < 0) return null;
-
-  const first = indexedText.offsets[matchStart];
-  const last = indexedText.offsets[matchStart + expectedText.length - 1];
-  if (!first || !last) return null;
-  return value.slice(first.start, last.end);
-}
-
 function evaluateTextVisible(state, expected) {
   if (
     state.text_observed !== true ||
@@ -749,57 +733,6 @@ function normalize(value) {
   return typeof value === "string"
     ? value.toLowerCase().replace(/\s+/g, " ").trim()
     : "";
-}
-
-function normalizeWithRawOffsets(value) {
-  const lowered = value.toLowerCase();
-  const loweredOffsets = [];
-  let rawOffset = 0;
-
-  for (const character of value) {
-    const start = rawOffset;
-    rawOffset += character.length;
-    const loweredWidth = character.toLowerCase().length;
-    for (let index = 0; index < loweredWidth; index += 1) {
-      loweredOffsets.push({ start, end: rawOffset });
-    }
-  }
-
-  // Context-sensitive mappings can change a character (for example final
-  // sigma) but retain the same width. Refuse to return an unsafe raw span if a
-  // future Unicode mapping violates that invariant.
-  if (loweredOffsets.length !== lowered.length) return null;
-
-  const characters = [];
-  const offsets = [];
-  for (let index = 0; index < lowered.length;) {
-    if (!/\s/.test(lowered[index])) {
-      characters.push(lowered[index]);
-      offsets.push(loweredOffsets[index]);
-      index += 1;
-      continue;
-    }
-
-    const start = loweredOffsets[index].start;
-    let end = loweredOffsets[index].end;
-    index += 1;
-    while (index < lowered.length && /\s/.test(lowered[index])) {
-      end = loweredOffsets[index].end;
-      index += 1;
-    }
-    characters.push(" ");
-    offsets.push({ start, end });
-  }
-
-  let start = 0;
-  let end = characters.length;
-  while (start < end && characters[start] === " ") start += 1;
-  while (end > start && characters[end - 1] === " ") end -= 1;
-
-  return {
-    value: characters.slice(start, end).join(""),
-    offsets: offsets.slice(start, end),
-  };
 }
 
 function hasText(value) {

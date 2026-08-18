@@ -139,6 +139,7 @@ test("a guarded explicit native GET capture promotes to Recipe v4", async () => 
       postcondition: { kind: "page_changed" },
     },
     receipt("run_action", { action: { proof: { passed: true, items: [] } } }),
+    { button_kind: "native_get_form_submitter" },
   );
   await append(
     captureStore,
@@ -219,7 +220,7 @@ async function fixture() {
   return { captureId, captureStore, recipeStore };
 }
 
-async function append(store, captureId, operation, input, result) {
+async function append(store, captureId, operation, input, result, captureMetadata = null) {
   const reservation = await store.reserve(captureId, {
     operation,
     provider: "local",
@@ -231,6 +232,7 @@ async function append(store, captureId, operation, input, result) {
     input,
     receipt: result,
     provider: "local",
+    capture_metadata: captureMetadata,
   });
   return store.complete(captureId, reservation.sequence, record);
 }

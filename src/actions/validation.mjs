@@ -54,7 +54,9 @@ export function validateRunActionInput(input, context = {}) {
   if (!action.ok) return invalid(action.message, context);
 
   const postcondition = normalizeActionPostcondition(input.postcondition);
-  if (!postcondition.ok) return invalid(postcondition.message, context);
+  if (!postcondition.ok) {
+    return invalid(postcondition.message, context, postcondition.retry_hint);
+  }
 
   if (action.value.type === "click" && postcondition.value.kind === "none") {
     return invalid("click requires a non-none postcondition.", context);
@@ -152,7 +154,7 @@ function normalizeTarget(target) {
 
 function normalizeActionPostcondition(postcondition) {
   const normalized = normalizePostcondition(postcondition);
-  if (!normalized.ok) return failure(normalized.message);
+  if (!normalized.ok) return failure(normalized.message, normalized.retry_hint);
 
   if (isPlainObject(postcondition)) {
     const fields = rejectUnknownFields(
@@ -222,10 +224,15 @@ function isPlainObject(value) {
   return Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function invalid(message, context) {
+function invalid(message, context, retryHint = null) {
   return {
     ok: false,
-    receipt: createValidationErrorReceipt("run_action", message, {}, context),
+    receipt: createValidationErrorReceipt(
+      "run_action",
+      message,
+      { retry_hint: retryHint },
+      context,
+    ),
   };
 }
 
@@ -233,6 +240,6 @@ function success(value) {
   return { ok: true, value };
 }
 
-function failure(message) {
-  return { ok: false, message };
+function failure(message, retryHint = null) {
+  return { ok: false, message, retry_hint: retryHint };
 }

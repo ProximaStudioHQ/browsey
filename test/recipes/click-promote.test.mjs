@@ -345,6 +345,38 @@ test("promotion rejects a click declaration that mismatches the captured button"
   assert.ok(result.reasons.some((reason) => reason.code === "unsupported_action"));
 });
 
+test("Recipe v5 promotion rejects a captured native GET-form submitter", async () => {
+  const { captureId, captureStore, recipeStore } = await fixture();
+  await append(
+    captureStore,
+    captureId,
+    "start_session",
+    guardedStart,
+    receipt("start_session", { current_url: "https://news.example/feed" }),
+  );
+  await append(
+    captureStore,
+    captureId,
+    "run_action",
+    clickInput("Show more"),
+    receipt("run_action", { action: { proof: { passed: true, items: [] } } }),
+    { button_kind: "native_get_form_submitter" },
+  );
+  await append(
+    captureStore,
+    captureId,
+    "page_map",
+    { session_id: "bsn_fixture" },
+    receipt("page_map", { page_map: pageMap() }),
+  );
+  await append(captureStore, captureId, "stop_session", { session_id: "bsn_fixture" }, attestedStop);
+  const capture = await captureStore.finalize(captureId);
+
+  const result = await promoteCapture({ capture, spec: v5PromotionSpec(), recipeStore });
+  assert.equal(result.ok, false);
+  assert.ok(result.reasons.some((reason) => reason.code === "unsupported_action"));
+});
+
 test("Recipe v5 promotion requires guarded start and complete protocol attestation", async () => {
   const unattested = await guardedClickCapture({ stop: receipt("stop_session") });
   const result = await promoteCapture({
@@ -412,7 +444,7 @@ async function fixture() {
   return { captureId, captureStore, recipeStore };
 }
 
-async function append(store, captureId, operation, input, result) {
+async function append(store, captureId, operation, input, result, captureMetadata) {
   const reservation = await store.reserve(captureId, {
     operation,
     provider: "local",
@@ -424,6 +456,13 @@ async function append(store, captureId, operation, input, result) {
     input,
     receipt: result,
     provider: "local",
+    capture_metadata: captureMetadata ?? (
+      operation === "run_action" &&
+      input?.action?.type === "click" &&
+      input.action.target?.role === "button"
+        ? { button_kind: "plain_button" }
+        : null
+    ),
   });
   return store.complete(captureId, reservation.sequence, record);
 }

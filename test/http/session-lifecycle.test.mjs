@@ -288,6 +288,55 @@ test("a failed stop remains visible as cleanup_failed until a retry succeeds", a
   assert.equal(lifecycle.getSessionStatus("bsn_cleanup").lifecycle_state, "cleanup_failed");
 });
 
+test("explicit stop uses the lifecycle timeout and remains retryable after timeout", async () => {
+  let attempts = 0;
+  const client = createClient(async (input, context) => {
+    attempts += 1;
+    if (attempts === 1) {
+      await new Promise((resolve) => context.signal.addEventListener("abort", resolve, { once: true }));
+      return { ok: false, operation: "stop_session", session_id: input.session_id };
+    }
+    return { ok: true, operation: "stop_session", session_id: input.session_id };
+  });
+  const lifecycle = createSessionLifecycle({
+    client,
+    reapIntervalMs: 0,
+    stopTimeoutMs: 10,
+  });
+  await lifecycle.trackStartedSession(successfulStart("bsn_bounded_stop"));
+
+  const timedOut = await lifecycle.stopWithDeadline("bsn_bounded_stop", "explicit_stop", 10);
+  assert.equal(timedOut.timedOut, true);
+  assert.equal(client.calls[0].input.timeout_ms, 10);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const retried = await lifecycle.stopWithDeadline("bsn_bounded_stop", "explicit_stop", 50);
+  assert.equal(retried.timedOut, false);
+  assert.equal(retried.receipt.ok, true);
+  assert.equal(lifecycle.getSessionStatus("bsn_bounded_stop"), null);
+});
+
+test("confirmed cleanup invokes the transport release hook for explicit and reaped sessions", async () => {
+  let now = 0;
+  const released = [];
+  const lifecycle = createSessionLifecycle({
+    client: createClient(),
+    idleLeaseMs: 100,
+    hardLeaseMs: 1_000,
+    reapIntervalMs: 0,
+    now: () => now,
+    onSessionReleased: async (sessionId) => released.push(sessionId),
+  });
+  await lifecycle.trackStartedSession(successfulStart("bsn_explicit"));
+  await lifecycle.trackStartedSession(successfulStart("bsn_reaped"));
+
+  await lifecycle.stopSession("bsn_explicit");
+  now = 100;
+  await lifecycle.reapExpiredSessions();
+
+  assert.deepEqual(released.sort(), ["bsn_explicit", "bsn_reaped"]);
+});
+
 test("reaper never stops a session while a routed operation is in flight", async () => {
   let now = 0;
   let release;
@@ -386,6 +435,33 @@ test("drain cannot report success while an aborted request still ignores cancell
   assert.equal(result.timed_out, true);
   release();
   await pending;
+});
+
+test("late route publication is released again after cleanup wins registration", async () => {
+  let routePresent = false;
+  const releases = [];
+  const lifecycle = createSessionLifecycle({
+    client: createClient(),
+    reapIntervalMs: 0,
+    onSessionReleased: async (sessionId) => {
+      releases.push(sessionId);
+      routePresent = false;
+    },
+  });
+  await lifecycle.trackStartedSession(
+    successfulStart("bsn_registering"),
+    undefined,
+    { registrationPending: true },
+  );
+
+  const drained = await lifecycle.drain({ timeout_ms: 100 });
+  assert.equal(drained.ok, true);
+  routePresent = true;
+  const registration = await lifecycle.completeStartedSessionRegistration("bsn_registering");
+
+  assert.equal(registration.owned, false);
+  assert.equal(routePresent, false);
+  assert.deepEqual(releases, ["bsn_registering", "bsn_registering"]);
 });
 
 test("explicit stop is de-duplicated and a failed cleanup remains owned", async () => {

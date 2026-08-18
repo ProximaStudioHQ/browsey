@@ -8,7 +8,6 @@ import {
   createSafeTargetFacts,
   evaluateCallerProof,
   evaluateIntrinsicProof,
-  findNormalizedRawTextMatch,
   parseBooleanProbe,
 } from "./observation.mjs";
 import { resolveActionTarget } from "./resolution.mjs";
@@ -16,7 +15,7 @@ import { redactEvidenceString, redactPublicUrl } from "../core/evidence.mjs";
 import { LABEL, LABELS } from "../core/labels.mjs";
 import { PAGE_STATE_SIGNATURE_EXPRESSION } from "../core/page-state-signature.mjs";
 import { createReceipt } from "../core/receipts.mjs";
-import { renderedTextLiteralExpression } from "../core/rendered-text.mjs";
+import { renderedTextNormalizedExpression } from "../core/rendered-text.mjs";
 import { STATUS } from "../core/statuses.mjs";
 
 const MIN_PROVIDER_TIMEOUT_MS = 1000;
@@ -63,6 +62,7 @@ export async function runActionTransaction({
   now = Date.now,
   delay = defaultDelay,
   recordPhase = async () => {},
+  beforeDispatch = null,
 } = {}) {
   const summary = createActionSummary(input);
   const clock = createClock(now);
@@ -80,6 +80,7 @@ export async function runActionTransaction({
     clock,
     delay,
     recordPhase,
+    beforeDispatch,
     summary,
     sensitiveValues: collectSensitiveValues(input, context),
     beforeState: null,
@@ -136,11 +137,25 @@ export async function runActionTransaction({
   }
 
   if (runtime.summary.execution.state !== "not_needed") {
+    await recordBeforeDispatch(runtime);
     const dispatched = await dispatchMutation(runtime);
     if (!dispatched.ok) return terminate(runtime, dispatched.failure);
   }
 
   return proveOutcome(runtime);
+}
+
+async function recordBeforeDispatch(runtime) {
+  if (typeof runtime.beforeDispatch !== "function") return;
+  try {
+    await runtime.beforeDispatch({
+      session_id: runtime.input.session_id,
+      action: runtime.input.action,
+    });
+  } catch {
+    // Capture-only structural metadata may be unavailable. The action retains
+    // its own truth contract; later Recipe promotion will refuse missing data.
+  }
 }
 
 async function acquireActionableTarget(runtime) {
@@ -547,33 +562,9 @@ async function supplementCallerProof(runtime, evaluation) {
   ));
   if (callerIndex < 0) return { ok: true, evaluation };
 
-  const result = await runInternalCommand(
-    runtime,
-    ["get", "text", "body"],
-    "observation",
-  );
-  if (!result.ok) return result;
-
-  const parsed = parseStringProbe(result.receipt?.output ?? result.receipt);
-  if (!parsed.observed) {
-    return { ok: false, failure: observationFailure("proof") };
-  }
-
-  const literalMatch = findNormalizedRawTextMatch(
-    parsed.value,
-    runtime.input.postcondition.text,
-  );
-  if (literalMatch === null) return { ok: true, evaluation };
-
   const attested = await runInternalCommand(
     runtime,
-    [
-      "wait",
-      "--timeout",
-      "0",
-      "--fn",
-      renderedTextLiteralExpression(literalMatch),
-    ],
+    ["eval", renderedTextNormalizedExpression(runtime.input.postcondition.text)],
     "observation",
   );
   if (!attested.ok) {
@@ -587,10 +578,17 @@ async function supplementCallerProof(runtime, evaluation) {
     return { ok: true, evaluation };
   }
 
+  const rendered = parseBooleanProbe(attested.receipt?.output ?? attested.receipt);
+  if (!rendered.observed) {
+    return { ok: false, failure: observationFailure("proof") };
+  }
+
   const next = evaluation.slice();
   next[callerIndex] = {
     ...next[callerIndex],
-    result: { state: "passed", details: { matched: true } },
+    result: rendered.value
+      ? { state: "passed", details: { matched: true } }
+      : { state: "mismatch", details: { matched: false } },
   };
   return { ok: true, evaluation: next };
 }

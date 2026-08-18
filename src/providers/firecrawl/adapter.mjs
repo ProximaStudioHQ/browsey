@@ -31,6 +31,7 @@ import {
 import { createFirecrawlClient } from "./client.mjs";
 import { FirecrawlProviderError, normalizeFirecrawlError } from "./errors.mjs";
 import {
+  ACTIVE_SURFACE_SNAPSHOT_COMMAND,
   ACTION_OBSERVATION_MAX_ELEMENTS,
   ACTION_OBSERVATION_SNAPSHOT_COMMAND,
   PAGE_MAP_SNAPSHOT_COMMAND,
@@ -39,6 +40,7 @@ import {
   decodeScreenshotBytes,
   normalizePageMap,
   parseOpenUrl,
+  snapshotHasDialog,
   snapshotText,
   summarizePageMapExecuteOutput,
   summarizeScreenshotExecuteOutput,
@@ -483,6 +485,7 @@ export class FirecrawlAdapter {
     });
 
     try {
+      const deadlineAt = Date.now() + options.timeout_ms;
       const raw = await this.#client.executeBrowserSession(session.id, {
         code: PAGE_MAP_SNAPSHOT_COMMAND,
         timeout_ms: options.timeout_ms,
@@ -520,8 +523,43 @@ export class FirecrawlAdapter {
         );
       }
 
-      const normalized = normalizePageMap(raw, output, session, options, (value) =>
-        redactProviderString(value, session),
+      let activeObservation = null;
+      const activeTimeout = deadlineAt - Date.now();
+      if (activeTimeout >= 1000 && snapshotHasDialog(raw, output)) {
+        try {
+          const activeRaw = await this.#client.executeBrowserSession(session.id, {
+            code: ACTIVE_SURFACE_SNAPSHOT_COMMAND,
+            timeout_ms: activeTimeout,
+            ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
+          });
+          const activeOutput = normalizeExecuteOutput(activeRaw, session);
+          const activeFailed = activeRaw?.success === false ||
+            activeRaw?.error || activeOutput.exit_code !== 0 || activeOutput.killed;
+          await recordProviderCall(context, "page_map.active_surface", {
+            provider_operation: "browser.execute",
+            method: "POST",
+            session_id: sessionId,
+            request: { command: "page_map.active_surface", timeout_ms: activeTimeout },
+            response: executeResponseSummary(activeOutput),
+          }, {
+            ok: !activeFailed,
+            label: activeFailed
+              ? (activeOutput.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED)
+              : null,
+          });
+          if (!activeFailed) activeObservation = { raw: activeRaw, output: activeOutput };
+        } catch (error) {
+          await recordProviderError(context, "page_map.active_surface", error);
+        }
+      }
+
+      const normalized = normalizePageMap(
+        raw,
+        output,
+        session,
+        options,
+        (value) => redactProviderString(value, session),
+        activeObservation,
       );
       if (!normalized.ok) {
         return createReceipt(

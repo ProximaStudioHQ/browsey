@@ -78,6 +78,8 @@ export function createHttpServer({
   runtimeBuildIdentity,
   runtimeConfigurationIdentity,
   runtimeOwnerToken,
+  onSessionOwned,
+  onSessionReleased,
 } = {}) {
   if (!client || typeof client.capabilities !== "function") {
     throw new Error("createHttpServer requires a { client } (a BrowseyClient).");
@@ -119,6 +121,7 @@ export function createHttpServer({
     ...(maxHardLeaseMs === undefined ? {} : { maxHardLeaseMs }),
     ...(reapIntervalMs === undefined ? {} : { reapIntervalMs }),
     ...(stopTimeoutMs === undefined ? {} : { stopTimeoutMs }),
+    ...(onSessionReleased === undefined ? {} : { onSessionReleased }),
   });
 
   const server = http.createServer((req, res) => {
@@ -137,6 +140,7 @@ export function createHttpServer({
         artifactStore: activeArtifactStore,
         signal,
         health,
+        onSessionOwned,
       }), { signal: caller.signal }).catch((error) => {
       // Handlers are written not to throw; this is a last-resort guard so a
       // programming error becomes a clean 500 rather than a hung socket. The
@@ -196,6 +200,7 @@ async function handleRequest({
   artifactStore,
   signal,
   health,
+  onSessionOwned,
 }) {
   const start = Date.now();
   const method = req.method ?? "GET";
@@ -240,6 +245,7 @@ async function handleRequest({
       signal,
       health,
       captureId: capture.captureId,
+      onSessionOwned,
     });
     if (result.binary) {
       sendBinary(res, result.status, result.binary);
@@ -370,6 +376,7 @@ async function handleStartSession({
   signal,
   captureId,
   artifactStore,
+  onSessionOwned,
 }) {
   const parsed = await parseJsonBody(req);
   if (!parsed.ok) return parsed.error;
@@ -394,7 +401,49 @@ async function handleStartSession({
       lease,
     ),
   );
-  await lifecycle.trackStartedSession(receipt, lease);
+  const sessionId = ownedSessionId(receipt);
+  if (sessionId && typeof onSessionOwned === "function") {
+    // Register in memory before publishing the external route. Session-list
+    // reconciliation can then never mistake a newly published live route for
+    // an expired session during this request.
+    await lifecycle.trackStartedSession(receipt, lease, { registrationPending: true });
+  }
+  if (sessionId && typeof onSessionOwned === "function") {
+    try {
+      await onSessionOwned(receipt);
+    } catch (error) {
+      await lifecycle.completeStartedSessionRegistration(sessionId);
+      const cleanup = lifecycle.getSessionStatus(sessionId)
+        ? await lifecycle.stopWithDeadline(sessionId, "route_persistence_failed")
+        : {
+            timedOut: false,
+            receipt: { ok: true, operation: "stop_session", session_id: sessionId },
+          };
+      return {
+        status: 200,
+        body: sessionRegistrationFailure(receipt, cleanup, error),
+      };
+    }
+  }
+  let registration = null;
+  if (sessionId && typeof onSessionOwned === "function") {
+    registration = await lifecycle.completeStartedSessionRegistration(sessionId);
+  } else {
+    await lifecycle.trackStartedSession(receipt, lease);
+  }
+  if (sessionId && (signal.aborted || lifecycle.isDraining())) {
+    const reason = lifecycle.isDraining() ? "server_draining" : "caller_disconnected";
+    const cleanup = lifecycle.getSessionStatus(sessionId)
+      ? await lifecycle.stopWithDeadline(sessionId, reason)
+      : registration?.cleanup ?? {
+          timedOut: false,
+          receipt: { ok: true, operation: "stop_session", session_id: sessionId },
+        };
+    return {
+      status: 200,
+      body: cancelledStartFailure(receipt, cleanup, reason),
+    };
+  }
   return { status: 200, body: receipt };
 }
 
@@ -538,11 +587,26 @@ async function handlePrompt({
 }
 
 async function handleStopSession({ params, lifecycle, captureId, artifactStore }) {
+  const stopped = await lifecycle.stopWithDeadline(params.id, "explicit_stop", undefined, {
+    context: browserContext(undefined, captureId, {}, artifactStore),
+  });
   return {
     status: 200,
-    body: await lifecycle.stopSession(params.id, {
-      context: browserContext(undefined, captureId, {}, artifactStore),
-    }),
+    body: stopped.timedOut
+      ? {
+          ok: false,
+          operation: "stop_session",
+          session_id: params.id,
+          label: "timeout",
+          retry_hint: "Retry stop_session; Browsey retained cleanup ownership.",
+          error: {
+            code: "timeout",
+            message: "Browser cleanup did not finish within the bounded stop window.",
+          },
+        }
+      : stopped.error
+        ? errorBody("provider_failed", "Browser cleanup failed.")
+        : stopped.receipt,
   };
 }
 
@@ -1021,6 +1085,95 @@ function sendBinary(res, status, binary) {
 
 function errorBody(code, message) {
   return { ok: false, error: { code, message } };
+}
+
+function ownedSessionId(receipt) {
+  const ownsCleanup = receipt?.ok === true || (
+    receipt?.operation === "start_session" && receipt?.label === "cleanup_failed"
+  );
+  return ownsCleanup && typeof receipt?.session_id === "string"
+    ? receipt.session_id
+    : null;
+}
+
+function sessionRegistrationFailure(receipt, cleanupResult, error) {
+  const cleanupReceipt = cleanupResult?.receipt ?? null;
+  const cleanupOk = cleanupResult?.timedOut !== true && (
+    cleanupReceipt?.ok === true || cleanupReceipt?.label === "session_expired"
+  );
+  const causeCode = ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS"].includes(
+    error?.cause_code,
+  ) ? error.cause_code : "UNKNOWN";
+  const causeMessage = registrationCauseMessage(causeCode);
+  return {
+    ok: false,
+    operation: "start_session",
+    session_id: receipt.session_id,
+    provider: receipt.provider ?? null,
+    label: cleanupOk ? "task_failed" : "cleanup_failed",
+    retry_hint: cleanupOk
+      ? "Retry session start."
+      : "Browsey's runtime lease retained cleanup ownership and will retry.",
+    cleanup: {
+      ok: cleanupOk,
+      label: cleanupReceipt?.label ?? (cleanupResult?.timedOut ? "timeout" : "cleanup_failed"),
+      trace_id: cleanupReceipt?.trace_id ?? null,
+    },
+    error: {
+      code: error?.code === "route_persistence_failed"
+        ? "route_persistence_failed"
+        : "session_registration_failed",
+      message: cleanupOk
+        ? "Browsey could not persist session routing; the created session was stopped."
+        : "Browsey could not persist session routing and cleanup was not confirmed.",
+      cause: { code: causeCode, message: causeMessage },
+    },
+  };
+}
+
+function cancelledStartFailure(receipt, cleanupResult, reason) {
+  const cleanupReceipt = cleanupResult?.receipt ?? null;
+  const cleanupOk = cleanupResult?.timedOut !== true && (
+    cleanupReceipt?.ok === true || cleanupReceipt?.label === "session_expired"
+  );
+  return {
+    ok: false,
+    operation: "start_session",
+    session_id: receipt.session_id,
+    provider: receipt.provider ?? null,
+    label: cleanupOk ? "task_failed" : "cleanup_failed",
+    retry_hint: cleanupOk
+      ? "Start a new browser session."
+      : "Browsey's runtime lease retained cleanup ownership and will retry.",
+    cleanup: {
+      ok: cleanupOk,
+      label: cleanupReceipt?.label ?? (cleanupResult?.timedOut ? "timeout" : "cleanup_failed"),
+      trace_id: cleanupReceipt?.trace_id ?? null,
+    },
+    error: {
+      code: "session_start_cancelled",
+      message: cleanupOk
+        ? reason === "server_draining"
+          ? "The browser started while Browsey's runtime was shutting down and was released."
+          : "The browser started after its caller disconnected and was released."
+        : reason === "server_draining"
+          ? "The browser started while Browsey's runtime was shutting down; cleanup was not confirmed and the runtime retained ownership."
+          : "The browser started after its caller disconnected; cleanup was not confirmed and the runtime retained ownership.",
+    },
+  };
+}
+
+function registrationCauseMessage(code) {
+  if (["ENOSPC", "EDQUOT"].includes(code)) {
+    return "The filesystem containing Browsey's private runtime state has no free space.";
+  }
+  if (["EACCES", "EPERM"].includes(code)) {
+    return "Browsey cannot write to its private runtime-state directory.";
+  }
+  if (code === "EROFS") {
+    return "Browsey's private runtime-state directory is on a read-only filesystem.";
+  }
+  return "Browsey could not write its private runtime-state record.";
 }
 
 function evidenceNotFound() {

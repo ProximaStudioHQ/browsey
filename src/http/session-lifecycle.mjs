@@ -24,6 +24,7 @@ export function createSessionLifecycle({
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  onSessionReleased,
 } = {}) {
   if (!client || typeof client.stop_session !== "function") {
     throw new TypeError("createSessionLifecycle requires a client.stop_session function.");
@@ -105,7 +106,7 @@ export function createSessionLifecycle({
     });
   }
 
-  async function trackStartedSession(receipt, requestedLease) {
+  async function trackStartedSession(receipt, requestedLease, options = {}) {
     const sessionId = ownedSessionId(receipt);
     if (!sessionId) return receipt;
     const lease = resolveSessionLease(requestedLease);
@@ -123,6 +124,7 @@ export function createSessionLifecycle({
         inFlight: 0,
         stopPromise: null,
         stopCaptureId: null,
+        registrationPending: options.registrationPending === true,
       });
       expiredSessionHints.delete(sessionId);
     }
@@ -130,7 +132,7 @@ export function createSessionLifecycle({
 
     // A start request may finish while shutdown is already draining. Adopt the
     // resource, then immediately release it through the same public stop rail.
-    if (draining) {
+    if (draining && sessions.get(sessionId)?.registrationPending !== true) {
       const remaining = drainDeadlineAt === null
         ? stopTimeoutMs
         : Math.max(1, drainDeadlineAt - Date.now());
@@ -141,6 +143,42 @@ export function createSessionLifecycle({
       );
     }
     return receipt;
+  }
+
+  async function completeStartedSessionRegistration(sessionId) {
+    const record = sessions.get(sessionId);
+    if (!record) {
+      // Cleanup may have won while an external route publisher was still in
+      // flight. Releasing again after publication makes that race idempotent
+      // and prevents a newly written stale route from surviving.
+      try {
+        await onSessionReleased?.(sessionId);
+      } catch {
+        // The provider is already released; route reconciliation stays
+        // ancillary to that authoritative cleanup result.
+      }
+      return {
+        owned: false,
+        cleanup: {
+          timedOut: false,
+          receipt: { ok: true, operation: "stop_session", session_id: sessionId },
+        },
+      };
+    }
+
+    record.registrationPending = false;
+    notifyActivityChanged();
+    if (!draining) return { owned: true, cleanup: null };
+
+    const remaining = drainDeadlineAt === null
+      ? stopTimeoutMs
+      : Math.max(1, drainDeadlineAt - Date.now());
+    const cleanup = await stopWithDeadline(
+      sessionId,
+      "server_draining",
+      Math.min(stopTimeoutMs, remaining),
+    );
+    return { owned: sessions.has(sessionId), cleanup };
   }
 
   async function runRequest(operation, { signal } = {}) {
@@ -237,6 +275,13 @@ export function createSessionLifecycle({
             );
           }
           sessions.delete(sessionId);
+          try {
+            await onSessionReleased?.(sessionId);
+          } catch {
+            // Browser cleanup is authoritative. A transport-owned routing
+            // record can be reconciled independently and must not turn a
+            // confirmed provider stop into a false cleanup failure.
+          }
         } else {
           record.lifecycleState = "cleanup_failed";
         }
@@ -258,7 +303,7 @@ export function createSessionLifecycle({
     }
   }
 
-  async function stopWithDeadline(sessionId, reason, timeoutMs) {
+  async function stopWithDeadline(sessionId, reason, timeoutMs = stopTimeoutMs, options = {}) {
     const controller = new AbortController();
     let timer;
     const timeout = new Promise((resolve) => {
@@ -268,6 +313,7 @@ export function createSessionLifecycle({
       }, timeoutMs);
     });
     const stopped = stopSession(sessionId, {
+      ...options,
       reason,
       timeout_ms: timeoutMs,
       signal: controller.signal,
@@ -412,14 +458,17 @@ export function createSessionLifecycle({
   return Object.freeze({
     resolveSessionLease,
     trackStartedSession,
+    completeStartedSessionRegistration,
     runRequest,
     runSessionOperation,
     stopSession,
+    stopWithDeadline,
     reapExpiredSessions,
     drain,
     getSessionStatus,
     listSessionStatuses,
     runtimeHealthStatus,
+    isDraining: () => draining,
   });
 }
 

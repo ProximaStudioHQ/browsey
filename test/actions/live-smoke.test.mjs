@@ -19,7 +19,9 @@ test(
     let stopped = false;
 
     try {
-      const started = await browsey.start_session({}, context);
+      const started = await browsey.start_session({
+        viewport: { width: 2000, height: 1100 },
+      }, context);
       assert.equal(started.ok, true, failure("start_session", started));
       sessionId = started.session?.session_id ?? started.session_id;
       assert.ok(sessionId, "start_session returned a session_id");
@@ -93,6 +95,21 @@ test(
       );
       assertSucceeded(clicked, "click");
       assertProof(clicked, "caller", "text_visible");
+
+      const largeViewportText = await browsey.run_action(
+        {
+          session_id: sessionId,
+          action: {
+            type: "click",
+            target: { role: "tab", name: "02 · Kitesurf" },
+          },
+          postcondition: { kind: "text_visible", text: "routing rule" },
+          timeout_ms: 30000,
+        },
+        context,
+      );
+      assertSucceeded(largeViewportText, "large-viewport rendered-text click");
+      assertProof(largeViewportText, "caller", "text_visible");
 
       const checked = await browsey.run_action(
         {
@@ -250,6 +267,8 @@ async function startFixture() {
             </form>
             <label><input type="checkbox"> Remember me</label>
             <p id="status" aria-live="polite">${saved ? "Saved" : "Ready"}</p>
+            <button id="large-viewport-tab" type="button" role="tab">02 · Kitesurf</button>
+            <p id="large-viewport-status" style="text-transform: uppercase">Waiting</p>
             <p hidden>Hidden proof sentinel</p>
             <div style="height: 200vh" aria-hidden="true"></div>
             <button id="offscreen-action" type="button">Offscreen action</button>
@@ -272,6 +291,9 @@ async function startFixture() {
           <script>
             document.querySelector("#offscreen-action").addEventListener("click", () => {
               document.querySelector("#offscreen-status").textContent = "Offscreen clicked";
+            });
+            document.querySelector("#large-viewport-tab").addEventListener("click", () => {
+              document.querySelector("#large-viewport-status").textContent = "The routing rule";
             });
             document.querySelector("#nested-action").addEventListener("click", () => {
               document.querySelector("#nested-status").textContent = "Nested clicked";

@@ -32,6 +32,11 @@ browsey screenshot <session-id> --json
 browsey session stop <session-id> --json
 ```
 
+On a dense page, request `{"detail":"structure"}` through `browsey page
+<session-id> --input - --json`, then make a second page request with a semantic
+`within` target. Preserve the returned scope and completeness fields when
+reporting evidence; a scoped map is intentionally not a whole-page claim.
+
 Run `browsey session stop` in cleanup even after an app failure. For a durable
 regression check, encode the reproduced flow as a suite and run
 `browsey verify <suite.json> --json`.

@@ -38,7 +38,7 @@ Usage:
   browsey session status <session-id> [--json]
   browsey session list [--json]
   browsey session stop <session-id> [--capture <capture-id>] [--json]
-  browsey page <session-id> [--capture <capture-id>] [--json]
+  browsey page <session-id> [--input <json|->] [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
   browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
   browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]

@@ -12,6 +12,7 @@ import {
 import { browseyVersion } from "./version.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
+const SELF_TEST_CLEANUP_TIMEOUT_MS = 15_000;
 
 export async function runSelfTestCli(argv = [], deps = {}) {
   const stdout = deps.stdout ?? ((value) => process.stdout.write(value));
@@ -34,7 +35,13 @@ export async function runSelfTestCli(argv = [], deps = {}) {
     writeSessionRoute: deps.writeSessionRoute ?? writeSessionRoute,
     removeSessionRoute: deps.removeSessionRoute ?? removeSessionRoute,
     version: deps.version ?? browseyVersion,
+    signalTarget: deps.signalTarget ?? process,
   };
+
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new Error("Browsey self-test was interrupted."));
+  operations.signalTarget.on("SIGINT", interrupt);
+  operations.signalTarget.on("SIGTERM", interrupt);
 
   let fixture = null;
   let sessionId = null;
@@ -52,13 +59,13 @@ export async function runSelfTestCli(argv = [], deps = {}) {
       method: "POST",
       path: "/sessions",
       body: { url: fixture.url },
-    });
+    }, { signal: controller.signal });
     sessionId = typeof started?.session_id === "string" ? started.session_id : null;
     if (sessionId) await operations.writeSessionRoute(sessionId, route);
     requireSuccess(started, "start_session");
     phases.push(phase("start_session", started));
 
-    const mapped = await call(route, sessionId, "page_map", {}, operations);
+    const mapped = await call(route, sessionId, "page_map", {}, operations, controller.signal);
     requireSuccess(mapped, "page_map");
     phases.push(phase("page_map", mapped));
 
@@ -68,7 +75,7 @@ export async function runSelfTestCli(argv = [], deps = {}) {
         target: { role: "textbox", name: "Email" },
         value: "self-test@example.com",
       },
-    }, operations);
+    }, operations, controller.signal);
     requireSuccess(filled, "fill");
     phases.push(phase("fill", filled));
 
@@ -78,13 +85,13 @@ export async function runSelfTestCli(argv = [], deps = {}) {
         target: { role: "button", name: "Save" },
       },
       postcondition: { kind: "text_visible", text: "Saved" },
-    }, operations);
+    }, operations, controller.signal);
     requireSuccess(clicked, "click_with_proof");
     phases.push(phase("click_with_proof", clicked));
 
     const screenshot = await call(route, sessionId, "command", {
       command: ["screenshot"],
-    }, operations);
+    }, operations, controller.signal);
     requireSuccess(screenshot, "screenshot");
     if (!screenshot.evidence?.screenshot?.evidence_id && !screenshot.evidence?.screenshot?.ref) {
       throw new Error("screenshot returned no evidence reference.");
@@ -103,7 +110,7 @@ export async function runSelfTestCli(argv = [], deps = {}) {
           socket_path: route.socket_path,
           method: "DELETE",
           path: `/sessions/${sessionId}`,
-        });
+        }, { timeout_ms: SELF_TEST_CLEANUP_TIMEOUT_MS });
         cleanup = cleanupSummary(stopped);
         if (stopped?.ok === true || stopped?.label === "session_expired") {
           await operations.removeSessionRoute(sessionId);
@@ -130,6 +137,8 @@ export async function runSelfTestCli(argv = [], deps = {}) {
         };
       }
     }
+    operations.signalTarget.removeListener("SIGINT", interrupt);
+    operations.signalTarget.removeListener("SIGTERM", interrupt);
   }
 
   const ok = failure === null && cleanup?.ok === true && fixtureCleanup.ok === true;
@@ -151,13 +160,13 @@ export async function runSelfTestCli(argv = [], deps = {}) {
   return ok ? EXIT.OK : EXIT.FAILED;
 }
 
-async function call(route, sessionId, operation, body, operations) {
+async function call(route, sessionId, operation, body, operations, signal) {
   return operations.requestRuntime({
     socket_path: route.socket_path,
     method: "POST",
     path: `/sessions/${sessionId}/${operation}`,
     body,
-  });
+  }, { signal });
 }
 
 function requireSuccess(receipt, name) {

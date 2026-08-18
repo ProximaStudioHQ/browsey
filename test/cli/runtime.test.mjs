@@ -206,6 +206,30 @@ test("capturable runtime commands forward the capture ID only as an HTTP header"
   }
 });
 
+test("page accepts typed progressive-disclosure input from stdin", async () => {
+  const h = harness({
+    readStdin: async () => JSON.stringify({
+      detail: "structure",
+      max_structure: 40,
+    }),
+  });
+  const code = await runRuntimeCli([
+    "page",
+    "bsn_test",
+    "--input",
+    "-",
+    "--json",
+  ], h.deps);
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0], {
+    socket_path: "/run/local.sock",
+    method: "POST",
+    path: "/sessions/bsn_test/page_map",
+    body: { detail: "structure", max_structure: 40 },
+  });
+});
+
 test("typed screenshot CLI options use the screenshot route while omitted options preserve legacy command", async () => {
   const legacy = harness();
   assert.equal(
@@ -554,6 +578,29 @@ test("session start tears down a created session when route persistence fails", 
   assert.equal(h.err(), "");
 });
 
+test("low-disk route persistence failure reports the safe cause and confirmed cleanup", async () => {
+  const noSpace = new Error("ENOSPC: no space left on device, open '/private/machine/path'");
+  noSpace.code = "ENOSPC";
+  const h = harness({
+    writeSessionRoute: async () => { throw noSpace; },
+  });
+
+  const code = await runRuntimeCli(
+    ["session", "start", "https://example.com", "--json"],
+    h.deps,
+  );
+
+  assert.equal(code, 1);
+  const result = JSON.parse(h.out());
+  assert.equal(result.error.code, "route_persistence_failed");
+  assert.deepEqual(result.error.cause, {
+    code: "ENOSPC",
+    message: "The filesystem containing Browsey's private runtime state has no free space.",
+  });
+  assert.equal(result.cleanup.ok, true);
+  assert.doesNotMatch(h.out(), /private\/machine\/path/);
+});
+
 test("session start surfaces unconfirmed cleanup after route persistence fails", async () => {
   let stopAttempts = 0;
   const h = harness({
@@ -635,6 +682,62 @@ test("action accepts an envelope from stdin without echoing it to diagnostics", 
   assert.equal(code, 0);
   assert.deepEqual(h.requests[0].body, input);
   assert.doesNotMatch(h.out() + h.err(), /SYNTHETIC_SECRET/);
+});
+
+test("action JSON output preserves a self-correcting validation retry hint", async () => {
+  const h = harness({
+    requestRuntime: async () => ({
+      ok: false,
+      operation: "run_action",
+      label: "validation_failed",
+      retry_hint: "Set postcondition.kind to one of: none | url_changed | page_changed.",
+      error: {
+        label: "validation_failed",
+        message: "postcondition.kind is required. Accepted values: none | url_changed | page_changed.",
+      },
+    }),
+  });
+  const code = await runRuntimeCli([
+    "action",
+    "bsn_test",
+    "--input",
+    '{"action":{"type":"navigate","url":"https://example.com"},"postcondition":{"type":"page_map"}}',
+    "--json",
+  ], h.deps);
+
+  assert.equal(code, 1);
+  const result = JSON.parse(h.out());
+  assert.match(result.error.message, /postcondition\.kind/);
+  assert.match(result.retry_hint, /postcondition\.kind/);
+});
+
+test("session start stdin carries auth inputs without echoing them", async () => {
+  for (const secretInput of [
+    { profile_key: "private-profile-reference" },
+    { storage_state: "/private/auth-storage-state.json" },
+  ]) {
+    const secret = Object.values(secretInput)[0];
+    const h = harness({
+      readStdin: async () => JSON.stringify({
+        url: "https://example.com/account",
+        ...secretInput,
+      }),
+    });
+    const code = await runRuntimeCli([
+      "session",
+      "start",
+      "--input",
+      "-",
+      "--json",
+    ], h.deps);
+
+    assert.equal(code, 0);
+    assert.deepEqual(h.requests[0].body, {
+      url: "https://example.com/account",
+      ...secretInput,
+    });
+    assert.doesNotMatch(h.out() + h.err(), new RegExp(secret.replaceAll("/", "\\/")));
+  }
 });
 
 test("command preserves argv after the separator", async () => {

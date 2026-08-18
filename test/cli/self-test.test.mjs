@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 
 import { runSelfTestCli } from "../../src/cli/self-test.mjs";
@@ -6,6 +7,7 @@ import { runSelfTestCli } from "../../src/cli/self-test.mjs";
 function harness(overrides = {}) {
   const output = [];
   const requests = [];
+  const removed = [];
   let fixtureClosed = 0;
   const deps = {
     stdout: (value) => output.push(value),
@@ -17,7 +19,7 @@ function harness(overrides = {}) {
     }),
     ensureRuntime: async () => ({ provider: "local", socket_path: "/run/local.sock" }),
     writeSessionRoute: async () => {},
-    removeSessionRoute: async () => {},
+    removeSessionRoute: async (sessionId) => { removed.push(sessionId); },
     requestRuntime: async (request) => {
       requests.push(request);
       if (request.method === "POST" && request.path === "/sessions") {
@@ -42,6 +44,7 @@ function harness(overrides = {}) {
   return {
     deps,
     requests,
+    removed,
     out: () => output.join(""),
     fixtureClosed: () => fixtureClosed,
   };
@@ -170,4 +173,54 @@ test("self-test returns a structured failure when fixture cleanup throws", async
   assert.equal(result.fixture_cleanup.ok, false);
   assert.equal(result.error.label, "fixture_cleanup_failed");
   assert.match(result.error.message, /fixture cleanup failure/);
+});
+
+test("SIGTERM aborts self-test work but still performs a fresh bounded session cleanup", async () => {
+  const signals = new EventEmitter();
+  let signalSeen;
+  let pageStarted;
+  const pageEntered = new Promise((resolve) => { pageStarted = resolve; });
+  const requests = [];
+  const h = harness({
+    signalTarget: signals,
+    requestRuntime: async (request, options = {}) => {
+      requests.push(request);
+      if (request.method === "POST" && request.path === "/sessions") {
+        return {
+          ok: true,
+          operation: "start_session",
+          session_id: "bsn_interrupted",
+          provider: "local",
+        };
+      }
+      if (request.method === "DELETE") {
+        assert.equal(options.signal, undefined, "cleanup owns a fresh signal budget");
+        assert.equal(options.timeout_ms, 15_000, "cleanup has a bounded transport budget");
+        return {
+          ok: true,
+          operation: "stop_session",
+          session_id: "bsn_interrupted",
+        };
+      }
+      signalSeen = options.signal;
+      pageStarted();
+      await new Promise((_, reject) => options.signal.addEventListener("abort", () => {
+        const error = new Error("interrupted");
+        error.code = "ABORT_ERR";
+        reject(error);
+      }, { once: true }));
+    },
+  });
+
+  const running = runSelfTestCli(["--json"], h.deps);
+  await pageEntered;
+  signals.emit("SIGTERM");
+  const code = await running;
+
+  assert.equal(code, 1);
+  assert.equal(signalSeen.aborted, true);
+  assert.equal(requests.at(-1).method, "DELETE");
+  assert.deepEqual(h.removed, ["bsn_interrupted"]);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+  assert.equal(signals.listenerCount("SIGINT"), 0);
 });

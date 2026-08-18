@@ -21,6 +21,8 @@ import {
 import { PROTOCOL_GUARD_CONTROL } from "../providers/local/protocol-guard.mjs";
 
 const REPLAY_PARAMETER_VALUES = Symbol("browsey.recipe.replay-parameter-values");
+const REPEAT_READINESS_TIMEOUT_MS = 2_000;
+const REPEAT_READINESS_POLL_INTERVAL_MS = 100;
 
 const DRIFT_LABELS = new Set([
   "navigation_failed",
@@ -745,10 +747,12 @@ async function runClickButtonNode({ client, sessionId, node, context, proof }) {
   for (;;) {
     // The target is resolved fresh before every iteration; a stale resolution
     // can never justify a dispatch.
-    const inspected = await client[PROTOCOL_GUARD_CONTROL]({
-      session_id: sessionId,
-      operation: "inspect_click_button",
+    const inspected = await inspectRepeatClickTarget({
+      client,
+      sessionId,
       target: node.target,
+      context,
+      waitForReadiness: repeat !== null && clicks > 0,
     });
     if (inspected?.ok !== true) {
       return {
@@ -818,6 +822,34 @@ async function runClickButtonNode({ client, sessionId, node, context, proof }) {
     }
     provedCount = progressed.count;
     proofs.push(proof("click_progress", true, receipt.trace_id));
+  }
+}
+
+async function inspectRepeatClickTarget({
+  client,
+  sessionId,
+  target,
+  context,
+  waitForReadiness,
+}) {
+  const now = context.monotonicNow ?? Date.now;
+  const deadline = now() + REPEAT_READINESS_TIMEOUT_MS;
+  for (;;) {
+    const inspected = await client[PROTOCOL_GUARD_CONTROL]({
+      session_id: sessionId,
+      operation: "inspect_click_button",
+      target,
+    });
+    if (
+      waitForReadiness !== true ||
+      inspected?.ok === true ||
+      inspected?.label !== "target_not_actionable" ||
+      now() >= deadline
+    ) return inspected;
+
+    await (context.delay
+      ? context.delay(REPEAT_READINESS_POLL_INTERVAL_MS)
+      : new Promise((resolve) => setTimeout(resolve, REPEAT_READINESS_POLL_INTERVAL_MS)));
   }
 }
 

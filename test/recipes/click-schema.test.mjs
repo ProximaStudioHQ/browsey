@@ -117,4 +117,12 @@ test("Recipe v5 repeat declarations stay bounded and closed", () => {
   assert.ok(validateRecipe(wrongTerminal).errors.some(
     (error) => error.code === "invalid_proof",
   ));
+
+  const unsupportedRole = recipeV5();
+  unsupportedRole.nodes[1].repeat.progress.match.role = "story-card";
+  unsupportedRole.digest = computeRecipeDigest(unsupportedRole);
+  assert.ok(validateRecipe(unsupportedRole).errors.some((error) => (
+    error.path === "$.nodes[1].repeat.progress.match.role" &&
+    error.code === "invalid_target"
+  )));
 });

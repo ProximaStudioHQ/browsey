@@ -957,6 +957,24 @@ test("run_action validation fails before queueing or provider calls", async () =
   assert.deepEqual(events.map((event) => event.type), ["action.end"]);
 });
 
+test("run_action SDK returns a self-correcting postcondition kind diagnostic", async () => {
+  const adapter = createActionAdapter();
+  const browsey = createBrowsey({ adapter });
+
+  const receipt = await browsey.run_action({
+    session_id: "bsn_1",
+    action: { type: "navigate", url: "https://example.com" },
+    postcondition: { type: "page_map" },
+  }, { trace: false });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
+  assert.match(receipt.error.message, /postcondition\.kind/);
+  assert.match(receipt.error.message, /none.*url_contains.*page_changed/);
+  assert.match(receipt.retry_hint, /postcondition\.kind/);
+  assert.deepEqual(adapter.calls, []);
+});
+
 test("createBrowsey rejects unsupported public providers before provider calls", async () => {
   const adapter = createFakeAdapter();
   const browsey = createBrowsey({ adapter });
@@ -1293,6 +1311,13 @@ test("submitted values stay scrubbed from later receipts until session teardown"
       url: `https://example.test/echo?q=${secret}`,
       text: `page copied ${secret}`,
       elements: [],
+      structure: [{ role: "region", name: `Results ${secret}` }],
+      active_surface: { role: "dialog", name: `Confirm ${secret}` },
+      scope: {
+        kind: "semantic_subtree",
+        requested: { role: "region", name: secret },
+        matched: { role: "region", name: `Results ${secret}` },
+      },
     },
   }, context);
   const browsey = createBrowsey({ adapter });
@@ -1307,6 +1332,10 @@ test("submitted values stay scrubbed from later receipts until session teardown"
   assert.doesNotMatch(JSON.stringify(later), new RegExp(secret));
   assert.match(later.current_url, /redacted-command-value/);
   assert.equal(later.page_map.text, "[redacted-command-value]");
+  assert.doesNotMatch(JSON.stringify(later.page_map), new RegExp(secret));
+  assert.match(later.page_map.structure[0].name, /redacted-command-value/);
+  assert.match(later.page_map.active_surface.name, /redacted-command-value/);
+  assert.match(later.page_map.scope.requested.name, /redacted-command-value/);
 });
 
 test("read-only wait text is not remembered as a secret in later page maps", async () => {

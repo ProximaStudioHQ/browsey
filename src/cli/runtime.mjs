@@ -16,6 +16,7 @@ import {
 } from "../http/session-lifecycle.mjs";
 import {
   ensureRuntime,
+  createRoutePersistenceError,
   listSessionRoutes,
   readSessionRoute,
   removeSessionRoute,
@@ -32,7 +33,7 @@ const USAGE = `Usage:
   browsey session status <session-id> [--json]
   browsey session list [--json]
   browsey session stop <session-id> [--capture <capture-id>] [--json]
-  browsey page <session-id> [--capture <capture-id>] [--json]
+  browsey page <session-id> [--input <json|->] [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
   browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
   browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]
@@ -43,7 +44,8 @@ const USAGE = `Usage:
 
 The default local runtime starts automatically over an owner-only Unix socket.
 No service process or TCP port is required. Use --input - for sensitive action
-values so they are read from stdin instead of appearing in the process list.
+or session JSON so values are read from stdin instead of appearing in the
+process list.
 `;
 
 export async function runRuntimeCli(argv = [], deps = {}) {
@@ -153,7 +155,8 @@ async function execute(parsed, operations) {
           provider: parsed.provider,
           socket_path: runtime.socket_path,
         });
-      } catch {
+      } catch (cause) {
+        const persistenceError = createRoutePersistenceError(cause);
         const cleanup = await cleanupUnroutedSession({
           operations,
           socket_path: runtime.socket_path,
@@ -175,6 +178,10 @@ async function execute(parsed, operations) {
               message: cleanup.ok
                 ? "Browsey could not persist session routing; the created session was stopped."
                 : "Browsey could not persist session routing and cleanup was not confirmed.",
+              cause: {
+                code: persistenceError.cause_code,
+                message: persistenceError.public_message,
+              },
             },
           },
           kind: "start",
@@ -213,7 +220,10 @@ async function execute(parsed, operations) {
   if (parsed.operation === "status") {
     request = { method: "GET", path: `/sessions/${parsed.session_id}` };
   } else if (parsed.operation === "page") {
-    request = { method: "POST", path: `/sessions/${parsed.session_id}/page_map`, body: {} };
+    const body = parsed.input === null
+      ? {}
+      : await readJsonObjectInput(parsed.input, operations);
+    request = { method: "POST", path: `/sessions/${parsed.session_id}/page_map`, body };
   } else if (parsed.operation === "stop") {
     request = { method: "DELETE", path: `/sessions/${parsed.session_id}` };
   } else if (parsed.operation === "screenshot") {
@@ -403,10 +413,15 @@ function parseSessionOperation(operation, argv, options = {}) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--json") parsed.json = true;
-    else if (["action", "batch_run"].includes(operation) && arg === "--input") {
+    else if (["page", "action", "batch_run"].includes(operation) && arg === "--input") {
+      if (parsed.input !== null) return { ok: false, error: "--input may be specified only once." };
       const value = argv[++i];
       if (value === undefined) return { ok: false, error: "--input requires JSON or -." };
       parsed.input = value;
+    } else if (["page", "action", "batch_run"].includes(operation) && arg.startsWith("--input=")) {
+      if (parsed.input !== null) return { ok: false, error: "--input may be specified only once." };
+      parsed.input = arg.slice(8);
+      if (parsed.input === "") return { ok: false, error: "--input requires JSON or -." };
     } else if (CAPTURABLE_OPERATIONS.has(operation) && arg === "--capture") {
       const error = setCaptureId(parsed, argv[++i]);
       if (error) return { ok: false, error };

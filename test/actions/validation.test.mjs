@@ -212,6 +212,35 @@ test("requires a non-none caller postcondition for click", () => {
   );
 });
 
+test("postcondition discriminator errors name kind, list accepted values, and guide retry", () => {
+  const action = { type: "navigate", url: "https://example.com" };
+  const accepted = [
+    "none",
+    "url_contains",
+    "url_matches",
+    "url_changed",
+    "text_visible",
+    "visible",
+    "gone",
+    "value_equals",
+    "checked",
+    "unchecked",
+    "page_changed",
+  ];
+
+  for (const postcondition of [
+    { type: "page_map" },
+    { kind: "custom-proof" },
+    { kind: 42 },
+  ]) {
+    const receipt = assertInvalid({ session_id: "bsn_1", action, postcondition });
+    assert.match(receipt.error.message, /postcondition\.kind/);
+    for (const kind of accepted) assert.match(receipt.error.message, new RegExp(`\\b${kind}\\b`));
+    assert.match(receipt.retry_hint, /postcondition\.kind/);
+    assert.doesNotMatch(JSON.stringify(receipt), /custom-proof|page_map/);
+  }
+});
+
 test("accepts only closed canonical url_matches proofs", () => {
   const accepted = validateRunActionInput({
     session_id: "bsn_1",
