@@ -518,6 +518,14 @@ tool). Three ways in:
 - **HTTP service** — `browsey serve` exposes those same primitives over HTTP for
   non-Node consumers, behind Bearer auth (`BROWSEY_API_KEY`).
 
+For the managed Railway HTTP service, the repository `Dockerfile` pins the
+Playwright image to the same version as `package-lock.json`. Attach a volume at
+`/data`, set `BROWSEY_ARTIFACT_ROOT=/data` and `RAILWAY_RUN_UID=0`, and keep the
+service on Railway's private network. The startup script initializes the
+root-owned volume and then runs Browsey and Chromium as `pwuser`. Every HTTP
+route, including `/health`, requires the bearer key, so verify it with an
+authenticated smoke rather than an unauthenticated platform health check.
+
 The consuming agent drives the command rail directly. Optionally, `run_prompt`
 adds a **bring-your-own-model brain** (goal in, receipt out) that loops
 `page_map → decide → run_command` for you — the model is injected, so you point
