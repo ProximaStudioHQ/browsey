@@ -9,10 +9,11 @@ fi
 
 mkdir -p "$artifact_root"
 
+# Railway private DNS can be IPv6-only; Node's :: listener also accepts IPv4.
 if [[ "$(id -u)" == "0" ]]; then
   chown pwuser:pwuser "$artifact_root"
   exec /usr/sbin/runuser -u pwuser -- \
-    bash bin/browsey serve --host 0.0.0.0
+    bash bin/browsey serve --host ::
 fi
 
-exec bash bin/browsey serve --host 0.0.0.0
+exec bash bin/browsey serve --host ::
