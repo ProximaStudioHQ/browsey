@@ -186,6 +186,7 @@ test("guard refuses incomplete service-worker isolation", async () => {
   for (const fixture of [
     harness({ serviceWorkerBypass: false }),
     harness({ serviceWorkers: [{}] }),
+    harness({ serviceWorkers: [{ url: () => "https://golf.example/sw.js" }] }),
   ]) {
     await assert.rejects(
       armProtocolReadOnlyGuard({
@@ -197,13 +198,28 @@ test("guard refuses incomplete service-worker isolation", async () => {
     );
   }
 
+  // Built-in browser extension component workers (chrome-extension://) are ignored.
+  const withExt = harness({
+    serviceWorkers: [{ url: () => "chrome-extension://admccjkmockfdflocgggjfgdacdodkdf/background.js" }],
+  });
+  const extGuard = await armProtocolReadOnlyGuard({
+    cdp_url: "ws://fixture",
+    allowed_hosts: ["golf.example"],
+    connectOverCDP: withExt.connectOverCDP,
+  });
+  assert.equal(extGuard.attestation().active, true);
+  withExt.context.emit("serviceworker", {
+    url: () => "chrome-extension://admccjkmockfdflocgggjfgdacdodkdf/background.js",
+  });
+  extGuard.assertHealthy();
+
   const fixture = harness();
   const guard = await armProtocolReadOnlyGuard({
     cdp_url: "ws://fixture",
     allowed_hosts: ["golf.example"],
     connectOverCDP: fixture.connectOverCDP,
   });
-  fixture.context.emit("serviceworker", {});
+  fixture.context.emit("serviceworker", { url: () => "https://golf.example/sw.js" });
   assert.throws(
     () => guard.assertHealthy(),
     (error) => error.code === "PROTOCOL_POLICY_VIOLATION",

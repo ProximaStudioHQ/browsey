@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createFileCaptureStore } from "../capture/store.mjs";
 import {
   redactEvidenceData,
+  redactEvidenceString,
   sanitizePublicEvidenceOutput,
 } from "../core/evidence.mjs";
 import { createRecipeService } from "../recipes/service.mjs";
@@ -14,6 +15,57 @@ import { createProviderClient } from "./provider-client.mjs";
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const BROWSER_COMMANDS = new Set(["validate", "replay"]);
 const FILE_INPUT_COMMANDS = new Set(["promote", "derive", "activate"]);
+
+const SUBCOMMAND_HELP = Object.freeze({
+  promote: `Usage:
+  browsey recipe promote <capture-id> --input <spec-json|path|->
+
+Minimal v1/v2 promotion JSON:
+  {
+    "recipe_id": "my-recipe",
+    "extractions": [{
+      "page_map_sequence": 2,
+      "collection": "elements",
+      "match": { "role": "link", "name_prefix": "..." },
+      "project": ["name"],
+      "output_path": "items",
+      "proof": { "require_untruncated": true, "min_items": 1, "max_items": 100, "unique_by": ["name"] }
+    }],
+    "output_contract": {
+      "schema_id": "my-schema",
+      "schema_version": 1,
+      "json_schema": {
+        "type": "object",
+        "required": ["items"],
+        "properties": { "items": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } }, "additionalProperties": false } } },
+        "additionalProperties": false
+      }
+    }
+  }
+`,
+  derive: `Usage:
+  browsey recipe derive <recipe-id> <version> --input <derive-json|path|->
+
+Derive v3 parameterized Recipe JSON:
+  {
+    "tool": { "name": "tool_slug", "title": "Human Title", "description": "What it collects." },
+    "network_policy": { "allow_private_networks": true },
+    "bindings": [{
+      "slot_id": "<slot_id from recipe inspect --eligible-inputs>",
+      "codec": "slug_v1",
+      "input": { "name": "param", "title": "Param", "description": "...", "schema": { "type": "string" } }
+    }]
+  }
+Codecs: component_text_v1, uint_decimal_v1, slug_v1, date_v1, month_v1, week_v1, time_v1, boolean_v1.
+Set network_policy.allow_private_networks: true for Local loopback/private development targets.
+`,
+  activate: `Usage:
+  browsey recipe activate <recipe-id> <version> --input <lifecycle-json|path|->
+
+Activation JSON:
+  { "validation_id": "<val_id from recipe validate>", "expected_active_version": null }
+`,
+});
 
 const USAGE = `Usage:
   browsey recipe promote <capture-id> --input <spec-json|path|->
@@ -30,6 +82,7 @@ const USAGE = `Usage:
 Promotion input is the promotion spec. Validation and replay input is the
 Recipe inputs object. Lifecycle input carries validation_id and/or
 expected_active_version as required by the selected command.
+Run \`browsey recipe <subcommand> --help\` for subcommand JSON templates.
 
 All successful and operational-failure responses are JSON.
 `;
@@ -48,7 +101,7 @@ export async function runRecipeCli(argv = [], deps = {}) {
     return EXIT.USAGE;
   }
   if (parsed.help) {
-    stdout(USAGE);
+    stdout(SUBCOMMAND_HELP[parsed.help_command] ?? USAGE);
     return EXIT.OK;
   }
 
@@ -73,9 +126,26 @@ export async function runRecipeCli(argv = [], deps = {}) {
 
 function parseRecipeArgs(argv) {
   if (argv.includes("-h") || argv.includes("--help")) {
-    return argv.length === 1
-      ? { ok: true, help: true }
-      : { ok: false, error: "--help cannot be combined with another argument." };
+    if (argv.length === 1) return { ok: true, help: true, help_command: null };
+    if (
+      argv.length === 2 &&
+      ["-h", "--help"].includes(argv[1]) &&
+      [
+        "promote",
+        "list",
+        "inspect",
+        "derive",
+        "tool",
+        "validate",
+        "activate",
+        "replay",
+        "rollback",
+        "retire",
+      ].includes(argv[0])
+    ) {
+      return { ok: true, help: true, help_command: argv[0] };
+    }
+    return { ok: false, error: "--help cannot be combined with another argument." };
   }
 
   const [command, ...rest] = argv;
@@ -390,12 +460,17 @@ function isPlainObject(value) {
 }
 
 function commandFailure(error) {
+  const code = typeof error?.code === "string" ? error.code : "command_failed";
+  const exposeMessage =
+    (error instanceof TypeError || error?.expose === true) &&
+    typeof error?.message === "string" &&
+    error.message.trim() !== "";
   return {
     ok: false,
     status: "command_failed",
     error: {
-      code: typeof error?.code === "string" ? error.code : "command_failed",
-      message: "Recipe command failed.",
+      code,
+      message: exposeMessage ? redactEvidenceString(error.message) : "Recipe command failed.",
     },
   };
 }

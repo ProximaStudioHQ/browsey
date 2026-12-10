@@ -7,7 +7,9 @@ import {
   redactKnownValues,
   writeEvidenceArtifact,
 } from "../../core/evidence.mjs";
+import { detectChallenge } from "../../core/challenge.mjs";
 import {
+  createChallengeReceipt,
   createErrorReceipt,
   createReceipt,
   createCommandRejectedReceipt,
@@ -255,7 +257,7 @@ export class LocalAdapter {
       });
     } catch (error) {
       await recordProviderError(context, "start_session", error);
-      return providerErrorReceipt("start_session", {}, context);
+      return providerErrorReceipt("start_session", {}, context, error);
     }
 
     if (this.#resolveBrowserEnvironment) {
@@ -746,6 +748,10 @@ export class LocalAdapter {
         message: observation.message ?? "Action state observation failed.",
       };
     }
+    const challenge = detectChallenge(observation.state);
+    if (challenge) {
+      return { ok: false, label: challenge.label, message: challenge.description };
+    }
     return { ok: true, state: observation.state };
   }
 
@@ -836,6 +842,17 @@ export class LocalAdapter {
       session.protocol_guard?.assertHealthy({
         after_dispatch: session.protocol_dispatch_observed,
       });
+
+      const challenge = detectChallenge(normalized.page_map);
+      if (challenge) {
+        return createChallengeReceipt(
+          "page_map",
+          challenge.label,
+          challenge.description,
+          { session_id: sessionId, provider: this.#provider, current_url: session.current_url },
+          context,
+        );
+      }
 
       return createReceipt(
         {
@@ -1845,10 +1862,13 @@ function startCleanupFailedReceipt(session, startLabel, context) {
 
 function providerErrorReceipt(operation, options, context, error = null) {
   const label = protocolErrorLabel(error);
+  const privateBlocked = error?.code === "PRIVATE_NETWORK_BLOCKED";
   return createErrorReceipt(
     operation,
     label,
-    label === LABEL.EFFECT_UNCERTAIN
+    privateBlocked
+      ? "Private or loopback network access is blocked because allow_private_networks is false."
+      : label === LABEL.EFFECT_UNCERTAIN
       ? "Protocol guard completeness was lost after dispatch."
       : label === LABEL.PROTOCOL_POLICY_VIOLATION
         ? "Protocol guard blocked a request outside the read-only policy."
@@ -1858,7 +1878,9 @@ function providerErrorReceipt(operation, options, context, error = null) {
     {
       ...options,
       provider: providerFromContext(context),
-      retry_hint: label === LABEL.EFFECT_UNCERTAIN
+      retry_hint: privateBlocked
+        ? "For Local development targets, set network_policy.allow_private_networks: true."
+        : label === LABEL.EFFECT_UNCERTAIN
         ? null
         : label === LABEL.PROTOCOL_POLICY_VIOLATION
           ? "Inspect the blocked request and restart the Recipe from node zero only after correcting its policy."

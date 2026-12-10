@@ -58,7 +58,10 @@ export async function armProtocolReadOnlyGuard({
       "Protocol guard cannot prove service-worker bypass support.",
     );
   }
-  if (context.serviceWorkers().length !== 0) {
+  const pageServiceWorkers = context
+    .serviceWorkers()
+    .filter((worker) => !isBuiltinExtensionServiceWorker(worker));
+  if (pageServiceWorkers.length !== 0) {
     await safelyCloseConnection(browser);
     throw unsupportedGuardError(
       "Protocol guard requires a context without active service workers.",
@@ -89,7 +92,8 @@ export async function armProtocolReadOnlyGuard({
       state.complete = false;
     });
   });
-  context.on("serviceworker", () => {
+  context.on("serviceworker", (worker) => {
+    if (isBuiltinExtensionServiceWorker(worker)) return;
     markViolation(state, "secondary_channel");
   });
 
@@ -472,6 +476,15 @@ function requestViolation(request, allowedHosts) {
     if (overrideQueryNames.has(name.toLowerCase())) return "method_override";
   }
   return null;
+}
+
+function isBuiltinExtensionServiceWorker(worker) {
+  try {
+    const url = typeof worker?.url === "function" ? worker.url() : worker?.url;
+    return typeof url === "string" && url.startsWith("chrome-extension://");
+  } catch {
+    return false;
+  }
 }
 
 function isBlankFrameBackgroundRequest(request) {

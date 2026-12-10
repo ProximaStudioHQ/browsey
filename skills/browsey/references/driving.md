@@ -157,6 +157,24 @@ npm run --silent browsey -- recipe replay <recipe-id> --input inputs.json --json
 npm run --silent browsey -- recipe tool <recipe-id> [--version <n>] --json
 ```
 
+Minimal `derive.json` structure (run `browsey recipe derive --help` for full details):
+
+```json
+{
+  "tool": { "name": "tool_slug", "title": "Title", "description": "What it collects." },
+  "network_policy": { "allow_private_networks": true },
+  "bindings": [
+    {
+      "slot_id": "<slot_id from recipe inspect --eligible-inputs>",
+      "codec": "slug_v1",
+      "input": { "name": "param", "title": "Param", "description": "...", "schema": { "type": "string" } }
+    }
+  ]
+}
+```
+
+Include `"network_policy": { "allow_private_networks": true }` only for Local development Recipes targeting loopback or private addresses; omit or keep `false` for public sites.
+
 Eligible inputs are limited to whole path segments, query values, and
 structured fragment-query values. Derivation is explicit: the caller selects
 a stable slot ID and supplies the input name, title, description, closed JSON

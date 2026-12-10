@@ -72,7 +72,9 @@ export async function assertNetworkPolicyAddresses(
     for (const answer of answers) {
       const address = typeof answer === "string" ? answer : answer?.address;
       if (typeof address !== "string" || !isPublicAddress(address)) {
-        throw new Error(`Network policy rejected a disallowed private address for ${host}.`);
+        const error = new Error(`Network policy rejected a disallowed private address for ${host}.`);
+        error.code = "PRIVATE_NETWORK_BLOCKED";
+        throw error;
       }
     }
   }

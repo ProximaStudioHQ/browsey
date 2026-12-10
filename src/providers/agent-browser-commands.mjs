@@ -272,7 +272,9 @@ export function normalizePageMap(
   const observationSnapshot = active.snapshot;
   const snapshotEntries = extractSnapshotEntries(observationSnapshot);
   const allContent = extractSnapshotContent(observationSnapshot, {
-    deduplicate: !actionMode,
+    // Preserve repeated labels inside explicit `within` subtrees so dense lists
+    // do not silently lose repeated tags, statuses, or subsystem labels.
+    deduplicate: !actionMode && !options.within,
   });
   const elementRefs = orderedElementRefs(refs, snapshotEntries, {
     includeUnlisted: actionMode || !options.within,

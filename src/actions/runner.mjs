@@ -12,7 +12,7 @@ import {
 } from "./observation.mjs";
 import { resolveActionTarget } from "./resolution.mjs";
 import { redactEvidenceString, redactPublicUrl } from "../core/evidence.mjs";
-import { LABEL, LABELS } from "../core/labels.mjs";
+import { isChallengeLabel, LABEL, LABELS } from "../core/labels.mjs";
 import { PAGE_STATE_SIGNATURE_EXPRESSION } from "../core/page-state-signature.mjs";
 import { createReceipt } from "../core/receipts.mjs";
 import { renderedTextNormalizedExpression } from "../core/rendered-text.mjs";
@@ -655,7 +655,8 @@ async function observeState(runtime, phase) {
   } catch {
     return { ok: false, failure: providerFailure(phase) };
   }
-  if (isChallengeReceipt(receipt)) {
+  // The private observation envelope carries a challenge only as its label.
+  if (isChallengeReceipt(receipt) || (receipt?.ok === false && isChallengeLabel(receipt.label))) {
     return {
       ok: false,
       receipt,
@@ -1077,7 +1078,9 @@ function challengeFailure(receipt, phase) {
     message: "The browser requires human attention before it can continue.",
     challenge: receipt?.challenge ?? {
       label: safeLabel(receipt?.label, LABEL.HUMAN_REQUIRED),
-      description: "Human attention is required.",
+      description: typeof receipt?.message === "string"
+        ? receipt.message
+        : "Human attention is required.",
     },
     human_required: true,
     status: STATUS.BLOCKED,

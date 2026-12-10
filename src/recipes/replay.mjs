@@ -1068,6 +1068,14 @@ function fromOperationFailure(receipt, node, index, usefulAcquisition) {
     challenge !== null ||
     CHALLENGE_LABELS.has(label);
   const deterministic = !humanRequired && DRIFT_LABELS.has(label);
+  const upstreamMessage =
+    typeof receipt?.error?.message === "string" && receipt.error.message.trim() !== ""
+      ? receipt.error.message
+      : "Browsey could not complete the Recipe node.";
+  const upstreamHint =
+    typeof receipt?.retry_hint === "string" && receipt.retry_hint.trim() !== ""
+      ? receipt.retry_hint
+      : null;
   return {
     ok: false,
     status: humanRequired
@@ -1080,12 +1088,12 @@ function fromOperationFailure(receipt, node, index, usefulAcquisition) {
       node_id: node?.id ?? null,
       node_index: index,
       label,
-      message: "Browsey could not complete the Recipe node.",
+      message: upstreamMessage,
       retry_hint: deterministic
         ? "Discover and validate a candidate Recipe through a fresh capture."
         : humanRequired
           ? "Resolve the reported browser challenge before replaying."
-          : "Retry only after checking the normalized failure label.",
+          : upstreamHint ?? "Retry only after checking the normalized failure label.",
       details: null,
     },
     challenge,

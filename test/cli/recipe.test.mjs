@@ -347,6 +347,23 @@ test("recipe CLI exits 1 when service returns or throws an operation failure", a
       message: "Recipe command failed.",
     },
   });
+
+  const validation = await run(["derive", "golf-friday", "1", "--input", "{}"], {
+    async deriveRecipe() {
+      const error = new TypeError("Recipe derivation requires bindings.");
+      error.code = "invalid_recipe";
+      throw error;
+    },
+  });
+  assert.equal(validation.code, 1);
+  assert.deepEqual(JSON.parse(validation.capture.stdoutText()), {
+    ok: false,
+    status: "command_failed",
+    error: {
+      code: "invalid_recipe",
+      message: "Recipe derivation requires bindings.",
+    },
+  });
 });
 
 test("recipe CLI strips private evidence references from replay receipts", async () => {
@@ -429,4 +446,17 @@ test("recipe CLI help exits 0 without constructing dependencies", async () => {
   assert.equal(code, 0);
   assert.match(capture.stdoutText(), /browsey recipe promote/);
   assert.equal(capture.stderrText(), "");
+
+  const deriveHelp = output();
+  const deriveCode = await runRecipeCli(["derive", "--help"], {
+    createService() {
+      throw new Error("must not construct");
+    },
+    stdout: deriveHelp.stdout,
+    stderr: deriveHelp.stderr,
+  });
+  assert.equal(deriveCode, 0);
+  assert.match(deriveHelp.stdoutText(), /allow_private_networks/);
+  assert.match(deriveHelp.stdoutText(), /"bindings"/);
+  assert.equal(deriveHelp.stderrText(), "");
 });

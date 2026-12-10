@@ -718,6 +718,39 @@ test("action-mode content preserves attested hidden and unknown visibility witho
   assert.equal(publicMap.page_map.content.length, 2, "public text deduplication is unchanged");
   assert.equal(publicMap.page_map.content[0].visible, true);
   assert.equal(publicMap.page_map.content_complete, true);
+
+  const scopedPayload = {
+    success: true,
+    data: {
+      origin: "https://example.test/",
+      snapshot: [
+        '- region "Release 22.14.0"',
+        '  - heading "Commits" [level=3, ref=h1]',
+        '  - list',
+        '    - listitem',
+        '      - StaticText "crypto"',
+        '      - StaticText ": first commit"',
+        '    - listitem',
+        '      - StaticText "crypto"',
+        '      - StaticText ": second commit"',
+      ].join("\n"),
+      refs: {},
+    },
+  };
+  const scopedRaw = { stdout: JSON.stringify(scopedPayload), result: scopedPayload };
+  const scopedMap = normalizePageMap(scopedRaw, scopedRaw, session, {
+    scope: "viewport",
+    within: { role: "region", name: "Release 22.14.0", exact: true, occurrence: 1 },
+    include_bounds: false,
+    include_selectors: false,
+    max_elements: 100,
+  });
+  assert.equal(scopedMap.ok, true);
+  assert.equal(
+    scopedMap.page_map.content.filter((item) => item.text === "crypto").length,
+    2,
+    "within-scoped reads preserve repeated leaf labels",
+  );
 });
 
 test("action-mode normalization marks capped and provider-truncated enumeration incomplete", () => {

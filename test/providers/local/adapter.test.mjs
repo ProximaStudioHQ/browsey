@@ -364,6 +364,8 @@ test("session network policy rejects private DNS before browser acquisition", as
 
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.PROVIDER_FAILED);
+  assert.match(receipt.error.message, /allow_private_networks/i);
+  assert.match(receipt.retry_hint, /allow_private_networks/i);
   assert.equal(receipt.session_id, null);
   assert.equal(shell.calls.length, 0);
 });
@@ -2360,4 +2362,51 @@ test("failed provider-call traces keep only safe lengths and never diagnostic bo
   assert.equal(Object.hasOwn(failedCall.input, "stderr"), false);
   assert.equal(Object.hasOwn(failedCall.input, "stdout"), false);
   assert.doesNotMatch(JSON.stringify(trace.events), new RegExp(opaqueSentinel));
+});
+
+const CLOUDFLARE_SNAPSHOT = {
+  "--json snapshot": {
+    stdout: JSON.stringify({
+      data: {
+        origin: "https://downdetector.com/",
+        snapshot: [
+          '- iframe "Widget containing a Cloudflare security challenge" [ref=e1]',
+          '- StaticText "Verifying..."',
+          '- link "Cloudflare, opens in a new tab" [ref=e2]',
+        ].join("\n"),
+        refs: {
+          e1: { role: "iframe", name: "Widget containing a Cloudflare security challenge" },
+          e2: { role: "link", name: "Cloudflare, opens in a new tab" },
+        },
+      },
+    }),
+  },
+};
+
+test("page_map reports a Cloudflare interstitial as a blocked captcha_required receipt", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell(CLOUDFLARE_SNAPSHOT) });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const receipt = await adapter.page_map({ session_id: start.session_id }, { idFactory: ids() });
+
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.status, STATUS.BLOCKED);
+  assert.equal(receipt.label, LABEL.CAPTCHA_REQUIRED);
+  assert.equal(receipt.challenge.label, LABEL.CAPTCHA_REQUIRED);
+  assert.equal(receipt.human_required, true);
+  assert.equal(receipt.current_url, "https://downdetector.com/");
+});
+
+test("observe_action_state reports a Cloudflare interstitial as a challenge", async () => {
+  const adapter = createLocalAdapter({ runShell: createShell(CLOUDFLARE_SNAPSHOT) });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+
+  const observation = await adapter.observe_action_state(
+    { session_id: start.session_id },
+    { idFactory: ids() },
+  );
+
+  assert.deepEqual(Object.keys(observation).sort(), ["label", "message", "ok"]);
+  assert.equal(observation.ok, false);
+  assert.equal(observation.label, LABEL.CAPTCHA_REQUIRED);
 });

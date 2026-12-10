@@ -610,6 +610,34 @@ test("a dispatch challenge preserves blocked handoff fields and uncertainty", as
   assert.equal(receipt.action.execution.state, "uncertain");
 });
 
+test("an observation that lands on a challenge page returns a blocked receipt", async () => {
+  let navigated = false;
+  const h = harness(observation(), {
+    observe({ state }) {
+      if (!navigated) return { ok: true, state: structuredClone(state) };
+      return {
+        ok: false,
+        label: LABEL.CAPTCHA_REQUIRED,
+        message: "The page is a Cloudflare bot-check interstitial; a human must pass it.",
+      };
+    },
+    command({ argv }) {
+      if (argv[0] === "open") navigated = true;
+    },
+  });
+  const receipt = await run(
+    input({ type: "navigate", url: "https://example.test/next" }),
+    h,
+  );
+
+  assert.equal(receipt.status, "blocked");
+  assert.equal(receipt.label, LABEL.CAPTCHA_REQUIRED);
+  assert.equal(receipt.human_required, true);
+  assert.equal(receipt.challenge.label, LABEL.CAPTCHA_REQUIRED);
+  assert.match(receipt.challenge.description, /Cloudflare/);
+  assert.equal(receipt.action.phase, "challenge");
+});
+
 test("provider calls never start below 1000ms when the clock advances between reads", async () => {
   const h = harness(observation());
   const readings = [0, 1001];
