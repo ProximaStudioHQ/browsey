@@ -14,7 +14,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 test("screenshot processing pins a secure Sharp release and its supported Node floor", async () => {
   const packageJson = JSON.parse(await readFile(path.join(projectRoot, "package.json"), "utf8"));
   assert.equal(packageJson.engines.node, ">=20.9.0");
-  assert.equal(packageJson.dependencies.sharp, "0.35.3");
+  assert.equal(packageJson.dependencies.sharp, "0.35.6");
   const screenshots = await import("browsey/screenshots");
   const batches = await import("browsey/batches");
   assert.equal(typeof screenshots.transformScreenshot, "function");
