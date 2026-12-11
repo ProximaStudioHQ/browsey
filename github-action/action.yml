@@ -5,8 +5,8 @@ inputs:
     description: Suite file or directory relative to the application
     default: verify
   expected-suites:
-    description: Optional exact suite count, checked before starting a browser
-    default: ''
+    description: Expected suite count, checked before starting a browser
+    default: '1'
   allow-ignores:
     description: Allow explicitly reviewed console and request ignore patterns
     default: 'false'

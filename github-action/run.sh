@@ -20,12 +20,12 @@ if ! [[ "$READY_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ && "$VERIFY_TIMEOUT" =~ ^[1-9][0-9
   exit 2
 fi
 
-args=(verify "$SUITES" --target-origin "$APP_URL" --require-outcome --brief)
-[[ -z "$EXPECTED_SUITES" ]] || args+=(--expected-suites "$EXPECTED_SUITES")
+args=(verify "$SUITES" --target-origin "$APP_URL" --require-outcome --brief --expected-suites "$EXPECTED_SUITES")
 [[ "$ALLOW_IGNORES" == true ]] || args+=(--no-ignores)
 # Use a fresh socket directory so a cancelled job never targets another job.
 export AGENT_BROWSER_SOCKET_DIR="$root/sockets"
 mkdir "$AGENT_BROWSER_SOCKET_DIR"
+server=''
 verifier=''
 
 # npm may leave a shell and a server behind. Give them a process group that
@@ -44,16 +44,28 @@ stop_children() {
   if [[ -n "$verifier" ]]; then wait "$verifier" 2>/dev/null || true; fi
   if kill -0 -- "-$server" 2>/dev/null; then
     kill -KILL -- "-$server" 2>/dev/null || true
-    echo "The app failed to shut down gracefully." >&2
-    exit 1
+    return 1
   fi
   wait "$server" 2>/dev/null || true
 }
 
+# The launcher can fail before a browser exists or after it passed. Publish
+# one verdict after teardown, with a phase and a fixed diagnostic in either case.
+# Only static strings and numeric status/timeout values may enter the summary.
+finish() {
+  local code=$1 phase=${2:-} message=${3:-}
+  if [[ -n "$server" ]] && ! stop_children; then
+    code=1
+    phase=teardown
+    message="The app failed to shut down gracefully after 3s. $message"
+  fi
+  node "$GITHUB_ACTION_PATH/report.mjs" "$root" "$code" "$phase" "$message" "$SECONDS"
+  exit "$code"
+}
+
 # Never accept an unrelated process already listening on the configured port.
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
-  echo "The configured app port is already in use." >&2
-  exit 1
+  finish 1 startup "The configured app port is already in use. Choose an unused app-url port."
 fi
 setsid npm run --silent "$START_SCRIPT" >"$root/app.log" 2>&1 &
 server=$!
@@ -65,12 +77,10 @@ while true; do
   if ! kill -0 "$server" 2>/dev/null; then
     status=0
     wait "$server" || status=$?
-    echo "The npm app exited before readiness (exit $status). Check the start script and fixture setup." >&2
-    exit 1
+    finish 1 startup "The npm app exited before readiness (exit $status). Check the start script and fixture setup."
   fi
   if (( SECONDS >= deadline )); then
-    echo "Readiness timed out. Expected HTTP 200 without redirects, last HTTP status ${status:-unavailable}." >&2
-    exit 1
+    finish 1 readiness "Readiness timed out. Expected HTTP 200 without redirects, last HTTP status ${status:-unavailable}."
   fi
   # curl can print 200 for a response whose body timed out or was truncated.
   if status=$(curl --noproxy '*' --globoff --silent --max-time 2 --output /dev/null \
@@ -90,27 +100,13 @@ timeout --foreground --kill-after=5s "${VERIFY_TIMEOUT}s" \
 verifier=$!
 wait "$verifier" || code=$?
 verifier=''
-if (( code == 124 || code == 137 )); then
-  if (( code == 124 )); then
-    echo "Verification timed out after ${VERIFY_TIMEOUT}s." >&2
-  else
-    echo "Verification was killed. Check timeout and runner memory limits." >&2
-  fi
-  echo "Reconcile any submitted changes before retrying." >&2
-  # A cooperative interrupt can still return cleanup and dispatch evidence.
-  # Never promote a timeout to a passing verdict, even if a receipt races it.
-  if [[ -s "$root/result.json" ]]; then node "$GITHUB_ACTION_PATH/report.mjs" "$root" 1; fi
-  exit 1
+if (( code == 124 )); then
+  finish 1 verification "Verification timed out after ${VERIFY_TIMEOUT}s. Reconcile any submitted changes before retrying."
+elif (( code == 137 )); then
+  finish 1 verification "Verification was killed. Check timeout and runner memory limits. Reconcile any submitted changes before retrying."
+elif [[ ! -s "$root/result.json" || "$code" -gt 1 ]]; then
+  finish 1 verification "Browsey returned no usable verdict (exit $code). Check startup and suite validation."
+elif ! kill -0 "$server" 2>/dev/null; then
+  finish 1 application "The app exited during verification. Check the foreground server and fixture lifetime."
 fi
-if [[ ! -s "$root/result.json" || "$code" -gt 1 ]]; then
-  echo "Browsey returned no usable verdict. Check startup and suite validation." >&2
-  exit 1
-fi
-if ! kill -0 "$server" 2>/dev/null; then
-  echo "The app exited during verification." >&2
-  exit 1
-fi
-# A passing report must also mean the app process group stopped.
-stop_children
-node "$GITHUB_ACTION_PATH/report.mjs" "$root" "$code"
-exit "$code"
+finish "$code"

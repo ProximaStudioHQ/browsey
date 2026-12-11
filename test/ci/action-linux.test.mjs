@@ -14,13 +14,19 @@ const action = fileURLToPath(new URL("../../github-action/", import.meta.url));
 const app = `
 import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
+console.error("private-app-log-canary");
+if (process.env.TEST_APP === 'startup') process.exit(42);
+if (process.env.TEST_APP === 'stuck') process.on('SIGTERM', () => {});
 createServer((req, res) => {
   if (req.url === '/truncated') {
     res.writeHead(200, { 'content-length': '1000' });
     return res.end('not ready');
   }
   if (req.url === '/redirect') return res.writeHead(302, { location: '/login' }).end();
-  if (req.url === '/page') writeFileSync('visited', 'yes');
+  if (req.url === '/page') {
+    writeFileSync('visited', 'yes');
+    if (process.env.TEST_APP === 'crash') res.on('finish', () => setTimeout(() => process.exit(42), 150));
+  }
   res.writeHead(200, {'content-type':'text/html'}).end('<p>Waiting</p>');
 }).listen(Number(process.env.PORT), '127.0.0.1');
 `;
@@ -37,8 +43,9 @@ async function fixture(t, { occupied = false, ...overrides } = {}) {
   const origin = "http://127.0.0.1:" + port;
   await writeFile(path.join(root, "server.mjs"), app);
   await writeFile(path.join(root, "package.json"), JSON.stringify({ private: true, scripts: { start: "node server.mjs" } }));
+  const expectReady = ["crash", "stuck"].includes(overrides.TEST_APP);
   await writeFile(path.join(root, "wait.suite.json"), JSON.stringify({
-    target: origin + "/page", steps: [{ expect: { element_text: { selector: "p", equals: "Ready" } }, within_ms: 10000 }],
+    target: origin + "/page", steps: [{ expect: { element_text: { selector: "p", equals: expectReady ? "Waiting" : "Ready" } }, within_ms: 10000 }],
   }));
   const child = spawn("bash", [path.join(action, "run.sh")], {
     cwd: root, env: { ...process.env, RUNNER_TEMP: root, GITHUB_ACTION_PATH: action,
@@ -52,6 +59,40 @@ async function fixture(t, { occupied = false, ...overrides } = {}) {
   for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output += chunk; });
   const done = once(child, "close").then(([code]) => ({ code, output }));
   return { root, origin, child, done, server };
+}
+
+async function readReport(root) {
+  const dir = (await readdir(root)).find(name => name.startsWith("browsey."));
+  return JSON.parse(await readFile(path.join(root, dir, "report/report.json"), "utf8"));
+}
+
+test("invalid URL and script inputs cannot start the app", async t => {
+  for (const options of [{ APP_URL: "https://example.org" }, { START_SCRIPT: "bad script" }]) {
+    const { done, root } = await fixture(t, options);
+    assert.equal((await done).code, 2);
+    assert.ok(!(await readdir(root)).includes("visited"));
+  }
+});
+
+for (const [mode, phase] of [["startup", "startup"], ["crash", "application"], ["stuck", "teardown"]]) {
+  test(mode + " app failure retains a safe report and never passes the job", async t => {
+    const { done, root, origin } = await fixture(t, { TEST_APP: mode });
+    const result = await done;
+    assert.equal(result.code, 1, result.output);
+    const report = await readReport(root);
+    assert.equal(report.ok, false);
+    assert.equal(report.ci_failure.phase, phase);
+    assert.doesNotMatch(result.output + JSON.stringify(report), /private-app-log-canary/);
+    if (mode === "startup") {
+      assert.equal(report.ci_failure.verification_ok, null);
+      assert.match(result.output, /exited before readiness/);
+    } else {
+      assert.equal(report.ci_failure.verification_ok, true);
+      assert.equal(report.cleanup.ok, true);
+      assert.ok(report.observation);
+    }
+    await assert.rejects(fetch(origin), err => err.cause?.code === "ECONNREFUSED");
+  });
 }
 
 test("a pre-existing listener is refused and remains running", async t => {
@@ -71,10 +112,11 @@ test("a redirect cannot satisfy readiness and timeout releases the port", async 
 });
 
 test("a truncated HTTP 200 cannot satisfy readiness", async t => {
-  const { done } = await fixture(t, { READY_TIMEOUT: "4", READY_PATH: "/truncated" });
+  const { done, root } = await fixture(t, { READY_TIMEOUT: "4", READY_PATH: "/truncated" });
   const result = await done;
   assert.equal(result.code, 1);
   assert.match(result.output, /Readiness timed out.*incomplete transfer/);
+  assert.equal((await readReport(root)).ci_failure.phase, "readiness");
 });
 
 for (const trigger of ["SIGTERM", "SIGINT", "timeout"]) {
@@ -107,6 +149,7 @@ async function verifyInterruption({ root, origin, child, done }, trigger) {
     assert.match(result.output, /Verification timed out/);
     const report = JSON.parse(await readFile(path.join(scratch, "report/report.json"), "utf8"));
     assert.equal(report.ok, false);
+    assert.equal(report.ci_failure.phase, "verification");
   }
   const receipt = JSON.parse(await readFile(path.join(scratch, "result.json"), "utf8"));
   assert.equal(receipt.ok, false);

@@ -389,10 +389,12 @@ export class SuiteError extends Error {
 
 // The delivery gate checks structure. An exact assertion on a toast can
 // verify that the toast appeared. For a save, the project also needs evidence
-// such as the POST result and persisted state after a fresh read.
+// such as the POST result and persisted state after a fresh read. Zero
+// matches can support a cancellation but cannot establish success alone.
 export function outcomeCount(plan) {
   const isOutcome = check => PAGE_ASSERTION_KINDS.includes(check.kind) ||
-    ["request", "project_check", "visible", "gone", "checked", "unchecked"].includes(check.kind);
+    (check.kind === "request" && check.count !== 0) ||
+    ["project_check", "visible", "gone", "checked", "unchecked"].includes(check.kind);
   // A setup assertion cannot verify a later submission. Trailing reads
   // preserve the last outcome, while any unknown command may mutate state.
   const lastMutation = plan.steps.findLastIndex(step => step.kind === "action" ||

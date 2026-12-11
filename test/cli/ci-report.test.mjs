@@ -54,3 +54,30 @@ test("the action refuses foreign paths and linked verification evidence", async 
     await assert.rejects(prepareReport(root, 0), /Unexpected verification artifact/);
   }
 });
+
+test("a launcher failure cannot promote a partial receipt or discard completed browser checks", async t => {
+  const failure = { phase: "verification", message: "Verification timed out.", elapsed_seconds: 15 };
+  const { root } = await fixture(t);
+  await writeFile(path.join(root, "result.json"), '{"unsafe":"private');
+  await assert.rejects(prepareReport(root, 0, failure), /must fail/);
+  const partial = await prepareReport(root, 1, failure);
+  assert.deepEqual(JSON.parse(await readFile(partial.file)), { ok: false, ci_failure: { ...failure, verification_ok: null } });
+  assert.doesNotMatch(partial.summary, /private/);
+
+  const dir = await fixture(t);
+  await dir.save({ ok: true, summary: { total: 1, passed: 1 }, suites: [{ file: "one.suite.json", ...dir.result }] });
+  const after = await prepareReport(dir.root, 1, { phase: "teardown", message: "App still running.", elapsed_seconds: 5 });
+  const report = JSON.parse(await readFile(after.file));
+  assert.equal(report.ok, false);
+  assert.equal(report.ci_failure.verification_ok, true);
+  assert.equal(report.suites[0].observation, path.basename(dir.result.observation));
+  assert.match(after.summary, /Failed during teardown/);
+});
+
+test("a passing directory cannot omit, skip or mask a failed child", async t => {
+  for (const change of [{ summary: { total: 2, passed: 1 } }, { suites: [{ skipped: true }] }, { suites: [{ ok: false }] }]) {
+    const { root, result, save } = await fixture(t);
+    await save({ ok: true, summary: { total: 1, passed: 1 }, suites: [result], ...change });
+    await assert.rejects(prepareReport(root, 0), /suite count|skipped suite|passing suite/);
+  }
+});

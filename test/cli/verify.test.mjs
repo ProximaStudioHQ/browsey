@@ -967,6 +967,7 @@ test("the delivery gate rejects setup-only proof and missing project code before
        postcondition: { kind: "text_visible", text: "Approval submitted" } }],
     [{ click: "#submit", expect: [{ url_contains: "app" }, { text_visible: "Approved" }] }],
     [{ expect: [{ visible: "Receipt" }, { no_failed_requests: { ignore: "http" } }] }],
+    [{ click: "#submit", expect: { request: { path: "/save", method: "POST", count: 0 } } }],
     [{ click: "#submit", expect: { project_check: { name: "missing" } } }],
   ]) {
     await withTempSuite(JSON.stringify({ target: "https://app.test", steps }), async file => {
