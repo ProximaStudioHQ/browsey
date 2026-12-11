@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run on a fresh GitHub-hosted Ubuntu runner. Keep app output, traces, auth
-# state and the verification report in separate directories outside checkout.
+# Run on a fresh GitHub-hosted Ubuntu runner. Keep traces, auth state and
+# the verification report in separate directories outside checkout.
 set -euo pipefail
 umask 077
 root=$(mktemp -d "$RUNNER_TEMP/browsey.XXXXXXXX")
@@ -49,15 +49,28 @@ stop_children() {
   wait "$server" 2>/dev/null || true
 }
 
+# An application can print secrets or flood the disk. Drain the stream and
+# at EOF reduce its final 8 KiB to one known error name. This hint is optional
+# and cannot influence the verdict. Never write arbitrary app output to disk.
+app_errors='EADDRINUSE|EACCES|ENOENT|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND'
+capture_app_error() {
+  tail -c 8192 | LC_ALL=C grep -aEow "$app_errors" | tail -n 1 >"$root/app-error" || true
+}
+
 # The launcher can fail before a browser exists or after it passed. Publish
 # one verdict after teardown, with a phase and a fixed diagnostic in either case.
-# Only static strings and numeric status/timeout values may enter the summary.
+# Only static strings, allowlisted names and numeric values may enter the summary.
 finish() {
   local code=$1 phase=${2:-} message=${3:-}
   if [[ -n "$server" ]] && ! stop_children; then
     code=1
     phase=teardown
     message="The app failed to shut down gracefully after 3s. $message"
+  fi
+  local hint
+  if [[ -n "$phase" && -f "$root/app-error" && ! -L "$root/app-error" ]] &&
+     IFS= read -r -n 32 hint <"$root/app-error" && [[ "$hint" =~ ^($app_errors)$ ]]; then
+    message="$message The app logged $hint."
   fi
   node "$GITHUB_ACTION_PATH/report.mjs" "$root" "$code" "$phase" "$message" "$SECONDS"
   exit "$code"
@@ -67,7 +80,7 @@ finish() {
 if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
   finish 1 startup "The configured app port is already in use. Choose an unused app-url port."
 fi
-setsid npm run --silent "$START_SCRIPT" >"$root/app.log" 2>&1 &
+setsid npm run --silent "$START_SCRIPT" > >(capture_app_error) 2>&1 &
 server=$!
 trap stop_children EXIT
 trap 'exit 130' INT

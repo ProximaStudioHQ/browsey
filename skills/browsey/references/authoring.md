@@ -21,8 +21,13 @@ Choose applicable rows and record what is out of scope. Include empty, slow, dis
 - The project harness starts the app, waits for a readiness endpoint, seeds a disposable identity and data per case, and tears them down in a `finally` block or its usual fixture hooks. Give concurrent workers independent data. Do not submit a real purchase or write to production for a smoke check.
 - Browsey opens `target` once, attaches before that request and stops the browser even on failure. Avoid duplicating the initial navigation. Put initial assertions in an expectation-only step. Suite-level expectations use the final page and whole event window.
 - A typed action runs once. Its `timeout_ms` bounds target resolution, dispatch and postcondition. Use `within_ms` for delayed step expectations. This repeats reads, never the click. Assertions that already hold, including counts of zero, finish immediately. Pair absence with the positive completion signal that gives it meaning. Avoid fixed sleeps.
+- Tie each critical write to unique synthetic test data. A background request can match the same route during an action. Prefer a record-specific path, exact method and expected response field. If multiple callers share the route, confirm the unique state through an independent fresh read. Timing alone cannot establish which caller caused a request.
 - A response-field check proves what the browser received. A reload proves what a fresh page showed. For a database claim add the project's own backend check. Keep trusted host checks reviewed and separate from suite JSON.
 - Run `npm run --silent browsey -- verify verify/approval.suite.json --require-outcome --brief` in CI. Confirm the intended failure with the fault enabled and a clean run after restoring data. A usage error, failed launch or unrelated exception is a failed experiment. Do not count it as a successful negative control.
+
+## Decide whether the project can rely on the suite
+
+Pilot the [hosted workflow](github-actions.md) alongside the project's current tests. Use one critical flow with an intentional fault and a reset. Record how often a known fault passes, how often a clean fixture fails or loses observation, elapsed time including setup, and how long an agent takes to identify the cause. Keep these counts separate. Inspect every misleading pass and unexplained loss of observation before making a suite a merge requirement. Assign ownership of the acceptance criteria to a reviewer who can challenge changes to the implementation and the tests.
 
 ## Exercise the included example
 

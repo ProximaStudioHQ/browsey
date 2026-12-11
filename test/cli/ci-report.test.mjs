@@ -28,7 +28,8 @@ test("workflow summaries omit page data and bundle only selected references", as
     { kind: "element_text", observed: "sensitive" },
   ] }] });
   const { file, bundle, summary } = await prepareReport(root, 1);
-  assert.match(summary, /expected 200, observed 503/);
+  assert.match(summary, /step 1 request .*expected 200, observed 503/);
+  assert.match(summary, /step 1 element_text/);
   assert.doesNotMatch(summary, /sensitive/);
   assert.equal(JSON.parse(await readFile(file)).observation, path.basename(result.observation));
   assert.deepEqual((await readdir(bundle)).sort(), [path.basename(result.observation), "report.json"]);

@@ -73,9 +73,11 @@ export async function prepareReport(root, code, failure = null) {
     }
     const failures = new Set();
     let ignored = Number(suite.ignored_suite_events ?? 0);
-    for (const step of suite.steps) {
+    for (const [index, step] of suite.steps.entries()) {
       ignored += Number(step.ignored ?? 0);
-      for (const check of step.failed_checks ?? []) failures.add(describeFailure(check));
+      const id = `step ${index + 1}`;
+      if (step.ok === false && !step.failed_checks?.length) failures.add(id);
+      for (const check of step.failed_checks ?? []) failures.add(`${id} ${describeFailure(check)}`);
       for (const key of ["details", "screenshot", "image"]) await include(step, key);
     }
     for (const check of suite.failed_suite_checks) failures.add(describeFailure(check));
@@ -101,7 +103,7 @@ function describeFailure({ kind, expected, observed }) {
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {
-  // The launcher supplies fixed messages and numeric status codes only.
+  // The launcher supplies fixed messages, numeric statuses and known error codes.
   // Never pass app stderr or untrusted input through to the job summary.
   const [root, code, phase, message, seconds] = process.argv.slice(2);
   const failure = phase ? { phase, message, elapsed_seconds: Number(seconds) } : null;

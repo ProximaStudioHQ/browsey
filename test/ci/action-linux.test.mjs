@@ -15,7 +15,9 @@ const app = `
 import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
 console.error("private-app-log-canary");
-if (process.env.TEST_APP === 'startup') process.exit(42);
+if (process.env.TEST_APP === 'startup') {
+  process.stderr.write("private-app-log-canary ".repeat(10000) + "ERR_MODULE_NOT_FOUND private-data", () => process.exit(42));
+}
 if (process.env.TEST_APP === 'stuck') process.on('SIGTERM', () => {});
 createServer((req, res) => {
   if (req.url === '/truncated') {
@@ -85,7 +87,11 @@ for (const [mode, phase] of [["startup", "startup"], ["crash", "application"], [
     assert.doesNotMatch(result.output + JSON.stringify(report), /private-app-log-canary/);
     if (mode === "startup") {
       assert.equal(report.ci_failure.verification_ok, null);
-      assert.match(result.output, /exited before readiness/);
+      assert.match(result.output, /exited before readiness.*ERR_MODULE_NOT_FOUND/);
+      assert.doesNotMatch(result.output + JSON.stringify(report), /private-data/);
+      const dir = path.join(root, (await readdir(root)).find(name => name.startsWith("browsey.")));
+      assert.equal((await readFile(path.join(dir, "app-error"), "utf8")).trim(), "ERR_MODULE_NOT_FOUND");
+      assert.ok(!(await readdir(dir)).includes("app.log"));
     } else {
       assert.equal(report.ci_failure.verification_ok, true);
       assert.equal(report.cleanup.ok, true);
