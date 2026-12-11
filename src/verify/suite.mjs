@@ -397,6 +397,10 @@ export function outcomeCount(plan) {
   // preserve the last outcome, while any unknown command may mutate state.
   const lastMutation = plan.steps.findLastIndex(step => step.kind === "action" ||
     (step.kind === "command" && !["snapshot", "get", "is", "screenshot", "wait"].includes(step.command[0])));
-  return plan.runChecks.filter(isOutcome).length + plan.steps.slice(Math.max(0, lastMutation))
+  // A suite-level request spans startup. It can prove a page-load claim,
+  // but an earlier GET must never stand in for proof of a later submission.
+  const finalChecks = plan.runChecks.filter(check =>
+    isOutcome(check) && (lastMutation < 0 || check.kind !== "request"));
+  return finalChecks.length + plan.steps.slice(Math.max(0, lastMutation))
     .reduce((total, step) => total + step.expects.filter(isOutcome).length, 0);
 }

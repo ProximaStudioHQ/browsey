@@ -27,7 +27,7 @@ import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
 
 Run one suite or all *.suite.json files under a directory in sorted order.
 Validate the entire set first. Run one session at a time and stop at the first
@@ -42,6 +42,7 @@ Options:
                     project predicates. Runs with your Node process privileges.
   --require-outcome Reject a suite with no declared application outcome before
                     starting the browser. Use this in software delivery gates.
+  --target-origin <origin>  Require each initial suite URL to use this HTTP(S) origin.
   --expected-suites <n>  Reject an unexpected file count before running any suite.
   --no-ignores      Refuse channel ignore patterns, including anchored patterns.
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
@@ -165,9 +166,14 @@ async function discoverSuites(root) {
   return files.sort();
 }
 
-function validateGate(plan, { requireOutcome, noIgnores }, projectChecks) {
+function validateGate(plan, { requireOutcome, noIgnores, targetOrigin }, projectChecks) {
+  // Bind the intended starting page to the app whose readiness we checked.
+  // This is a configuration check, not an outbound network policy.
+  if (targetOrigin && new URL(plan.target).origin !== targetOrigin) {
+    throw new SuiteError("Suite target does not match the expected application origin.");
+  }
   if (requireOutcome && outcomeCount(plan) === 0) {
-    throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation, such as element_text or request.");
+    throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation. Put request proof on the step that triggers it, or check the final page.");
   }
   for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
     if (noIgnores && check.ignore) {
@@ -219,6 +225,16 @@ function parseArgs(argv) {
       case "--json":
         args.json = true;
         break;
+      case "--target-origin": {
+        let url;
+        try { url = new URL(argv[++i]); } catch {}
+        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password ||
+            url.pathname !== "/" || url.search || url.hash) {
+          return { ok: false, error: "--target-origin requires an HTTP(S) origin without a path or credentials." };
+        }
+        args.targetOrigin = url.origin;
+        break;
+      }
       case "--expected-suites": {
         const count = argv[++i];
         if (!/^[1-9][0-9]*$/.test(count) || !Number.isSafeInteger(Number(count))) {

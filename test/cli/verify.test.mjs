@@ -1127,3 +1127,48 @@ test("an interrupt during dispatch aborts the operation but leaves cleanup indep
     assert.equal(receipt.cleanup.ok, true);
   });
 });
+
+test("a suite cannot prove a later click with a successful startup GET", async () => {
+  const startup = { request: { path: "/", method: "GET", status: 200 } };
+  const spec = { target: "http://localhost", steps: [{ click: "#send" }], expect: [startup] };
+  await withTempSuite(JSON.stringify(spec), async file => {
+    const cap = createCapture();
+    let started = false;
+    const code = await runVerifyCli([file, "--require-outcome"], { ...cap, createClient() { started = true; } });
+    assert.equal(code, 2);
+    assert.equal(started, false);
+    assert.match(cap.errText(), /request proof on the step/);
+  });
+});
+
+test("the CI origin binds every initial target before dispatch and permits a page-load request", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey-origin-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const origin = "http://127.0.0.1:3000";
+  const spec = { target: origin + "/app", steps: [{ expect: "no_console_errors" }],
+    expect: [{ request: { path: "/app", method: "GET", status: 200 } }] };
+  await writeFile(path.join(dir, "a.suite.json"), JSON.stringify(spec));
+  const second = path.join(dir, "b.suite.json");
+  await writeFile(second, JSON.stringify({ ...spec, target: "https://wrong.example/app" }));
+  let starts = 0;
+  const run = async () => {
+    const cap = createCapture();
+    const code = await runVerifyCli([dir, "--target-origin", origin, "--expected-suites", "2", "--require-outcome"], {
+      ...cap, createClient() {
+        starts++;
+        const evidence = emptyWindow();
+        evidence.network.entries.push({ method: "GET", url: spec.target, status: 200, state: "finished" });
+        return createFakeClient({ evidence });
+      },
+    });
+    return { code, error: cap.errText(), result: cap.outText() };
+  };
+  const rejected = await run();
+  assert.equal(rejected.code, 2);
+  assert.equal(starts, 0);
+  assert.match(rejected.error, /expected application origin/);
+  await writeFile(second, JSON.stringify(spec));
+  const accepted = await run();
+  assert.equal(accepted.code, 0, accepted.error + accepted.result);
+  assert.equal(starts, 2);
+});

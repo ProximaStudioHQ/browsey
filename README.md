@@ -52,7 +52,7 @@ The [Chromium job](.github/workflows/check.yml) runs `npm run test:browser` sepa
 
 The click ran. Open the step’s `details` file to see the observed POST status, unmatched field proof, expected “Approved” and observed “Pending”. Check the screenshot before investigating the app. A failed check after dispatch can require reconciliation before retrying.
 
-Use `--brief --require-outcome` for agent loops and `--json` for full receipts. The outcome flag requires a page, request or project check in `expect` at or after the last potentially mutating step, or at suite scope. A typed click’s own proof, a URL fragment, timing or substring match alone cannot satisfy it. Legacy command-only suites report `outcome_declared: false`. The `observation` file records query-free HTTP timings, statuses, failures and console issues on both successful and failed browser runs. Assertions can still be too weak. The [authoring procedure](skills/browsey/references/authoring.md) covers acceptance cases, fixture lifecycle, negative controls and review.
+Use `--brief --require-outcome` for agent loops and `--json` for full receipts. The outcome flag requires an independent check in `expect` at or after the last potentially mutating step, or a final page or project check at suite scope. Put request proof on the step that triggers it. A suite-wide request could match the initial page load. A typed click’s own proof, a URL fragment, timing or substring match alone cannot satisfy it. Legacy command-only suites report `outcome_declared: false`. The `observation` file records query-free HTTP timings, statuses, failures and console issues on both successful and failed browser runs. Assertions can still be too weak. The [authoring procedure](skills/browsey/references/authoring.md) covers acceptance cases, fixture lifecycle, negative controls and review.
 
 [Approval suite](skills/browsey/examples/order-status/order.suite.json) · [Cancellation suite](skills/browsey/examples/order-status/cancel.suite.json) · [Viewport matrix](skills/browsey/examples/order-status/matrix.mjs) · [Assertions and limits](skills/browsey/references/assertions.md) · [Implementation map](src/verify/AGENTS.md)
 
@@ -62,7 +62,9 @@ Local Chromium is the default. Steel is a hosted browser for reachable sites. Th
 
 ## Give this to your agent
 
-Copy and paste this into a chat from the project you want to set up:
+For **hosted verification**, give the agent the [candidate setup guide](skills/browsey/references/github-actions.md). Ask it to pin the reviewed package, define a disposable app fixture and demonstrate that the same suite catches a broken response on GitHub Actions. The released tag below predates the action.
+
+For **local installation of the released CLI**, use this prompt in your project.
 
 <!-- x-release-please-start-version -->
 ```text
@@ -215,7 +217,7 @@ file, or parse error.
 
 Flags:
 
-- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
+- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
 - `inspect <url> [--json] [--screenshot] [--settle <ms>]`
 
 Persistent local runtimes start automatically over an owner-only Unix socket.

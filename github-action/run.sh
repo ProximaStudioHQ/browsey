@@ -20,7 +20,7 @@ if ! [[ "$READY_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ && "$VERIFY_TIMEOUT" =~ ^[1-9][0-9
   exit 2
 fi
 
-args=(verify "$SUITES" --require-outcome --brief)
+args=(verify "$SUITES" --target-origin "$APP_URL" --require-outcome --brief)
 [[ -z "$EXPECTED_SUITES" ]] || args+=(--expected-suites "$EXPECTED_SUITES")
 [[ "$ALLOW_IGNORES" == true ]] || args+=(--no-ignores)
 # Use a fresh socket directory so a cancelled job never targets another job.
@@ -72,9 +72,13 @@ while true; do
     echo "Readiness timed out. Expected HTTP 200 without redirects, last HTTP status ${status:-unavailable}." >&2
     exit 1
   fi
-  status=$(curl --noproxy '*' --globoff --silent --max-time 2 --output /dev/null \
-    --write-out '%{http_code}' "$APP_URL$READY_PATH" || true)
-  [[ "$status" == 200 ]] && break
+  # curl can print 200 for a response whose body timed out or was truncated.
+  if status=$(curl --noproxy '*' --globoff --silent --max-time 2 --output /dev/null \
+    --write-out '%{http_code}' "$APP_URL$READY_PATH"); then
+    [[ "$status" == 200 ]] && break
+  else
+    status="${status:-000} (incomplete transfer)"
+  fi
   sleep 1
 done
 
@@ -87,16 +91,26 @@ verifier=$!
 wait "$verifier" || code=$?
 verifier=''
 if (( code == 124 || code == 137 )); then
-  echo "Verification timed out. Reconcile any submitted changes before retrying." >&2
+  if (( code == 124 )); then
+    echo "Verification timed out after ${VERIFY_TIMEOUT}s." >&2
+  else
+    echo "Verification was killed. Check timeout and runner memory limits." >&2
+  fi
+  echo "Reconcile any submitted changes before retrying." >&2
+  # A cooperative interrupt can still return cleanup and dispatch evidence.
+  # Never promote a timeout to a passing verdict, even if a receipt races it.
+  if [[ -s "$root/result.json" ]]; then node "$GITHUB_ACTION_PATH/report.mjs" "$root" 1; fi
   exit 1
 fi
 if [[ ! -s "$root/result.json" || "$code" -gt 1 ]]; then
   echo "Browsey returned no usable verdict. Check startup and suite validation." >&2
   exit 1
 fi
-node "$GITHUB_ACTION_PATH/report.mjs" "$root" "$code"
 if ! kill -0 "$server" 2>/dev/null; then
   echo "The app exited during verification." >&2
   exit 1
 fi
+# A passing report must also mean the app process group stopped.
+stop_children
+node "$GITHUB_ACTION_PATH/report.mjs" "$root" "$code"
 exit "$code"

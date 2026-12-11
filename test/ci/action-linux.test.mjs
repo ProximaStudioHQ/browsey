@@ -15,6 +15,10 @@ const app = `
 import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
 createServer((req, res) => {
+  if (req.url === '/truncated') {
+    res.writeHead(200, { 'content-length': '1000' });
+    return res.end('not ready');
+  }
   if (req.url === '/redirect') return res.writeHead(302, { location: '/login' }).end();
   if (req.url === '/page') writeFileSync('visited', 'yes');
   res.writeHead(200, {'content-type':'text/html'}).end('<p>Waiting</p>');
@@ -66,8 +70,21 @@ test("a redirect cannot satisfy readiness and timeout releases the port", async 
   await assert.rejects(fetch(origin), err => err.cause?.code === "ECONNREFUSED");
 });
 
-test("cancellation during a pending assertion closes the app and the exact browser session", async t => {
-  const { root, origin, child, done } = await fixture(t);
+test("a truncated HTTP 200 cannot satisfy readiness", async t => {
+  const { done } = await fixture(t, { READY_TIMEOUT: "4", READY_PATH: "/truncated" });
+  const result = await done;
+  assert.equal(result.code, 1);
+  assert.match(result.output, /Readiness timed out.*incomplete transfer/);
+});
+
+for (const trigger of ["SIGTERM", "SIGINT", "timeout"]) {
+  test(trigger + " during a pending assertion closes the app and the exact session", async t => {
+    const options = trigger === "timeout" ? { VERIFY_TIMEOUT: "5" } : {};
+    await verifyInterruption(await fixture(t, options), trigger);
+  });
+}
+
+async function verifyInterruption({ root, origin, child, done }, trigger) {
   // Wait for a request made by Chromium, not the shell's readiness probe.
   for (let n = 0; n < 200 && child.exitCode === null; n++) {
     if ((await readdir(root)).includes("visited")) break;
@@ -82,12 +99,30 @@ test("cancellation during a pending assertion closes the app and the exact brows
   assert.ok(Number.isInteger(pid) && pid > 1);
   process.kill(pid, 0);
   await delay(500);
-  child.kill("SIGTERM");
+  if (trigger !== "timeout") child.kill(trigger);
   const result = await done;
-  assert.equal(result.code, 143, result.output);
+  const exit = { SIGTERM: 143, SIGINT: 130, timeout: 1 };
+  assert.equal(result.code, exit[trigger], result.output);
+  if (trigger === "timeout") {
+    assert.match(result.output, /Verification timed out/);
+    const report = JSON.parse(await readFile(path.join(scratch, "report/report.json"), "utf8"));
+    assert.equal(report.ok, false);
+  }
   const receipt = JSON.parse(await readFile(path.join(scratch, "result.json"), "utf8"));
   assert.equal(receipt.ok, false);
   assert.equal(receipt.cleanup.ok, true);
+  // The close response precedes process exit. Require both within the
+  // existing daemon-reap test budget, without killing the process ourselves.
+  const start = Date.now();
+  while (Date.now() - start < 6000) {
+    try { process.kill(pid, 0); } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+      break;
+    }
+    await delay(50);
+  }
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.ok(!(await readdir(sockets)).includes(pids[0]));
+  console.log(trigger, "daemon exit observed after", Date.now() - start, "ms");
   await assert.rejects(fetch(origin), err => err.cause?.code === "ECONNREFUSED");
-});
+}
