@@ -382,6 +382,8 @@ test("suite text searches labels and page copy without treating a role or privat
   assert.equal(seen("Name"), true);
   assert.equal(seen("textbox"), false);
   assert.equal(seen("Sensitive"), false);
+  page_map.content = [{ text: "Not approved", visible: true }];
+  assert.equal(seen("Approved"), true, "substring search alone cannot establish approval");
 });
 
 test("gone requires a real disappearance, including a visible starting target", () => {

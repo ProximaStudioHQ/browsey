@@ -387,9 +387,9 @@ export class SuiteError extends Error {
   }
 }
 
-// Keep compatibility with exploratory suites. A delivery gate needs an
-// independent check, beyond dispatch, a toast, URL fragment or channel silence.
-// This is a structural safeguard. Only the project can specify the right result.
+// The delivery gate checks structure. An exact assertion on a toast can
+// verify that the toast appeared. For a save, the project also needs evidence
+// such as the POST result and persisted state after a fresh read.
 export function outcomeCount(plan) {
   const isOutcome = check => PAGE_ASSERTION_KINDS.includes(check.kind) ||
     ["request", "project_check", "visible", "gone", "checked", "unchecked"].includes(check.kind);

@@ -261,7 +261,7 @@ test("positional arrays preserve their named verb and closed assertions reject m
 });
 
 test("invalid and universal ignore patterns fail before launch", () => {
-  for (const ignore of ["[", ".", ".*", ".+", "(a)?", ""]) {
+  for (const ignore of ["[", ".", ".*", ".+", "^.*", "^.+$", "(a)?", ""]) {
     assert.throws(() => parseSuite({ target: "https://app.test", steps: [
       { expect: { no_failed_requests: { ignore } } },
     ] }), /ignore pattern/);

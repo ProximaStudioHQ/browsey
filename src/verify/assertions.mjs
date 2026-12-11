@@ -48,8 +48,8 @@ export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
     return evaluateNoFailedRequests(condition, state.report);
   }
 
-  // Preserve the exploratory command contract. Verification cannot let
-  // "Unsubscribe" stand in for "Subscribe", or use a form value as a label.
+  // Keep text_visible as a substring search over public copy. It can match
+  // "Approved" in "Not approved". Use element_text for exact status text.
   if (kind === "text_visible" && state.after?.page_map) {
     const map = state.after.page_map;
     const publicText = {
@@ -70,6 +70,8 @@ export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
   return evaluatePostcondition(condition, state);
 }
 
+// A target, in contrast to a text search, must match an entire descriptor.
+// A checkbox named "Unsubscribe" cannot stand in for "Subscribe".
 function evaluateMapTarget({ kind, target }, map) {
   const normalize = text => String(text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const wanted = normalize(target);

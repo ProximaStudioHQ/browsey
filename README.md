@@ -557,6 +557,8 @@ adds a **bring-your-own-model brain** (goal in, receipt out) that loops
 it at OpenRouter or any OpenAI-compatible endpoint; Browsey ships no model of
 its own.
 
+Read `task_succeeded` in the context of the operation that returned it. For `run_prompt` it means the model chose `done`. For a command without a postcondition it means the driver reported success. Legacy command targets can match a substring. For a delivery decision, use `verify` with exact expectations and test the failure case. An exact check for a confirmation message establishes that it appeared. A claim that a save persisted also needs a fresh read.
+
 When `browsey serve` hosts that optional brain,
 `BROWSEY_BRAIN_MAX_TOKENS` sets its validated completion-token limit. A model
 response stopped for length returns `brain_reply_truncated` with retry guidance
