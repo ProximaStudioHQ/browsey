@@ -8,6 +8,24 @@ Browsey lets a coding agent drive a browser and check whether a frontend change 
 | Guard a feature after a code change | `verify` | The declared checks pass, monitoring covers the run and cleanup succeeds |
 | Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
 
+## Verify pull requests on GitHub Actions
+
+The candidate includes a [workflow template](examples/github-actions-verify.yml) and a [setup guide](skills/browsey/references/github-actions.md) for GitHub-hosted Ubuntu. A developer can push a change without installing or running Chromium locally. The job starts the project's disposable app, waits for readiness, runs the suites serially and stops the app. A newer commit cancels stale work for that pull request.
+
+After installing a locked candidate dependency and building the app, the workflow uses the action packed with that dependency.
+
+```yaml
+- uses: ./node_modules/browsey/github-action
+  with:
+    start-script: start:verify
+    app-url: http://127.0.0.1:3000
+    ready-path: /healthz
+    suites: verify
+    expected-suites: '2'
+```
+
+Here the project expects two suites. Changing that count requires an explicit update. The job summary shows the result, coverage, cleanup and failed checks. Detailed failure uploads are off by default. With synthetic fixtures, set `upload-failure: 'true'` to keep a one-day portable report with masked screenshots and event evidence.
+
 ## Try the frontend verification candidate
 
 The example opens an order dialog, moves focus with Tab, clicks Approve, checks the POST and rendered state, then reloads. Both API versions display **Approval submitted**. One returns 503 and leaves the order pending. The same suite must accept one and reject the other. A second suite cancels with Escape and checks that no POST occurred.
@@ -197,7 +215,7 @@ file, or parse error.
 
 Flags:
 
-- `verify <suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]`
+- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
 - `inspect <url> [--json] [--screenshot] [--settle <ms>]`
 
 Persistent local runtimes start automatically over an owner-only Unix socket.

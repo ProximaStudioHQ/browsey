@@ -9,13 +9,17 @@ Use `verify` to check a change against a repeatable suite. Use a live session to
 
 ## Start here
 
+Check whether the project runs [verification on GitHub Actions](references/github-actions.md). In a hosted-only project, use its checks for the current revision. Skip local browser installation, doctor and self-test. A pending, skipped, stale or cancelled job cannot verify the change. Use the project’s established review and push permissions. Inspect any failed bundle before retrying a consequential action.
+
+For a local run, pass the suite directory to `verify` to run one browser session at a time. Supply `--expected-suites N` when the project tracks a required count. Use `--no-ignores` to reject channel exceptions. Both checks happen before any browser action.
+
 Use the project's pinned `npm run --silent browsey --` script. In a shared installation without a project pin use `browsey` instead. Inside the Browsey source tree use `./bin/browsey`. Never use `npx browsey`. Keep one installation and the same `BROWSEY_HOME` throughout a session.
 
 ```sh
 npm run --silent browsey -- verify verify/checkout.suite.json --require-outcome --brief
 ```
 
-Use a suite the project actually owns. For a fresh installation run `doctor` and `self-test` first. `init --json` creates a project marker so relative suite and storage-state paths resolve from the same root. The app must be running at the target URL. Use its existing development or test harness. Check `verify --help` before assuming an older release has the candidate flags.
+Use a suite the project actually owns. For a fresh local installation run `doctor` and `self-test` first. `init --json` creates a project marker so relative suite and storage-state paths resolve from the same root. The app must be running at the target URL. Use its existing development or test harness. Check `verify --help` before assuming an older release has the candidate flags.
 
 ## Turn a change into evidence
 

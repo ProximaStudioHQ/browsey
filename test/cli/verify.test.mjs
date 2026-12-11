@@ -1086,3 +1086,44 @@ test("an unconfirmed stop fails a directory and never starts its next browser", 
   assert.equal(report.suites[0].cleanup.ok, false);
   assert.equal(report.suites[1].skipped, "prerequisite_failed");
 });
+
+test("CI can reject missing suites and disallow exceptions before any mutation", async () => {
+  const spec = { target: "http://localhost", steps: [{ click: "#submit",
+    expect: [{ visible: "Receipt" }, { no_console_errors: { ignore: "^.{1,}$" } }] }] };
+  await withTempSuite(JSON.stringify(spec), async file => {
+    for (const flags of [["--expected-suites", "2"], ["--expected-suites", "0"], ["--no-ignores"]]) {
+      const cap = createCapture();
+      let starts = 0;
+      assert.equal(await runVerifyCli([file, "--require-outcome", ...flags], { ...cap, createClient() { starts++; } }), 2);
+      assert.equal(starts, 0);
+      assert.match(cap.errText(), /suite files|positive integer|ignore patterns/);
+    }
+  });
+});
+
+test("an interrupt during dispatch aborts the operation but leaves cleanup independent", async () => {
+  const controller = new AbortController();
+  let closes = 0;
+  let writes = 0;
+  const client = createFakeClient();
+  client.run_command = async (_input, context) => {
+    writes++;
+    controller.abort();
+    context.signal.throwIfAborted();
+  };
+  client.stop_session = async (_input, context) => {
+    assert.equal(context.signal, undefined);
+    closes++;
+    return { ok: true };
+  };
+  await withTempSuite(passingSuite(), async file => {
+    const cap = createCapture();
+    const code = await runVerifyCli([file, "--brief"], { ...cap, signal: controller.signal, createClient: () => client });
+    assert.equal(code, 1);
+    assert.equal(writes, 1);
+    assert.equal(closes, 1);
+    const receipt = JSON.parse(cap.outText());
+    assert.equal(receipt.ok, false);
+    assert.equal(receipt.cleanup.ok, true);
+  });
+});

@@ -40,11 +40,13 @@ export async function runPlan(plan, options = {}) {
     run.sessionId = start.session_id ?? start.session?.session_id ?? null;
     collectEvidenceRefs(evidenceRefs, start);
     if (!start.ok) startFailure = start;
+    context.signal?.throwIfAborted();
     run.report = await observation.snapshot();
     run.startup = observationCoverage(run.report);
     if (start.ok && run.startup.complete) {
       if (needsBefore(plan.runChecks)) run.before = await readState(client, run.sessionId, context);
       for (const step of plan.steps) {
+        context.signal?.throwIfAborted();
         const result = await runStep(step, run);
         steps.push(result);
         collectEvidenceRefs(evidenceRefs, result.receipt);
@@ -55,6 +57,7 @@ export async function runPlan(plan, options = {}) {
         if (!result.ok) break;
       }
     }
+    context.signal?.throwIfAborted();
     if (start.ok) {
       const reason = steps.length ? "prerequisite_failed" : "observation_unavailable";
       steps.push(...plan.steps.slice(steps.length).map(step => skippedStep(step, reason)));
@@ -79,10 +82,13 @@ export async function runPlan(plan, options = {}) {
   } finally {
     // Stop the provider-owned session first, then release our CDP client. A
     // failed attach can still have allocated a Playwright connection.
-    cleanup = await stopSessionWithRetry(client, run.sessionId, context);
+    // Never let the caller's aborted operation signal cancel teardown.
+    const { signal, ...cleanupContext } = context;
+    cleanup = await stopSessionWithRetry(client, run.sessionId, cleanupContext);
     try { await observation.close(); }
     catch { driverError ??= "Verification observer cleanup was not confirmed."; }
   }
+  if (context.signal?.aborted) driverError ??= "Verification interrupted.";
   const coverage = observationCoverage(run.report);
   coverage.startup = run.startup ?? null;
   const failedSteps = steps.filter(step => step.ok === false).length;
@@ -167,10 +173,10 @@ async function runStep(step, run) {
   } catch (error) {
     result.driver_error = String(error?.message ?? error);
     if (started !== undefined) result.duration_ms ??= Math.ceil(performance.now() - started);
-    state.report = await observation.snapshot(mark);
+    state.report = await observation.snapshot(mark, context.signal?.aborted ? 0 : undefined);
     result.coverage = observationCoverage(state.report);
   }
-  if (!result.ok) {
+  if (!result.ok && !context.signal?.aborted) {
     result.failure = await diagnose(state, result.assertions, { phase, outcome,
       receipt: result.receipt, driverError: result.driver_error,
       expectedProof: step.postcondition, duration_ms: result.duration_ms ?? null, screenshot: result.receipt?.label !== LABEL.SESSION_EXPIRED });
@@ -184,6 +190,7 @@ async function runStep(step, run) {
 async function observeExpectations(step, state, result, mark, ready) {
   const deadline = performance.now() + (step.within_ms ?? 0);
   for (;;) {
+    state.context.signal?.throwIfAborted();
     if (step.checkpoint || needsMap(step.expects)) {
       state.after = await readState(state.client, state.sessionId, state.context);
       result.observation_receipt = state.after.receipt;

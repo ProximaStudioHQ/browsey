@@ -27,7 +27,7 @@ import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
 
 Run one suite or all *.suite.json files under a directory in sorted order.
 Validate the entire set first. Run one session at a time and stop at the first
@@ -42,6 +42,8 @@ Options:
                     project predicates. Runs with your Node process privileges.
   --require-outcome Reject a suite with no declared application outcome before
                     starting the browser. Use this in software delivery gates.
+  --expected-suites <n>  Reject an unexpected file count before running any suite.
+  --no-ignores      Refuse channel ignore patterns, including anchored patterns.
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
                     "steel" drives a hosted Steel session (requires STEEL_API_KEY
                     in the environment; optional STEEL_USE_PROXY / STEEL_SOLVE_CAPTCHA).
@@ -83,6 +85,9 @@ export async function runVerifyCli(argv = [], deps = {}) {
     });
     directory = (await stat(resolved.path)).isDirectory();
     const files = directory ? await discoverSuites(resolved.path) : [resolved.path];
+    if (parsedArgs.expectedSuites && parsedArgs.expectedSuites !== files.length) {
+      throw new SuiteError(`Expected ${parsedArgs.expectedSuites} suite files, found ${files.length}.`);
+    }
     inputs = [];
     if (parsedArgs.checks) {
       const modulePath = path.resolve(deps.cwd ?? process.cwd(), parsedArgs.checks);
@@ -91,11 +96,12 @@ export async function runVerifyCli(argv = [], deps = {}) {
     for (const file of files) {
       current = directory ? path.relative(resolved.path, file) : parsedArgs.path;
       const plan = resolvePlanProjectPaths(await loadSuite(file), resolved.project_root);
-      validateGate(plan, parsedArgs.requireOutcome, projectChecks);
+      validateGate(plan, parsedArgs, projectChecks);
       inputs.push({ file: current, plan, baselineRoot: path.dirname(file) });
     }
   } catch (error) {
-    stderr(redactEvidenceString(suiteLoadMessage(error, current)) + "\n");
+    const message = suiteLoadMessage(error, current);
+    stderr(redactEvidenceString(message).replace(/[\r\n]+/g, " ") + "\n");
     return EXIT.USAGE;
   }
 
@@ -113,8 +119,9 @@ export async function runVerifyCli(argv = [], deps = {}) {
     }
     let result;
     try {
+      deps.signal?.throwIfAborted();
       const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
-      result = await runPlan(plan, { client, baselineRoot, projectChecks });
+      result = await runPlan(plan, { client, baselineRoot, projectChecks, context: { signal: deps.signal } });
     } catch (error) {
       stderr(redactEvidenceString(`Verification run failed: ${errorMessage(error)}`) + "\n");
       return EXIT.FAILED;
@@ -158,11 +165,14 @@ async function discoverSuites(root) {
   return files.sort();
 }
 
-function validateGate(plan, requireOutcome, projectChecks) {
+function validateGate(plan, { requireOutcome, noIgnores }, projectChecks) {
   if (requireOutcome && outcomeCount(plan) === 0) {
     throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation, such as element_text or request.");
   }
   for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
+    if (noIgnores && check.ignore) {
+      throw new SuiteError("This gate disallows network and console ignore patterns.");
+    }
     if (requireOutcome && check.ignore && !check.ignore.startsWith("^")) {
       throw new SuiteError("Delivery gates require anchored ignore patterns. Scope each exception to a specific known failure.");
     }
@@ -208,6 +218,17 @@ function parseArgs(argv) {
         break;
       case "--json":
         args.json = true;
+        break;
+      case "--expected-suites": {
+        const count = argv[++i];
+        if (!/^[1-9][0-9]*$/.test(count) || !Number.isSafeInteger(Number(count))) {
+          return { ok: false, error: "--expected-suites requires a positive integer." };
+        }
+        args.expectedSuites = Number(count);
+        break;
+      }
+      case "--no-ignores":
+        args.noIgnores = true;
         break;
       case "--require-outcome":
         args.requireOutcome = true;
@@ -458,8 +479,18 @@ function isMainModule() {
 }
 
 async function main() {
-  const code = await runVerifyCli(process.argv.slice(2), {});
-  process.exitCode = code;
+  // Forward the first interrupt to the provider. Its command transport can
+  // stop in-flight work, while the normal session cleanup gets its own budget.
+  const controller = new AbortController();
+  let interrupted;
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    process.once(signal, () => {
+      interrupted ??= code;
+      controller.abort(new Error("Verification interrupted. Reconcile any dispatched write before retrying."));
+    });
+  }
+  const code = await runVerifyCli(process.argv.slice(2), { signal: controller.signal });
+  process.exitCode = interrupted ?? code;
 }
 
 if (isMainModule()) {

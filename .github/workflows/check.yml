@@ -67,6 +67,7 @@ jobs:
           app-url: http://127.0.0.1:3107
           ready-path: /
           suites: verify
+          expected-suites: '2'
       - name: Require the installed action to detect a rejected write
         id: rejected
         continue-on-error: true
@@ -90,4 +91,6 @@ jobs:
         run: |
           test -n "$ARTIFACT_URL"
           node ci-consumer.mjs
+      - name: Exercise the Ubuntu launcher and interrupt a live verification
+        run: node --test test/ci/action-linux.test.mjs
       - run: npm run test:browser

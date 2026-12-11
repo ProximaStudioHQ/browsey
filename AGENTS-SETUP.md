@@ -5,6 +5,8 @@ for the project you're currently in. Follow these steps in order. By the end,
 `npm run --silent browsey -- verify` should be a routine part of the frontend
 edit loop, backed by a small suite library checked into this repo.
 
+For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of the local browser installation below. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
+
 ## 1. Install
 
 The checkout includes candidate verification features. The tag below installs the prior release. For the candidate, run `npm ci` and `npm pack` in this checkout and install the resulting archive in the consuming project with `npm install --save-dev /absolute/path/to/<packed-file>.tgz` in place of the first command. Use the installed package’s own `skills/browsey` guide and `verify --help` to confirm capabilities. Do not substitute a similarly named repository.
@@ -72,7 +74,7 @@ In the candidate run `npm run --silent browsey -- verify verify/smoke.suite.json
 ## 5. Bake it into the loop
 
 - Add a short line to this project's `CLAUDE.md`/`AGENTS.md`: after changing
-  frontend code, run `npm run --silent browsey -- verify <suite>` before
+  frontend code, run `npm run --silent browsey -- verify <suite> --require-outcome --brief` or inspect the hosted check on the current revision before
   claiming the work done.
 - Install the shipped `browsey` skill as a project-local skill. For Claude Code:
 
@@ -89,9 +91,9 @@ In the candidate run `npm run --silent browsey -- verify verify/smoke.suite.json
   gets a new suite, a reported bug gets a suite that reproduces it and then
   stays on as a regression guard.
 
-## 6. Run it in CI (optional)
+## 6. Run on GitHub-hosted Ubuntu
 
-Use [the candidate CI example](examples/github-actions-verify.yml) with a locked dependency that provides the required flags. Adapt the app start, readiness URL and fixture lifecycle. Keep test accounts disposable. Avoid injecting credentials into jobs running untrusted pull-request code.
+Follow [the CI setup](skills/browsey/references/github-actions.md) and copy [the candidate workflow](examples/github-actions-verify.yml) into the app. Adapt the startup script, readiness URL, suite count and fixture lifecycle. Keep test data disposable. Keep credentials out of jobs running untrusted changes. Require the current revision's passing check before claiming success.
 
 ## Operating details
 

@@ -1,5 +1,5 @@
 // Adapt the CLI's brief JSON to the two audiences in a CI job. The job
-// summary contains only counts, booleans and assertion kinds. The separate
+// summary contains only test identifiers, counts and protocol facts. The separate
 // bundle can include app data, so uploading it requires explicit opt-in.
 import { appendFile, copyFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -10,6 +10,9 @@ export async function prepareReport(root, code) {
   const suites = report.suites ?? [report];
   if (![0, 1].includes(code) || report.ok !== (code === 0) || !Array.isArray(suites) || !suites.length) {
     throw new Error("Missing or inconsistent verification verdict.");
+  }
+  if (report.suites && (report.summary?.total !== suites.length || (!code && report.summary.passed !== suites.length))) {
+    throw new Error("Inconsistent suite count.");
   }
   const bundle = path.join(root, "report");
   await mkdir(bundle, { mode: 0o700 });
@@ -33,33 +36,47 @@ export async function prepareReport(root, code) {
   }
 
   for (const [i, suite] of suites.entries()) {
+    // A reviewed suite filename is useful in logs. Do not emit arbitrary
+    // suite titles, application strings, URLs or raw Markdown supplied by a PR.
+    const label = /^[a-zA-Z0-9_./-]{1,100}$/.test(suite.file ?? "") ? suite.file : "#" + (i + 1);
     if (suite.skipped) {
       if (!code) throw new Error("A skipped suite cannot pass.");
-      lines.push(`| ${i + 1} | Skipped | — | — | — | — |`);
+      lines.push(`| ${label} | Skipped | — | — | — | — |`);
       continue;
     }
     const covered = suite.coverage?.complete === true;
     const closed = suite.cleanup?.ok === true;
-    if (!code && (!suite.ok || !covered || !closed || suite.outcome_declared !== true || !suite.steps?.length)) {
-      throw new Error("A passing suite requires an outcome, full coverage and cleanup.");
+    if (!code && (suite.ok !== true || !covered || !closed || suite.outcome_declared !== true || !suite.observation
+        || !suite.steps?.length || suite.steps.some(step => step.ok !== true || step.skipped || step.failed_checks?.length)
+        || suite.failed_suite_checks?.length || suite.summary?.driver_error || suite.start_failure)) {
+      throw new Error("A passing suite requires successful steps, an outcome, full coverage and cleanup.");
     }
     const failures = new Set();
     let ignored = Number(suite.ignored_suite_events ?? 0);
     for (const step of suite.steps) {
       ignored += Number(step.ignored ?? 0);
-      for (const check of step.failed_checks ?? []) failures.add(check.kind);
+      for (const check of step.failed_checks ?? []) failures.add(describeFailure(check));
       for (const key of ["details", "screenshot", "image"]) await include(step, key);
     }
-    for (const check of suite.failed_suite_checks) failures.add(check.kind);
+    for (const check of suite.failed_suite_checks) failures.add(describeFailure(check));
     await include(suite, "observation");
     await include(suite.failure, "details");
     await include(suite.failure, "screenshot");
-    const checks = [...failures].filter(kind => /^[a-z_]{1,64}$/.test(kind)).join(", ");
-    lines.push(`| ${i + 1} | ${suite.ok ? "Pass" : "Fail"} | ${covered ? "Complete" : "Incomplete"} | ${closed ? "Confirmed" : "Unconfirmed"} | ${ignored} | ${checks || "—"} |`);
+    const checks = [...failures].join(", ");
+    lines.push(`| ${label} | ${suite.ok ? "Pass" : "Fail"} | ${covered ? "Complete" : "Incomplete"} | ${closed ? "Confirmed" : "Unconfirmed"} | ${ignored} | ${checks || "—"} |`);
   }
   const file = path.join(bundle, "report.json");
   await writeFile(file, JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
   return { file, bundle, summary: lines.join("\n") + "\n" };
+}
+
+// An HTTP status pair helps distinguish an assertion failure from a broken
+// API. Keep arbitrary response values and DOM text out of workflow logs.
+function describeFailure({ kind, expected, observed }) {
+  if (!/^[a-z_]{1,64}$/.test(kind)) return "unknown";
+  if (kind !== "request" || !Number.isInteger(expected?.status) || !Array.isArray(observed)) return kind;
+  const codes = observed.map(entry => entry.status).filter(Number.isInteger);
+  return `request (expected ${expected.status}, observed ${codes.join("/") || "no status"})`;
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -30,5 +30,7 @@ jobs:
           app-url: http://127.0.0.1:3000
           ready-path: /healthz
           suites: verify
+          # Update this count alongside reviewed additions and removals.
+          expected-suites: '1'
           # Enable only for disposable data safe for repository readers.
           upload-failure: 'false'

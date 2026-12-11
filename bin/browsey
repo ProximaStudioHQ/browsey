@@ -33,7 +33,7 @@ usage() {
   cat <<'EOF'
 Usage:
   browsey init [directory] [--json]
-  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
   browsey session start [url] [--provider <name>] [--input <json|->] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]

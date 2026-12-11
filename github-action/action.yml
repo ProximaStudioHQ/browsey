@@ -4,6 +4,18 @@ inputs:
   suites:
     description: Suite file or directory relative to the application
     default: verify
+  expected-suites:
+    description: Optional exact suite count, checked before starting a browser
+    default: ''
+  allow-ignores:
+    description: Allow explicitly reviewed console and request ignore patterns
+    default: 'false'
+  ready-timeout:
+    description: Readiness timeout in seconds (1 to 600)
+    default: '60'
+  verify-timeout:
+    description: Verification timeout in seconds (1 to 3600)
+    default: '600'
   start-script:
     description: Name of the npm script that starts the disposable application
     default: start
@@ -32,6 +44,10 @@ runs:
     - name: Install the Chromium revision used by this Browsey package
       shell: bash
       run: |
+        if [[ "$RUNNER_OS" != Linux ]]; then
+          echo "Browsey requires a GitHub-hosted Ubuntu 24.04 runner." >&2
+          exit 2
+        fi
         cd "$GITHUB_ACTION_PATH"
         playwright=$(node -p 'require.resolve("playwright-core/package.json")')
         node "$(dirname "$playwright")/cli.js" install --with-deps --no-shell chromium
@@ -44,7 +60,11 @@ runs:
         READY_PATH: ${{ inputs.ready-path }}
         START_SCRIPT: ${{ inputs.start-script }}
         SUITES: ${{ inputs.suites }}
-      run: bash "$GITHUB_ACTION_PATH/run.sh"
+        EXPECTED_SUITES: ${{ inputs.expected-suites }}
+        ALLOW_IGNORES: ${{ inputs.allow-ignores }}
+        READY_TIMEOUT: ${{ inputs.ready-timeout }}
+        VERIFY_TIMEOUT: ${{ inputs.verify-timeout }}
+      run: exec bash "$GITHUB_ACTION_PATH/run.sh"
     - name: Keep the failure report
       id: upload
       if: ${{ !cancelled() && steps.verify.outcome == 'failure' && steps.verify.outputs.bundle != '' && inputs.upload-failure == 'true' }}
