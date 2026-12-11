@@ -272,7 +272,7 @@ test("strict protocol sessions arm before target navigation and attest through c
   page.close = async () => {};
   browserContext.pages = () => [page];
   browserContext.serviceWorkers = () => [];
-  browserContext.newCDPSession = async () => ({ send: async () => {} });
+  browserContext.newCDPSession = async () => ({ on: () => {}, send: async () => {} });
   browserContext.route = async (_pattern, handler) => { browserContext.http = handler; };
   browserContext.routeWebSocket = async (_pattern, handler) => { browserContext.websocket = handler; };
   browser.contexts = () => [browserContext];
@@ -2409,4 +2409,29 @@ test("observe_action_state reports a Cloudflare interstitial as a challenge", as
   assert.deepEqual(Object.keys(observation).sort(), ["label", "message", "ok"]);
   assert.equal(observation.ok, false);
   assert.equal(observation.label, LABEL.CAPTCHA_REQUIRED);
+});
+
+test("an unavailable screenshot store is an evidence failure, with no private path in the receipt", async () => {
+  const shell = createShell({ base64: { stdout: Buffer.from("image").toString("base64") } });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+  const artifact_store = { ...evidenceStore().store, writeEvidenceArtifact() { throw new Error("/private/path"); } };
+  const receipt = await adapter.run_command({ session_id: start.session_id, command: ["screenshot"] },
+    { idFactory: ids(), artifact_store });
+  assert.equal(receipt.label, "observation_failed");
+  assert.match(receipt.error.message, /store the screenshot/);
+  assert.doesNotMatch(JSON.stringify(receipt), /private\/path/);
+});
+
+test("targeted mouse down rejects a missing center and untrusted nonnumeric results before dispatch", async () => {
+  const { positionForPress } = await import("../../../src/providers/local/pointer.mjs");
+  for (const result of [null, ["1", 2], [10, -1], [12000, 5], [1, 2, 3]]) {
+    let calls = 0;
+    const ok = await positionForPress("#pay", async () => {
+      calls++;
+      return { exit_code: 0, stdout: JSON.stringify({ success: true, data: { result } }) };
+    });
+    assert.equal(ok, false);
+    assert.equal(calls, 1);
+  }
 });

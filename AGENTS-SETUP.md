@@ -7,6 +7,8 @@ edit loop, backed by a small suite library checked into this repo.
 
 ## 1. Install
 
+The checkout includes candidate verification features. The tag below installs the prior release. For the candidate, run `npm ci` and `npm pack` in this checkout and install the resulting archive in the consuming project with `npm install --save-dev /absolute/path/to/<packed-file>.tgz` in place of the first command. Use the installed package’s own `skills/browsey` guide and `verify --help` to confirm capabilities. Do not substitute a similarly named repository.
+
 <!-- x-release-please-start-version -->
 ```sh
 npm install --save-dev github:yusuf-jkhan1/browsey#v1.8.0
@@ -42,9 +44,9 @@ Find the URL of the project's already-running app. Check whether it sits behind
 auth (a login page or protected route) — you'll need that in step 3.
 
 **The app must already be running** at the target URL before you verify
-anything — Browsey does not start or guess at dev servers and ports. If no
-target is running, stop and ask the human to launch the project's normal
-runtime and provide its URL.
+anything — Browsey does not start or guess at dev servers and ports. Use the application's own test fixtures and readiness check.
+If the project already owns a launch command, use it and tear down only what
+you start. Ask for a URL when no supported project harness is available.
 
 ## 3. Set up auth, if the app needs it
 
@@ -61,20 +63,11 @@ reuses what you worked out for free.
 
 Skip this step for apps with no auth.
 
-## 4. Write and green a first smoke suite
+## 4. Prove one feature
 
-Create `verify/` at the project root if it doesn't exist, and add a first
-suite, e.g. `verify/smoke.suite.json`: open the app (or the authed home page,
-using the session from step 3), and assert `no_console_errors` and
-`no_failed_requests`. Run it:
+Before editing the application, identify a flow that matters, a seeded starting state, the expected user-visible result, and a fault that would make a superficial check pass. Use the bundled [authoring procedure](skills/browsey/references/authoring.md). Save the case in `verify/smoke.suite.json`. Include a specific outcome, an independent check where possible, and both channel checks.
 
-```sh
-npm run --silent browsey -- verify verify/smoke.suite.json
-```
-
-Iterate on the suite until it's green. A red run prints the failing
-assertion, the observed facts, and a screenshot reference — read those before
-changing anything, then fix and re-run.
+In the candidate run `npm run --silent browsey -- verify verify/smoke.suite.json --require-outcome --brief`. Validate the expected failure with a controlled fault, reset test data, then rerun unchanged. For an older release check `verify --help` and use the flags supported by that version. Require evidence of monitoring and cleanup before claiming success. If coverage is unavailable, record the gap.
 
 ## 5. Bake it into the loop
 
@@ -98,34 +91,12 @@ changing anything, then fix and re-run.
 
 ## 6. Run it in CI (optional)
 
-The same suites double as a CI gate — no rewrite. A copy-paste starting point
-for GitHub Actions lives at
-<!-- x-release-please-start-version -->
-[`examples/github-actions-verify.yml`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/examples/github-actions-verify.yml):
-it installs Browsey + headless Chrome, starts your app, and runs
-the local Browsey npm script so the exit code gates the build. Credentials flow
-from GitHub Actions secrets → env → `${VAR}` in the suite (a missing secret
-fails the run loudly instead of logging in blank).
-<!-- x-release-please-end -->
+Use [the candidate CI example](examples/github-actions-verify.yml) with a locked dependency that provides the required flags. Adapt the app start, readiness URL and fixture lifecycle. Keep test accounts disposable. Avoid injecting credentials into jobs running untrusted pull-request code.
 
-## Notes worth knowing up front
+## Operating details
 
-- **`target` is opened before step 1.** It is the session's startup URL, not an
-  inert base URL. Point it at the first page the suite actually needs,
-  especially when the application's root route is expensive to load.
-- **Prefer `127.0.0.1` over `localhost`** in the suite `target` and any API
-  URLs — it sidesteps an IPv4/IPv6 mismatch some container/dev setups hit
-  with `localhost`.
-- **The app must already be running.** Browsey drives an existing dev
-  server; it never starts one.
-- **Use the `{ "command": [...] }` form for any multi-arg step** (`fill`,
-  `click` with modifiers, etc.) — the `{ "fill": [...] }` shorthand only
-  works for single-argument commands.
-- **Keep any single `wait` under 25000ms.** For anything that genuinely
-  takes longer, chain multiple `wait-for-*` steps instead of one long wait.
-
-For the full suite schema, assertion vocabulary, and CLI flags, see
-<!-- x-release-please-start-version -->
-[`skills/browsey/SKILL.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/skills/browsey/SKILL.md)
-and the [README](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/README.md).
-<!-- x-release-please-end -->
+- `target` navigates before step one. An expectation-only step inspects the initial page. A second `open` would send another request.
+- Use `127.0.0.1` for a loopback server bound to IPv4. Hosted browsers need a reachable test URL.
+- `{"command":["fill","#name","Ada"]}` carries full argv. The candidate also accepts `{"fill":["#name","Ada"]}`.
+- Use `within_ms` to sample a delayed outcome and `timeout_ms` to bound a typed action. Repeated dispatch can create duplicate writes.
+- Read the installed `skills/browsey/references/assertions.md` for the current vocabulary, observation limits and evidence paths.

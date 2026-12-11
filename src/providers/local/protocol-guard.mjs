@@ -70,10 +70,11 @@ export async function armProtocolReadOnlyGuard({
   try {
     const cdpSession = await context.newCDPSession(targetPage);
     await cdpSession.send("Network.setBypassServiceWorker", { bypass: true });
+    await guardRedirects(cdpSession, allowed, state);
   } catch {
     await safelyCloseConnection(browser);
     throw unsupportedGuardError(
-      "Protocol guard could not activate service-worker bypass.",
+      "Protocol guard could not activate service-worker bypass or redirect checks.",
     );
   }
 
@@ -449,6 +450,36 @@ function controlTypeMatches(expected, meta) {
     return ["button", "input"].includes(meta.tag) && meta.type === "submit";
   }
   return meta.tag === "input" && meta.type === expected;
+}
+
+// Playwright routes the first request in a redirect chain. Chromium's
+// Fetch domain pauses each subsequent hop *before* it reaches its target.
+// Recheck the browser's resolved URL and method, including chained redirects.
+// A CDP failure is a loss of coverage, never permission to resume the request.
+async function guardRedirects(session, allowed, state) {
+  session.on("Fetch.requestPaused", async ({ requestId, request, redirectedRequestId }) => {
+    try {
+      if (redirectedRequestId) {
+        const violation = requestViolation({
+          url: () => request.url,
+          method: () => request.method,
+          headers: () => request.headers,
+          postData: () => request.hasPostData ? "[present]" : null,
+        }, allowed);
+        if (violation || !state.target_active) {
+          if (violation) markViolation(state, violation);
+          await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+          return;
+        }
+        state.allowed_requests++;
+      }
+      await session.send("Fetch.continueRequest", { requestId });
+    } catch {
+      if (!state.expected_disconnect) state.complete = false;
+      try { await session.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }); } catch {}
+    }
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
 }
 
 function requestViolation(request, allowedHosts) {

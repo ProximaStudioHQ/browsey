@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +9,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { resolveLocalBrowserEnvironment } from "../../src/providers/local/browser-runtime.mjs";
+// Allow room for the per-session Agent Browser socket name on macOS.
+const socketRoot = process.platform === "darwin" ? "/private/tmp" : tmpdir();
 
 const RUN_LIVE = process.env.BROWSEY_RUNTIME_E2E === "1";
 const execFileAsync = promisify(execFile);
@@ -20,12 +21,8 @@ test(
   "a failed local self-test recovers after browser configuration changes without manual runtime cleanup",
   { skip: RUN_LIVE ? false : "set BROWSEY_RUNTIME_E2E=1 to run live", timeout: 60_000 },
   async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "browsey-runtime-config-recovery-"));
+    const root = await mkdtemp(path.join(socketRoot, "browsey-runtime-config-recovery-"));
     const baseEnv = { ...process.env, BROWSEY_HOME: root };
-    delete baseEnv.AGENT_BROWSER_EXECUTABLE_PATH;
-    const discovered = await resolveLocalBrowserEnvironment({ env: baseEnv });
-    assert.equal(discovered.executable, true, "the live environment provides a browser for the retry");
-    assert.equal(typeof discovered.executable_path, "string");
     const invalidEnv = {
       ...baseEnv,
       AGENT_BROWSER_EXECUTABLE_PATH: path.join(root, "missing-browser"),
@@ -50,10 +47,9 @@ test(
       runtimeProcess = await processRecord(oldRecord.pid);
       assert.ok(runtimeProcess, "the zero-session failed-config daemon is still alive before retry");
 
-      const configuredEnv = {
-        ...baseEnv,
-        AGENT_BROWSER_EXECUTABLE_PATH: discovered.executable_path,
-      };
+      // Restore the actual host configuration. Agent Browser may manage
+      // Chromium itself even when Playwright has no explicit binary path.
+      const configuredEnv = baseEnv;
       const retried = await execFileAsync(browseyBin, ["self-test", "--json"], {
         cwd: projectRoot,
         env: configuredEnv,
@@ -107,10 +103,9 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
       `managed runtime ${signal} drains ${inFlight ? "an in-flight operation" : "an idle session"} and its browser processes`,
       { skip: RUN_LIVE ? false : "set BROWSEY_RUNTIME_E2E=1 to run live", timeout: 60_000 },
       async () => {
-        const root = await mkdtemp(path.join(tmpdir(), "browsey-runtime-signal-"));
-        const env = { ...process.env, BROWSEY_HOME: root };
+        const root = await mkdtemp(path.join(socketRoot, "browsey-runtime-signal-"));
+        const env = { ...process.env, BROWSEY_HOME: root, AGENT_BROWSER_SOCKET_DIR: root };
         const fixture = await startFixture();
-        const browserBaseline = await browserProcesses();
         let runtimeProcess = null;
         let ownedBrowserProcesses = new Map();
         let command = null;
@@ -129,7 +124,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
           assert.ok(runtimeProcess, "the runtime PID belongs to a live process");
           assert.match(runtimeProcess.command, /runtime-daemon\.mjs/);
 
-          ownedBrowserProcesses = await waitForNewBrowserProcesses(browserBaseline, 10_000);
+          ownedBrowserProcesses = await waitForOwnedBrowserProcesses(root, 10_000);
           assert.ok(
             [...ownedBrowserProcesses.values()].some((record) => isAgentBrowserProcess(record.command)),
             "session startup created an Agent Browser process",
@@ -148,10 +143,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
             await waitUntil(() => command.exitCode === null, 1_000);
             await new Promise((resolve) => setTimeout(resolve, 300));
             assert.equal(command.exitCode, null, "the browser command is still in flight before shutdown");
-            ownedBrowserProcesses = newBrowserProcesses(
-              browserBaseline,
-              await browserProcesses(),
-            );
+            ownedBrowserProcesses = await browserProcesses(root);
           }
 
           process.kill(runtimeProcess.pid, signal);
@@ -197,31 +189,33 @@ async function startFixture() {
   };
 }
 
-async function waitForNewBrowserProcesses(baseline, timeoutMs) {
-  let owned = new Map();
+// A machine-wide before/after PID difference can include another worker's
+// browser. Start at the daemon PID in this fixture's private socket directory
+// and follow only descendants. Never signal an unrelated concurrent session.
+async function waitForOwnedBrowserProcesses(root, timeoutMs) {
+  let owned;
   await waitUntil(async () => {
-    owned = newBrowserProcesses(baseline, await browserProcesses());
-    return (
-      [...owned.values()].some((record) => isAgentBrowserProcess(record.command)) &&
-      [...owned.values()].some((record) => isChromiumProcess(record.command))
-    );
+    owned = await browserProcesses(root);
+    return [...owned.values()].some(record => isChromiumProcess(record.command));
   }, timeoutMs);
   return owned;
 }
 
-function newBrowserProcesses(baseline, current) {
-  return new Map([...current].filter(([pid]) => !baseline.has(pid)));
-}
-
-async function browserProcesses() {
+async function browserProcesses(root) {
+  const names = (await readdir(root)).filter(name => /^abx_[a-z0-9]+\.pid$/.test(name));
+  if (names.length !== 1) return new Map();
+  const pid = Number(await readFile(path.join(root, names[0]), "utf8"));
   const { stdout } = await execFileAsync("ps", ["-Ao", "pid=,ppid=,command="]);
-  return new Map(
-    stdout
-      .split("\n")
-      .map(parseProcessRecord)
-      .filter((record) => record && isBrowserProcess(record.command))
-      .map((record) => [record.pid, record]),
-  );
+  const records = stdout.split("\n").map(parseProcessRecord).filter(Boolean);
+  const daemon = records.find(record => record.pid === pid && isAgentBrowserProcess(record.command));
+  if (!daemon) return new Map();
+  const owned = new Map([[pid, daemon]]);
+  for (const parent of owned.values()) {
+    for (const record of records) {
+      if (record.ppid === parent.pid && isChromiumProcess(record.command)) owned.set(record.pid, record);
+    }
+  }
+  return owned;
 }
 
 async function processRecord(pid) {
@@ -251,11 +245,8 @@ function isAgentBrowserProcess(command) {
 
 function isChromiumProcess(command) {
   const name = executableName(command);
-  return ["chrome", "chromium", "chromium-browser", "chrome_crashpad_handler"].includes(name);
-}
-
-function isBrowserProcess(command) {
-  return isAgentBrowserProcess(command) || isChromiumProcess(command);
+  return ["chrome", "chromium", "chromium-browser", "chrome_crashpad_handler"].includes(name)
+    || /\/Contents\/MacOS\/(?:Chromium|Google Chrome(?: for Testing)?)(?: Helper)?(?: |$)/.test(command);
 }
 
 async function isSameProcess(expected) {

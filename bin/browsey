@@ -2,15 +2,16 @@
 set -euo pipefail
 
 # npm invokes package bins through node_modules/.bin symlinks. Resolve that
-# chain before locating the package root; otherwise `npx browsey` looks for
+# chain and physical parent directories (worktrees can link node_modules)
+# before locating the package root; otherwise `npx browsey` looks for
 # src/ under node_modules/ instead of node_modules/browsey/.
 SOURCE="${BASH_SOURCE[0]}"
 while [[ -h "$SOURCE" ]]; do
-  SOURCE_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+  SOURCE_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd -P)"
   SOURCE="$(readlink "$SOURCE")"
   [[ "$SOURCE" != /* ]] && SOURCE="$SOURCE_DIR/$SOURCE"
 done
-SCRIPT_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd -P)"
 STACK_ROOT="$(dirname "$SCRIPT_DIR")"
 AGENT_BROWSER_BIN_DIR="$STACK_ROOT/node_modules/.bin"
 
@@ -32,7 +33,7 @@ usage() {
   cat <<'EOF'
 Usage:
   browsey init [directory] [--json]
-  browsey verify <suite.json> [--headed] [--json] [--provider <name>]
+  browsey verify <suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
   browsey session start [url] [--provider <name>] [--input <json|->] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]

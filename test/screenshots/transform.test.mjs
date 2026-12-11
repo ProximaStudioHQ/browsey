@@ -24,7 +24,7 @@ test("legacy transform path returns the exact original bytes", async () => {
   const result = await transformScreenshot(input, null);
 
   assert.equal(result.data, input);
-  assert.deepEqual(result.metadata, {});
+  assert.deepEqual(result.metadata, { width: 32, height: 18, format: "png" });
   assert.equal(result.content_type, "image/png");
 });
 

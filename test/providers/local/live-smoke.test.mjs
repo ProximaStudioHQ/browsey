@@ -13,9 +13,25 @@ import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
 
 // Opt-in: launches a REAL local agent-browser Chromium. Skipped in fast checks.
 const RUN_LIVE = process.env.BROWSEY_LOCAL_E2E === "1";
-const TARGET = process.env.BROWSEY_LOCAL_E2E_URL || "https://example.com/";
-const TARGET_A = process.env.BROWSEY_LOCAL_E2E_URL_A || "https://example.com/";
-const TARGET_B = process.env.BROWSEY_LOCAL_E2E_URL_B || "https://www.iana.org/help/example-domains";
+// Default to two distinct loopback pages. Browser acceptance tests should
+// exercise session isolation without depending on public sites or DNS.
+let TARGET, TARGET_A, TARGET_B, smokeServer;
+test.before(async () => {
+  if (!RUN_LIVE) return;
+  smokeServer = createServer((req, res) => {
+    const title = req.url === "/example-b" ? "Second example" : "First example";
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>${title}</title><link rel="icon" href="data:,"><h1>${title}</h1>`);
+  });
+  await new Promise(resolve => smokeServer.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${smokeServer.address().port}`;
+  TARGET = process.env.BROWSEY_LOCAL_E2E_URL || origin + "/example";
+  TARGET_A = process.env.BROWSEY_LOCAL_E2E_URL_A || origin + "/example-a";
+  TARGET_B = process.env.BROWSEY_LOCAL_E2E_URL_B || origin + "/example-b";
+});
+test.after(async () => {
+  if (smokeServer) await new Promise(resolve => smokeServer.close(resolve));
+});
 
 test(
   "local page maps expose compact structure, semantic drill-down, and active-dialog priority",
@@ -216,7 +232,7 @@ test(
         true,
         `run_command + postcondition failed: ${JSON.stringify(cmd.error ?? cmd.label)}`,
       );
-      // console/network capture is a soft observation (example.com emits none).
+      // console/network capture is a soft observation (the default fixture emits none).
       t.diagnostic(
         `console/network summary: ${JSON.stringify({
           console: cmd.evidence?.console ?? null,

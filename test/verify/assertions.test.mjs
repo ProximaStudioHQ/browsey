@@ -356,3 +356,38 @@ test("an unknown assertion kind evaluates to a failure, not a throw", () => {
   const result = evaluateAssertion({ kind: "bogus" }, {});
   assert.equal(result.ok, false);
 });
+
+test("an empty failure summary cannot override actual errors in the monitored stream", () => {
+  const report = reportWith({
+    network: { entries: [{ status: 500 }], failing: [] },
+    console: { entries: [{ level: "pageerror", text: "unexpected failure" }], issues: [] },
+  });
+  assert.equal(evaluateAssertion({ kind: "no_failed_requests" }, { report }).ok, false);
+  assert.equal(evaluateAssertion({ kind: "no_console_errors" }, { report }).ok, false);
+  assert.equal(evaluateAssertion({ kind: "no_console_errors", ignore: "unexpected failure" }, { report }).details.ignored, 1);
+});
+
+test("verification matches exact targets and rejects ambiguous control state", () => {
+  const control = { role: "checkbox", label: "Unsubscribe", checked: true, visible: true };
+  const check = elements => evaluateAssertion({ kind: "checked", target: "Subscribe" }, { after: { page_map: { elements } } });
+  assert.equal(check([control]).ok, false);
+  const match = { ...control, label: "Subscribe" };
+  assert.equal(check([match, { ...match, checked: false }]).ok, false);
+  assert.equal(check([control, match]).ok, true);
+});
+
+test("suite text searches labels and page copy without treating a role or private form value as copy", () => {
+  const page_map = { elements: [{ role: "textbox", label: "Name", value: "Sensitive", visible: true }] };
+  const seen = text => evaluateAssertion({ kind: "text_visible", text }, { after: { page_map } }).ok;
+  assert.equal(seen("Name"), true);
+  assert.equal(seen("textbox"), false);
+  assert.equal(seen("Sensitive"), false);
+});
+
+test("gone requires a real disappearance, including a visible starting target", () => {
+  const before = { page_map: { elements: [{ label: "Review", visible: true }] } };
+  const after = { page_map: { elements: [] } };
+  const gone = target => evaluateAssertion({ kind: "gone", target }, { before, after }).ok;
+  assert.equal(gone("Review"), true);
+  assert.equal(gone("Reveiw"), false);
+});

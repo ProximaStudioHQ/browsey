@@ -406,7 +406,7 @@ async function handleStartSession({
     // Register in memory before publishing the external route. Session-list
     // reconciliation can then never mistake a newly published live route for
     // an expired session during this request.
-    await lifecycle.trackStartedSession(receipt, lease, { registrationPending: true });
+    await lifecycle.trackStartedSession(receipt, lease, { registrationPending: true, startUrl: input.url });
   }
   if (sessionId && typeof onSessionOwned === "function") {
     try {
@@ -429,7 +429,7 @@ async function handleStartSession({
   if (sessionId && typeof onSessionOwned === "function") {
     registration = await lifecycle.completeStartedSessionRegistration(sessionId);
   } else {
-    await lifecycle.trackStartedSession(receipt, lease);
+    await lifecycle.trackStartedSession(receipt, lease, { startUrl: input.url });
   }
   if (sessionId && (signal.aborted || lifecycle.isDraining())) {
     const reason = lifecycle.isDraining() ? "server_draining" : "caller_disconnected";

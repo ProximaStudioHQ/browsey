@@ -60,6 +60,12 @@ filesystem operations, and credential/state export commands are rejected.
 `session list` reports locally tracked routes. Always stop sessions in cleanup;
 idle and hard leases are only a crash backstop.
 
+`session status` and `session list` report the last observed URL, with query, fragment and credentials removed. Refresh `page` after an application-side navigation. Keep the same executable, `BROWSEY_HOME` and `BROWSEY_ARTIFACT_ROOT` across commands. Do not terminate another agent's daemon to clear a stale route.
+
+For an in-session resize use `command <session-id> --json -- set viewport 390 844`. Use separate suites for each mobile emulation profile. Use `mouse down --target "#hold"` followed by `mouse up` for a press on one unobstructed CSS target. Hover alone does not set the low-level mouse coordinates. Verify a positive outcome after release.
+
+On a typed action use `{"ref":"e24","role":"button","name":"Save"}` to disambiguate. The semantic guard protects against stale refs. Bound the lookup with `timeout_ms`. For discovery use `find role link hover --name Product` with the action before options. A successful raw click only attests dispatch. A `hit_target` assertion measures the center at observation time.
+
 The defaults are five idle minutes and thirty total minutes. A caller that
 expects a longer workflow can choose bounded leases for that one session:
 
@@ -117,8 +123,11 @@ evidence as sensitive unless the target application is known to be public.
 `detail` (`low`, `standard`, `high`), viewport/element/region/full-page target,
 PNG/JPEG format, JPEG quality, and annotation controls. Detail is a
 post-capture pixel budget: it never changes the viewport or upscales. Receipts
-return an opaque evidence ID and bounded image metadata, not base64 or a
-machine-local path. SDK callers may read bytes from a readable artifact store;
+return an opaque evidence ID and bounded image metadata. The CLI also reports
+`evidence.screenshot.local_path` when it confirms the file in its local store.
+The runtime routing directory follows `BROWSEY_HOME` and artifact storage follows
+`BROWSEY_ARTIFACT_ROOT`. Both default to `~/.browsey`. Session status and list
+show the starting and last observed URLs without the query or fragment. SDK callers may read bytes from a readable artifact store;
 HTTP callers use authenticated `GET /evidence/:id`.
 
 ### Captured discovery and deterministic Recipes

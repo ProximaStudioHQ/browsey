@@ -250,3 +250,29 @@ test("parseSuite rejects a non-object suite", () => {
   rejects(null, /suite/i);
   rejects("nope", /suite/i);
 });
+
+test("positional arrays preserve their named verb and closed assertions reject missing proof inputs", () => {
+  const steps = [{ fill: ["#email", "Ada"] }, { type: ["type", "#name", "Grace"] }];
+  const parsed = parseSuite({ target: "https://app.test", steps });
+  assert.deepEqual(parsed.steps.map(step => step.command), [["fill", "#email", "Ada"], ["type", "#name", "Grace"]]);
+  for (const expect of ["gone", { gone: { kind: "visible", target: "absent" } }, { request: { path: "/api", field: "auth.token", equals: "x" } }]) {
+    assert.throws(() => parseSuite({ target: "https://app.test", steps, expect }), /Invalid|Nested/);
+  }
+});
+
+test("invalid and universal ignore patterns fail before launch", () => {
+  for (const ignore of ["[", ".", ".*", ".+", "(a)?", ""]) {
+    assert.throws(() => parseSuite({ target: "https://app.test", steps: [
+      { expect: { no_failed_requests: { ignore } } },
+    ] }), /ignore pattern/);
+  }
+});
+
+test("the set command only admits two bounded viewport dimensions without emulation", () => {
+  const suite = set => ({ target: "https://app.test", steps: [{ set }] });
+  assert.deepEqual(parseSuite(suite(["viewport", "414", "896"])).steps[0].command, ["set", "viewport", "414", "896"]);
+  for (const args of [["headers", "test"], ["viewport", "0", "400"], ["viewport", "10001", "300"],
+    ["viewport", "10", "400", "--headers"], ["viewport", "1e3", "500"]]) assert.throws(() => parseSuite(suite(args)));
+  assert.throws(() => parseSuite({ ...suite(["viewport", "414", "896"]), viewport: { width: 600, height: 700 },
+    emulation: { isMobile: true } }), /emulation/);
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Frontend suites now observe HTTP and console activity before initial navigation and across typed actions. Lost coverage prevents a passing result.
+- Added DOM, layout, accessibility, timing, request and PNG assertions, named project checks, compact diagnostics and runnable approval and cancellation examples.
+- Added local screenshot locations, last observed session URLs, targeted pointer presses and viewport resizing. Guarded Recipe sessions check redirect hops.
+
 ## [1.8.0](https://github.com/yusuf-jkhan1/browsey/compare/v1.7.0...v1.8.0) (2026-08-18)
 
 

@@ -110,3 +110,12 @@ test("doctor fails before browser launch when agent-browser does not match the p
   assert.match(cap.err(), /npm install/i);
   assert.deepEqual(calls, [["--version"]]);
 });
+
+test("doctor diagnoses incompatible native dependencies before launching Chromium", async () => {
+  const cap = capture();
+  const code = await runDoctorCli({ ...cap, run: async () => ({ stdout: "agent-browser 0.25.4", exit_code: 0 }),
+    probeDependencies: async () => { throw new Error("private path"); } });
+  assert.equal(code, 1);
+  assert.match(cap.err(), /sharp.*playwright-core/);
+  assert.doesNotMatch(cap.err(), /private path/);
+});

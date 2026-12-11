@@ -1,0 +1,32 @@
+{
+  "suite": "Cancel an approval using the keyboard",
+  "target": "${ORDER_URL}",
+  "viewport": { "width": 390, "height": 844 },
+  "emulation": { "reducedMotion": "reduce", "deviceScaleFactor": 2, "hasTouch": true, "isMobile": true },
+  "steps": [
+    { "expect": [{ "element_text": { "selector": "#state", "equals": "Pending" } }, "viewport_fit"] },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Review order" } },
+      "postcondition": { "kind": "text_visible", "text": "Confirm approval" },
+      "expect": [
+        { "focused": { "selector": "#cancel" } },
+        { "hit_target": { "selector": "#cancel" } },
+        { "not_clipped": { "selector": "#cancel" } }
+      ]
+    },
+    {
+      "command": ["press", "Escape"],
+      "within_ms": 1000,
+      "expect": [
+        { "element_count": { "selector": "dialog[open]", "equals": 0 } },
+        { "focused": { "selector": "#review" } },
+        { "element_text": { "selector": "#state", "equals": "Pending" } }
+      ]
+    }
+  ],
+  "expect": [
+    { "request": { "path": "/api/order/42", "method": "POST", "count": 0 } },
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

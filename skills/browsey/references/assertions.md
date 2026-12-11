@@ -1,110 +1,62 @@
-# Assertion Reference
+# Writing assertions
 
-Source of truth: `src/verify/assertions.mjs` and `src/core/postconditions.mjs`.
+Use an array in a step's `expect` for independent facts about the same action. A top-level `expect` reads the final page and the observation window from the initial document request through the final checks. A step reads events between its start and its proof. A request that finishes late remains in the whole-run evidence. A step can claim a request occurred only if it began in that step.
 
-There are exactly **10** assertion kinds, in two families:
+## Suite contract
 
-- **8 value-safe postcondition kinds** — delegated verbatim to the same
-  evaluator the
-  command rail uses, so verification and single-command postconditions agree
-  field-for-field: `url_contains`, `url_changed`, `text_visible`, `visible`,
-  `gone`, `checked`, `unchecked`, `page_changed`.
-- **2 verification-only kinds** — evaluated over the inline console/network
-  summary the adapter attaches to each receipt: `no_console_errors`,
-  `no_failed_requests`.
+A suite requires an HTTP(S) `target` and 1–256 `steps`. Include a `suite` name, `viewport` with integer width and height from 1 to 10000, and one optional `session` containing either `profile_key` or `storage_state`. Use `${VARIABLE}` for an environment value or `$${VARIABLE}` for the literal text. Missing variables are usage errors. Use only trusted suites and test credentials. A suite can make a real write.
 
-This list is closed by design. A step's `expect` is one assertion or an array
-of assertions; each is either a bare string (a zero-arg kind) or a
-single-key map `{ kind: {args} }`. Some kinds also accept a bare scalar
-instead of the args object — it maps onto that kind's *single* primary field
-(see the table below); if a kind needs more than one field, you must use the
-object form.
+A step can contain just `expect`, one `action` with its optional `postcondition` (required for clicks), or one command, alongside `expect`. `{"command":["press","Tab"]}` carries the full argv. `{"fill":["#name","Ada"]}` takes positional arguments. `run` and `command` always take full argv arrays. A command can dispatch without proving a result. `--require-outcome` requires at least one page inspection, exact page-map target, request or project check in `expect` at or after the last potentially mutating step, or at suite scope. Typed postconditions, channel silence, substring checks, general page/URL changes and timing alone do not qualify. A setup check followed by an unchecked submit fails this gate. It cannot judge whether a suite states the right criteria.
 
-## How `target` matching works
+Typed steps can set `timeout_ms` from 1000 to 120000. A unique `checkpoint` name such as `approval-dialog` requests a masked screenshot and page map after a successful step. A missing checkpoint fails the run. The image is `steps[n].image.ref.path` in full JSON and `steps[n].image` in brief JSON. Use up to 20 checkpoints, 1024 expectations and 128 request assertions per suite.
 
-`visible`, `gone`, `checked`, and `unchecked` all take a
-`target` string, matched against the current page map's elements. A target is
-NOT a strict CSS selector — it's matched as a case/whitespace-normalized
-substring against each element's `ref`, `role`, `label`, `text`, and
-any `selectors` entries. Quoted segments in the target string (e.g.
-`text "New Project"`) are extracted as additional match terms. The first
-element whose combined haystack contains any match term wins.
+With a viewport, `emulation` accepts `reducedMotion` (`reduce` or `no-preference`), `deviceScaleFactor` (0.5–4), boolean `hasTouch` and `isMobile`, and a printable `userAgent`. These Chromium settings apply before the initial request. A narrow viewport alone tests responsive layout. Mobile emulation cannot reproduce physical hardware or mobile browser chrome. See the [cancellation suite](../examples/order-status/cancel.suite.json).
 
-## Kind-by-kind
+## Choosing the evidence
 
-| kind | required field(s) | scalar shorthand maps to | pass condition |
-|---|---|---|---|
-| `url_contains` | `text` | `text` | current URL contains `text` (case/space-normalized substring) |
-| `url_changed` | — | *(none — zero-arg only)* | URL after the step differs from URL before, and both are non-empty |
-| `text_visible` | `text` | `text` | `text` appears somewhere in page text or any element's role/label/text |
-| `visible` | `target` | `target` | an element matching `target` exists and its `visible` field is not `false` |
-| `gone` | `target` | `target` | no element matches `target`, or the matched element's `visible` is `false` |
-| `checked` | `target` | `target` | the matched element's `checked` field === `true` |
-| `unchecked` | `target` | `target` | the matched element's `checked` field === `false` |
-| `page_changed` | — | *(none — zero-arg only)* | a JSON signature of `{url, text, elements}` differs from before the step |
-| `no_console_errors` | none required | `ignore` | see "Watched checks" below |
-| `no_failed_requests` | none required | `ignore` | see "Watched checks" below |
+| Assertion | Example argument | What must be observed |
+| --- | --- | --- |
+| `request` | `{"path":"/api/order/42","method":"POST","status":200}` | One request matches the exact pathname and declared fields. Origin defaults to the target's origin. Supply an explicit HTTP(S) `origin` for an external API. |
+| `request` with `field`, `equals` | `{"path":"/api/order/42","field":"order.state","equals":"approved"}` | A matching same-origin JSON response contained that scalar. An unreadable or absent field fails. Only an equality result is retained. |
+| `request` with `failed` or `max_duration_ms` | `{"path":"/api/order/42","method":"GET","max_duration_ms":300}` | By default at least one matching request must occur. Set `count` for an exact metadata match count, including zero. Every matching path/method must meet the duration budget. `failed:true` matches transport failures and HTTP 400 or above. |
+| `no_failed_requests`, `no_console_errors` | Bare kind, or `{"ignore":"^GET .*/metrics "}` | No matching HTTP/transport failure, or no warning, error, console assertion, or uncaught exception. An optional regular expression filters known issues after coverage is checked. Use a narrow pattern with a reviewed reason. Brief and full results report ignored counts. With `--require-outcome`, begin each exception with `^`. Invalid, empty-matching and simple catch-all patterns are rejected at parse time. |
+| `action_duration` | `{"max_ms":1500}` | Wall time from invoking the typed action through its successful proof, including target resolution and browser round trips. At suite scope this checks the slowest proved action. |
+| `element_count`, `attribute_equals` | `{"selector":"li.issue","equals":3}`, `{"selector":"button","attribute":"aria-expanded","equals":"true"}` | Count or exact DOM attribute. |
+| `element_enabled`, `element_disabled`, `focused` | `{"selector":"#save"}` | Playwright enabled state or actual keyboard focus. Use a step such as `{"command":["press","Tab"]}` to exercise focus movement. |
+| `element_text`, `element_value` | `{"selector":"#status","equals":"Approved"}` | Exact rendered element text or current form-control value. Comparisons keep field contents out of diagnostics. |
+| `element_box`, `in_viewport` | `{"selector":"nav","x":0,"height":48,"tolerance_px":1}`, `{"selector":"dialog[open]"}` | Specified bounding-box coordinates/dimensions or full containment in the current CSS viewport. |
+| `no_overlap`, `not_clipped` | `{"selector":"#save","other":"footer"}`, `{"selector":"#save"}` | Zero intersection area between rendered boxes or no overflow clipping by the element or its ancestors. Geometry uses axis-aligned CSS boxes. |
+| `viewport_fit` | Bare kind | The document has no horizontal overflow. |
+| `hit_target`, `font_size_at_least` | `{"selector":"button"}`, `{"selector":"p","min_px":16}` | The element or a descendant receives a center-point hit now, or a rendered element has at least this computed font size. A hit test cannot attest to a previous dispatch. |
+| `computed_style` | `{"selector":"nav","property":"display","equals":"flex"}` | Exact computed CSS string. Supported properties include display, visibility, opacity, position, overflow-x/y, font-size/weight, line-height, color, background-color, pointer-events, transform, flex-direction and z-index. |
+| `accessible_role`, `accessible_label` | `{"role":"dialog","name":"Confirm approval"}`, `{"label":"Email"}` | Exact Playwright accessible name or associated label. The expected count is one. `accessible_role` accepts an explicit `count`. |
+| `accessibility` | Bare kind | Main document language and title, duplicate IDs, positive tabindex, missing image alternatives and unnamed buttons, links, text boxes, checkboxes, comboboxes, radios and search boxes. This smoke check covers a subset of accessibility issues. Scans at most 10,000 light-DOM elements and fails on overflow. Use explicit role, label and keyboard assertions for the flow. |
+| `screenshot_matches` | `{"baseline":"baselines/approved.png","threshold":0.02,"max_diff_ratio":0.001}` | Same-sized reviewed PNG. A pixel differs if any RGBA channel changes by more than `threshold × 255`. At most `max_diff_ratio` of pixels may differ. Defaults are zero. |
+| `project_check` | `{"name":"two_approvers"}` | A named synchronous predicate supplied by the invoking project returns exactly `true`. |
 
-`value_equals` remains a core command/action postcondition, but it is not a
-verification-suite assertion. Public page maps intentionally omit form values
-to avoid returning credentials and other submitted data. A suite using
-`value_equals` fails at parse time instead of producing a misleading result
-from unavailable state. Typed `fill` and `select` actions prove their values
-privately; typed action steps for suites are planned separately.
+Native CSS selectors address the main document. For `element_count`, `element_text`, `attribute_equals` and `element_value`, add `"frame":"iframe#editor"` to inspect one loaded same-origin child document. An absent, cross-origin or loading frame cannot prove a count of zero. For native disclosures click `summary` and check `details[open]`. Each element comparison requires exactly one match, except an explicit count. Use a fixed viewport and a reviewed, committed PNG alongside the suite for visual checks. The verifier reads baselines under the suite directory and bounds both PNG bytes and decoded pixels. Compare a synthetic fixture at CSS-pixel scale with animations disabled and the caret hidden. The in-memory comparison uses actual pixels. A masked checkpoint will differ where controls are covered. Never replace a baseline just because a test failed.
 
-`url_changed` and `page_changed` take **no** arguments at all — passing them
-a scalar value throws a suite parse error ("does not take a positional
-value"); use them as bare strings in `expect`.
+A step may declare `within_ms` (0–10000) alongside `expect` to poll unmet expectations within a bounded retry window. Each poll reuses the original event mark. A mismatch in observed console/network failures or a lost observer ends the step. For an absence check, first wait for the application to reach the state at which absence matters.
 
-## Watched checks: `no_console_errors` / `no_failed_requests`
+## Existing page-map checks
 
-These two are NOT postconditions — they read the console/network summary the
-local adapter attaches to each command receipt (`evidence.console` /
-`evidence.network`), or the runner's whole-run rollup for suite-level
-(`expect`) checks.
+`url_contains` and `text_visible` accept a string. The latter uses a case-insensitive substring of page copy or accessible labels. Suite expectations exclude role tokens and private control values. “Approved” can match “Not approved”. Use `element_text` for an exact status. `visible`, `gone`, `checked` and `unchecked` take an exact page-map target (ref, role or name) with case and whitespace normalized. Ambiguous controls fail. `gone` in `expect` requires a uniquely visible target before the action and absence from a complete viewport map afterwards. At suite level the starting state is the initial page. For static absence, use `element_count` with `equals: 0`. A scalar is shorthand for `text` or `target` as appropriate. `url_changed` and `page_changed` compare fresh observations on both sides of the step. Suite-level changes compare startup and the final state. Use `element_count` with a CSS selector when you need an exact count or DOM absence.
 
-**Watcher attestation gate.** A watched check may only PASS over evidence
-whose watcher was verified active. This gate runs *before* the `ignore`
-allowlist, so `ignore` can never be used to paper over a watcher that wasn't
-actually running:
+## Coverage and evidence limits
 
-- Step-level report shape: `{ console: { entries, issues, watched }, network:
-  { entries, failing, watched } }` — `watched` must be exactly `true`, or the
-  check fails with `watcher_inactive: true`.
-- Aggregate (suite-level `expect`) report shape additionally carries
-  `watched_steps` / `unwatched_steps` (1-based step numbers). Any unwatched
-  step fails the check; zero watched steps is a hard fail. There is no
-  "assume clean" default — absence of attestation is always treated as
-  unwatched, never as a silent pass.
+The built-in observer follows one application page and its HTTP(S) requests, including navigations and subresources, from before the first navigation until the final snapshot. Console evidence covers warnings, errors, assertions and uncaught exceptions. Each channel retains up to 256 events. The observer waits up to 500 ms for in-flight activity at a snapshot, or the remaining sampling budget for a step with a positive `within_ms`. A lost connection, additional application page, site service worker, evicted evidence or unfinished request past the bounded drain makes the run fail. WebSocket messages, arbitrary future timers and backend state are outside this observation scope. Use an application-visible completion condition to choose when to stop observing.
 
-**`no_console_errors`** fails on any console `error`/`warn` entry not matched
-by the `ignore` pattern. Failure details include up to 10 offending entries.
+On native runs open `observation` in brief JSON or `observation.ref.path` in full JSON for the bounded event stream. HTTP evidence contains method, query-free URL, resource type, status, transport error and duration. Headers and bodies stay out of artifacts. An explicit field check can inspect a same-origin JSON response with an identity encoding and a verified byte length up to 64 KiB. Up to 32 field comparisons are accepted per suite. An absent Content-Length needs a bounded transfer size from the browser. Unknown sizes, compressed bodies, and sensitive field names cannot supply that proof. Checkpoint and failure screenshots mask form controls, frames, submitted text, and `[data-browsey-private]` regions. Other visible app data can still appear in the image.
 
-**`no_failed_requests`** fails on any network entry that either carries an
-`error`, or has a numeric `status >= 400`, or `status === 0` with `ok !==
-true` (connection-refused/DNS/CORS-class failures). A PASS also discloses the
-observed capture window(s) (`capture_window(s)` in the details) — the
-observer attaches post-load on `open` steps, so a pass means "clean within
-the observed window(s)", not a guarantee of total page-lifetime coverage.
-Failure details include up to 10 offending entries.
+## Project assertions
 
-**`{ ignore }` allowlist.** A string compiled to a `RegExp` (so `"a|b"`
-ignores either pattern). If the pattern fails to compile as a regex, it
-degrades to a plain substring match instead of throwing — a malformed
-`ignore` pattern in a suite can never crash the run.
+A project can supply a reviewed local Node module by explicitly passing `--checks ./verify/checks.mjs`. Suite JSON can name an export. It cannot load code. The module runs as trusted host code with the caller's process privileges. Library callers can import `runAdhoc` or `runPlan` from `browsey/verify` and pass the same named functions in `projectChecks`. Write pure synchronous predicates over the provided redacted page, network records, console issues, and action durations. They receive a detached snapshot, with no browser or CDP handle.
 
-## Failure evidence shape
+```js
+export function two_approvers({ page }) {
+  return page.content_complete === true && page.truncated === false &&
+    page.elements.filter(element => element.role === "button" && element.label === "Approve").length === 2;
+}
+```
 
-Every failed assertion carries a `message` plus a `details` object with
-whatever facts were actually observed, so you can act without re-running the
-suite:
-
-- `visible` / `gone` / `checked` / `unchecked` failures: `target`,
-  `observed_elements` (up to 10, each `{ ref, role, label }`).
-- `text_visible` failures: `text`, `url`, `observed_text` (capped snippet;
-  form-field *values* are deliberately excluded from this snippet).
-- `no_console_errors` / `no_failed_requests` failures: `entries` (up to 10
-  offending console/network entries).
-
-A failed step in the CLI's human-readable summary also prints a
-`screenshot:` reference — open it before assuming you know why a step failed.
+Use an explicit readiness check and a complete page map when a custom predicate claims a count or absence. A missing predicate, exception, non-boolean, or promise fails the check.

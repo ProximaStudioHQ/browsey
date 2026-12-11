@@ -1,17 +1,46 @@
 # Browsey
 
-Browsey gives an agent one stable tool for browser work: start a session, see
-the page, act, collect evidence, and stop cleanly. It can also run important
-frontend flows as repeatable verification suites. Provider details stay
-behind the same Browsey contract.
+Browsey lets a coding agent drive a browser and check whether a frontend change worked. A project records the expected behavior in a JSON suite. Browsey performs each action once, checks the result and returns the evidence needed to decide whether to proceed, investigate or stop.
 
-Working providers:
+| Task | Interface | What counts as success |
+| --- | --- | --- |
+| Discover how the UI behaves | `session`, `page`, `action` and `screenshot` | An observed browser state or a typed action's declared result |
+| Guard a feature after a code change | `verify` | The declared checks pass, monitoring covers the run and cleanup succeeds |
+| Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
 
-- **local** — local headless Chromium (the default; can reach `localhost`).
-- **steel** — hosted Chromium for public-web automation (requires an API key).
+## Try the frontend verification candidate
 
-A Firecrawl adapter also ships for library consumers, but it is not part of the
-current sessionful CLI surface.
+The example opens an order dialog, moves focus with Tab, clicks Approve, checks the POST and rendered state, then reloads. Both API versions display **Approval submitted**. One returns 503 and leaves the order pending. The same suite must accept one and reject the other. A second suite cancels with Escape and checks that no POST occurred.
+
+From this source checkout with Node 20.9+ and npm, run the following commands. All test traffic targets disposable loopback fixtures.
+
+```sh
+npm ci
+./node_modules/.bin/playwright-core install chromium
+./bin/browsey doctor
+BROWSEY_LOCAL_E2E=1 node --test --test-concurrency=1 test/verify/*live*.test.mjs
+```
+
+The [Chromium job](.github/workflows/check.yml) runs `npm run test:browser` separately from `npm run check`. It includes verification, actions, daemon shutdown, local-provider lifecycle and Recipe tests. A skipped local case fails this job. For a walkthrough run `node skills/browsey/examples/order-status/server.mjs --broken` and use the printed command with `./bin/browsey`. The relevant failure fields look like this.
+
+```json
+{
+  "operation": "click",
+  "ok": false,
+  "phase": "assertion",
+  "execution": "completed"
+}
+```
+
+The click ran. Open the step’s `details` file to see the observed POST status, unmatched field proof, expected “Approved” and observed “Pending”. Check the screenshot before investigating the app. A failed check after dispatch can require reconciliation before retrying.
+
+Use `--brief --require-outcome` for agent loops and `--json` for full receipts. The outcome flag requires a page, request or project check in `expect` at or after the last potentially mutating step, or at suite scope. A typed click’s own proof, a URL fragment, timing or substring match alone cannot satisfy it. Legacy command-only suites report `outcome_declared: false`. The `observation` file records query-free HTTP timings, statuses, failures and console issues on both successful and failed browser runs. Assertions can still be too weak. The [authoring procedure](skills/browsey/references/authoring.md) covers acceptance cases, fixture lifecycle, negative controls and review.
+
+[Approval suite](skills/browsey/examples/order-status/order.suite.json) · [Cancellation suite](skills/browsey/examples/order-status/cancel.suite.json) · [Viewport matrix](skills/browsey/examples/order-status/matrix.mjs) · [Assertions and limits](skills/browsey/references/assertions.md) · [Implementation map](src/verify/AGENTS.md)
+
+Local Chromium is the default. Steel is a hosted browser for reachable sites. The automated verification lane exercises local Chromium. Steel's attachment contract has test doubles, and requires a separate live check with credentials. The library also ships a Firecrawl adapter for non-sessionful workflows.
+
+**Installation scope.** The instructions below pin the released version. To try these candidate features in another project, run `npm pack` here, install that local tarball as a dev dependency and follow [the setup guide](AGENTS-SETUP.md). Source and release share the package version until release preparation.
 
 ## Give this to your agent
 
@@ -168,7 +197,7 @@ file, or parse error.
 
 Flags:
 
-- `verify <suite.json> [--headed] [--json] [--provider <name>]`
+- `verify <suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]`
 - `inspect <url> [--json] [--screenshot] [--settle <ms>]`
 
 Persistent local runtimes start automatically over an owner-only Unix socket.
@@ -259,11 +288,12 @@ private state; submit one inspected GET form; wait for closed stable result
 proofs; and extract through the existing page-map contract. It has no generic
 click node, POST, script hook, branch, loop, or repair brain.
 
-V4 is enforced, not inferred from page wording. Local and Steel connect to the
-browser over CDP before target navigation and block undeclared hosts, methods
-other than GET/HEAD/OPTIONS, request bodies and method overrides, and
-WebSockets. They also bypass service workers through CDP and refuse guarded
-mode if the browser cannot prove that isolation. A seeded profile is read without writeback. Replay returns output
+The v4 and v5 guard connects through CDP before target navigation. It checks the
+host, method, body and override policy, including redirects in the guarded tab.
+It blocks WebSockets and requests service-worker bypass. The Local tests use
+loopback servers and check that a redirect to an undeclared host never arrives.
+Host checks cannot pin the browser's DNS resolution. Use network isolation for
+untrusted sites. Live hosted behavior needs separate confirmation. A seeded profile is read without writeback. Replay returns output
 only when control proofs, GET-form inspection, stable result proofs, extraction,
 output schema, cleanup, and final protocol attestation all pass. Lost
 attestation after submit is `effect_uncertain` with null output and no automatic
@@ -397,25 +427,26 @@ browser — it can only reach **public sites**, not `localhost`.
 
 ## Suite format
 
-A suite is a JSON file: a `target` URL, an optional top-level `viewport`, an
-optional suite-level `expect`, and a non-empty `steps` array. A step is either
-a low-level command verb or a typed `action` with a declared `postcondition`.
-The `target` URL is opened automatically at session start.
+A suite has one `target` URL and a non-empty array of `steps`. Browsey opens the target before the first step. A step can inspect the current page, issue a command or perform a typed action. A typed click requires a postcondition. Top-level expectations inspect the final page or the session's event stream.
 
 ```json
 {
-  "suite": "home-page",
-  "target": "https://example.com",
+  "suite": "Order review",
+  "target": "${ORDER_URL}",
   "viewport": { "width": 390, "height": 844 },
   "steps": [
+    { "expect": { "element_text": { "selector": "#state", "equals": "Pending" } } },
     {
-      "action": {
-        "type": "click",
-        "target": { "role": "button", "name": "Save" }
-      },
-      "postcondition": { "kind": "text_visible", "text": "Saved" }
+      "action": { "type": "click", "target": { "role": "button", "name": "Review order" } },
+      "postcondition": { "kind": "text_visible", "text": "Confirm approval" },
+      "expect": [
+        { "accessible_role": { "role": "dialog", "name": "Confirm approval" } },
+        { "focused": { "selector": "#cancel" } }
+      ],
+      "checkpoint": "dialog"
     }
-  ]
+  ],
+  "expect": ["no_console_errors", "no_failed_requests"]
 }
 ```
 
@@ -424,17 +455,14 @@ The `target` URL is opened automatically at session start.
 the requested viewport, session startup fails instead of silently using its
 default size.
 
-- **Suite-level `expect`** (`no_console_errors`, `no_failed_requests`) is
-  checked across the whole run.
+- **Suite-level `expect`** can check the final DOM, slowest action or session-wide request and console evidence. The observer covers a single page's browser-reported HTTP(S) traffic. Popups, service workers, lost events, overflow and unfinished requests can invalidate coverage. WebSocket messages and future timers are outside the window.
 - **Step `expect`** takes one assertion or an array. `text_visible`,
   `url_contains`, `visible`, `gone`, `checked`, and others map a bare value
   to their primary arg (`{ "text_visible": "Welcome" }`).
 - **Typed action steps** use the same action and proof contract as
   `browsey action`. A click therefore cannot pass merely because the browser
   driver accepted it; its declared outcome must be observed.
-- Typed action receipts currently suppress raw console and network evidence.
-  A console/network assertion covering a typed action therefore fails closed
-  instead of claiming that unobserved activity was clean.
+- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost, truncated or unfinished observation fails the suite.
 - **Command steps** remain the explicit low-level rail. When they declare a
   state assertion, Browsey reads fresh page state before deciding the step.
 - Verification stops after the first failed step. Later dependent steps are
@@ -442,10 +470,10 @@ default size.
 
 `page_map` separates visible `content` from actionable `elements`. Display-only
 headings, paragraphs, summaries, totals, and status text are available to
-`text_visible`, `visible`, and `gone`; form-control values are deliberately
-excluded from public suite observations. Typed `fill` and `select` actions
-privately prove their resulting value without exposing field values in page
-maps.
+`text_visible`, `visible` and `gone`. For suite assertions `text_visible` matches
+substrings in the public map. Prefer `element_text` for an exact status and
+`element_value` for an exact input comparison. Field comparisons report lengths
+and equality. Typed `fill` and `select` actions prove the value privately.
 
 Dense pages can be read progressively instead of placing the whole map in an
 agent's context. First request a compact semantic structure:
@@ -481,10 +509,7 @@ whole argv, verb included:
 { "command": ["fill", "#email", "user@example.com"] }
 ```
 
-Do **not** use the `{ "fill": ["#email", "value"] }` sugar for multi-arg
-commands: an array value is passed through as raw argv, so the verb key name is
-dropped and the command loses its verb. The `{ verb: "value" }` string sugar is
-only correct for single-argument commands (e.g. `{ "open": "https://…" }`).
+Named verbs also accept positional arrays such as `{ "fill": ["#email", "user@example.com"] }`. Older full-argv arrays remain supported.
 
 ### Environment variables
 

@@ -259,6 +259,8 @@ test("status snapshots expose lifecycle metadata without touching the idle lease
   now = 50;
   assert.deepEqual(lifecycle.getSessionStatus("bsn_status"), {
     session_id: "bsn_status",
+    start_url: null,
+    current_url: null,
     provider: "steel",
     lifecycle_state: "active",
     created_at: "1970-01-01T00:00:00.000Z",
@@ -564,4 +566,16 @@ test("an uncaptured concurrent caller can share an already captured stop", async
 
   assert.equal(await captured, await uncaptured);
   assert.equal(client.calls.length, 1);
+});
+
+test("session registry shows the start and latest observed page without URL secrets", async () => {
+  const lifecycle = createSessionLifecycle({ client: createClient(), reapIntervalMs: 0 });
+  await lifecycle.trackStartedSession({ ...successfulStart("bsn_urls"), current_url: "https://app.test/start" },
+    undefined, { startUrl: "https://user:password@app.test/start?code=canary" });
+  await lifecycle.runSessionOperation("bsn_urls", async () => ({ current_url: "https://app.test/end#canary" }));
+  const status = lifecycle.getSessionStatus("bsn_urls");
+  assert.equal(status.start_url, "https://app.test/start");
+  assert.equal(status.current_url, "https://app.test/end");
+  assert.ok(!JSON.stringify(lifecycle.listSessionStatuses()).includes("canary"));
+  await lifecycle.drain({ timeout_ms: 100 });
 });

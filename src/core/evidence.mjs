@@ -222,7 +222,9 @@ const BASIC_AUTH_URL = /(\/\/)[^/\s:@]+:[^/\s:@]+@/g;
 
 export function redactEvidenceString(value) {
   return value
-    .replace(/Bearer\s+[^\s"'`]+/g, "[redacted-bearer-token]")
+    .replace(/Bearer\s+[^\s"'`]+/gi, "[redacted-bearer-token]")
+    .replace(/(\bauthorization\s*:\s*)(?:basic\s+)?[^\s"'`]+/gi, "$1[redacted]")
+    .replace(/(\b(?:(?:set-)?cookie|x-api-key|password)\s*:\s*)[^\r\n]+/gi, "$1[redacted]")
     .replace(/fc[-_][A-Za-z0-9_=-]+/g, "[redacted-firecrawl-key]")
     .replace(JWT_PATTERN, "[redacted-token]")
     .replace(SENSITIVE_PAIR_QUERY, "$1[redacted]")

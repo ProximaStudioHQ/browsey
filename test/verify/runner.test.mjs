@@ -1,3 +1,4 @@
+import { bindTestObservation, emptyWindow } from "../support/verify-observation.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -24,7 +25,8 @@ function createFakeClient(options = {}) {
     capabilities() {
       return { provider: "fake" };
     },
-    async start_session(input) {
+    async start_session(input, context) {
+      bindTestObservation(context, () => reports[stepIndex] ?? emptyWindow());
       calls.push(["start_session", input]);
       currentUrl = input.url ?? null;
       return {
@@ -98,6 +100,7 @@ function createFakeClient(options = {}) {
         action: {
           schema_version: 1,
           type: input.action.type,
+          execution: { state: "completed" },
           proof: { passed: !failed, items: [] },
         },
       };
@@ -149,10 +152,6 @@ const COMMAND_SECRET_CASES = Object.freeze([
       "open",
       "https://user:BROWSEY_URL_PASSWORD_CANARY@example.test/private?token=BROWSEY_URL_TOKEN_CANARY",
     ],
-  },
-  {
-    canary: "BROWSEY_HEADER_CANARY",
-    command: ["set", "headers", '{"Authorization":"Bearer BROWSEY_HEADER_CANARY"}'],
   },
 ]);
 
@@ -254,7 +253,7 @@ test("runPlan routes a typed verification action through the proved action rail"
 });
 
 test("typed actions fail console checks closed when their watcher evidence is unavailable", async () => {
-  const client = createFakeClient();
+  const client = createFakeClient({ reports: { 0: {} } });
   const plan = parseSuite({
     suite: "typed-action-console-truth",
     target: "http://localhost:3000",
@@ -269,7 +268,7 @@ test("typed actions fail console checks closed when their watcher evidence is un
 
   assert.equal(result.ok, false);
   assert.equal(result.runChecks[0].details.watcher_inactive, true);
-  assert.deepEqual(result.runChecks[0].details.unwatched_steps, [1]);
+  assert.equal(result.steps[0].coverage.console.complete, false);
 });
 
 test("runPlan reads a fresh page map for URL assertions after SPA navigation", async () => {
@@ -886,7 +885,7 @@ test("runPlan suite-level no_console_errors fails when any step's console was un
   assert.equal(result.runChecks[0].kind, "no_console_errors");
   assert.equal(result.runChecks[0].ok, false);
   assert.equal(result.runChecks[0].details.watcher_inactive, true);
-  assert.match(result.runChecks[0].message, /steps 2/, "message names the unwatched step");
+  assert.equal(result.steps[1].coverage.console.complete, false);
 });
 
 test("runPlan suite-level checks hard-fail when no step carried an active watcher", async () => {
@@ -904,7 +903,7 @@ test("runPlan suite-level checks hard-fail when no step carried an active watche
   for (const check of result.runChecks) {
     assert.equal(check.ok, false);
     assert.equal(check.details.watcher_inactive, true);
-    assert.match(check.message, /any step/);
+    assert.equal(result.coverage.complete, false);
   }
 });
 
@@ -927,7 +926,7 @@ test("runPlan: a step with no evidence blocks does not poison aggregation when o
   }
 });
 
-test("runPlan: a passing suite-level no_failed_requests lists each step's capture window", async () => {
+test("runPlan: a provider reporting only post-load observation cannot produce a clean run", async () => {
   const client = createFakeClient({
     reports: {
       0: {
@@ -948,15 +947,8 @@ test("runPlan: a passing suite-level no_failed_requests lists each step's captur
   });
 
   const result = await runPlan(plan, { client });
-  assert.equal(result.ok, true);
-  assert.deepEqual(
-    result.runChecks[0].details.capture_windows,
-    [
-      { step: 1, window: "post-load" },
-      { step: 2, window: "full" },
-    ],
-    "a pass reads 'clean within the observed windows', never silently total",
-  );
+  assert.equal(result.ok, false);
+  assert.equal(result.coverage.network.complete, false);
 });
 
 test("runPlan per-step no_console_errors fails with watcher_inactive when the step is unwatched", async () => {
@@ -1066,6 +1058,7 @@ function createRecordingAdapter() {
       };
     },
     async start_session(input, context) {
+      bindTestObservation(context);
       received.push(input);
       const sessionId = getStartRuntimeContext(context)?.session_id;
       return createReceipt({

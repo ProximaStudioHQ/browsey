@@ -8,6 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -22,7 +23,7 @@ import {
 const CONFIG = '{\n  "schema_version": 1\n}\n';
 
 async function withTempDirectory(fn) {
-  const root = await mkdtemp(path.join(tmpdir(), "browsey-project-"));
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-project-"));
   try {
     return await fn(root);
   } finally {

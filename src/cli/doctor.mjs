@@ -44,6 +44,19 @@ export async function runDoctorCli(deps = {}) {
     return 1;
   }
 
+  // Starting Chromium alone misses native modules imported by the daemon.
+  // A shared install copied across platforms can launch yet fail every session.
+  const probe = deps.probeDependencies ?? (async () => {
+    await import("sharp");
+    await import("playwright-core");
+  });
+  try {
+    await probe();
+  } catch {
+    stderr("runtime:       FAILED loading sharp or playwright-core on " + platform + "-" + arch + ".\n");
+    stderr("Reinstall Browsey dependencies on this platform with optional dependencies included.\n");
+    return 1;
+  }
   const runtime = await resolveEnvironment({ env: process.env });
   if (runtime.error) {
     stderr(`browser:       FAILED (${runtime.error})\n`);

@@ -16,7 +16,7 @@
 //
 // Step sugar:  { <verb>: <arg|argv>, expect?: <assertion|assertion[]> }
 //   - string value  -> [verb, value]
-//   - array value   -> raw argv passthrough (the value already IS the argv)
+//   - array value   -> positional arguments or an existing full command
 //   - `run` is the generic argv verb (its array value is the whole command).
 // Assertion sugar: a bare string (zero-arg kind) or a single-key map
 //   { kind: {args} }, mirroring the runtime postcondition object.
@@ -24,9 +24,12 @@
 import process from "node:process";
 
 import { validateRunActionInput } from "../actions/validation.mjs";
+import { validateCommandInput } from "../core/commands.mjs";
 import { ASSERTION_KINDS, isAssertionKind } from "./assertions.mjs";
+import { PAGE_ASSERTION_KINDS, validatePageAssertion } from "./page-assertions.mjs";
+import { validateResultAssertion } from "./result-assertions.mjs";
 
-const RESERVED_STEP_KEYS = new Set(["expect", "postcondition"]);
+const RESERVED_STEP_KEYS = new Set(["expect", "postcondition", "within_ms", "checkpoint", "timeout_ms"]);
 const SUITE_VALIDATION_SESSION_ID = "bsn_suite_validation";
 
 // When an assertion's value is a bare scalar (e.g. `{ url_contains: "/x" }`),
@@ -69,11 +72,8 @@ function interpolateValue(value, env, missing) {
   if (typeof value === "string") return interpolateString(value, env, missing);
   if (Array.isArray(value)) return value.map((item) => interpolateValue(item, env, missing));
   if (isPlainObject(value)) {
-    const result = {};
-    for (const [key, val] of Object.entries(value)) {
-      result[key] = interpolateValue(val, env, missing);
-    }
-    return result;
+    return Object.fromEntries(Object.entries(value).map(([key, val]) =>
+      [key, interpolateValue(val, env, missing)]));
   }
   return value; // numbers, booleans, null, undefined pass through untouched
 }
@@ -96,24 +96,63 @@ export function parseSuite(obj, { env = process.env } = {}) {
     throw new SuiteError("Suite must be a plain object.");
   }
 
+  const unknown = Object.keys(interpolated).find(key => !["suite", "target", "session", "viewport", "emulation", "expect", "steps"].includes(key));
+  if (unknown) throw new SuiteError("Unknown suite field: " + unknown);
   const suite =
     typeof interpolated.suite === "string" && interpolated.suite.trim() !== ""
       ? interpolated.suite.trim()
       : null;
   const target = parseTarget(interpolated.target);
   const viewport = parseViewport(interpolated.viewport);
+  const emulation = parseEmulation(interpolated.emulation, viewport);
   const session = parseSession(interpolated.session);
   const runChecks = parseExpect(interpolated.expect, "suite-level expect");
   const steps = parseSteps(interpolated.steps);
+  if (emulation && steps.some(step => step.command?.[0].toLowerCase() === "set")) {
+    throw new SuiteError("Use a separate viewport run to preserve the declared emulation settings.");
+  }
+  const checkpoints = steps.map(step => step.checkpoint).filter(Boolean);
+  if (new Set(checkpoints).size !== checkpoints.length || checkpoints.length > 20) {
+    throw new SuiteError("Use up to 20 unique checkpoint names per suite.");
+  }
+  const assertions = [...runChecks, ...steps.flatMap(step => step.expects)];
+  if (assertions.length > 1024) throw new SuiteError("A suite may declare at most 1024 assertions.");
+  const requests = assertions.filter(a => a.kind === "request");
+  if (requests.length > 128) throw new SuiteError("A suite may declare at most 128 request assertions.");
+  if (requests.filter(a => a.field).length > 32) {
+    throw new SuiteError("A suite may declare at most 32 response field comparisons.");
+  }
 
-  return { suite, target, viewport, session, runChecks, steps };
+  return { suite, target, viewport, ...(emulation && { emulation }), session, runChecks, steps };
 }
 
 function parseTarget(target) {
   if (typeof target !== "string" || target.trim() === "") {
     throw new SuiteError("Suite must declare exactly one target URL.");
   }
+  let url;
+  try { url = new URL(target); } catch {}
+  if (!url || !["http:", "https:"].includes(url.protocol)) throw new SuiteError("Suite target must be an HTTP(S) URL.");
   return target.trim();
+}
+
+function parseEmulation(input, viewport) {
+  if (input === undefined) return null;
+  const rules = {
+    reducedMotion: value => ["reduce", "no-preference"].includes(value),
+    deviceScaleFactor: value => Number.isFinite(value) && value >= 0.5 && value <= 4,
+    isMobile: value => typeof value === "boolean",
+    hasTouch: value => typeof value === "boolean",
+    userAgent: value => typeof value === "string" && /^[ -~]{1,256}$/.test(value) && value.trim(),
+  };
+  if (!viewport || !isPlainObject(input) || !Object.keys(input).length
+    || Object.entries(input).some(([key, value]) => !Object.hasOwn(rules, key) || !rules[key](value))) {
+    throw new SuiteError("emulation needs a viewport and valid reducedMotion, deviceScaleFactor, isMobile, hasTouch or userAgent settings.");
+  }
+  if (viewport.width * viewport.height * (input.deviceScaleFactor ?? 1) ** 2 > 32 * 1024 * 1024) {
+    throw new SuiteError("Emulated device pixel count exceeds the rendering limit.");
+  }
+  return input;
 }
 
 function parseViewport(viewport) {
@@ -140,6 +179,9 @@ function parseSession(session) {
     throw new SuiteError("session must be an object.");
   }
 
+  if (Object.keys(session).some(key => !["profile_key", "storage_state"].includes(key))) {
+    throw new SuiteError("Unknown session field. Use profile_key or storage_state.");
+  }
   const hasProfile = typeof session.profile_key === "string" && session.profile_key.trim() !== "";
   const hasStorage = typeof session.storage_state === "string" && session.storage_state.trim() !== "";
 
@@ -158,6 +200,7 @@ function parseSteps(steps) {
   if (!Array.isArray(steps) || steps.length === 0) {
     throw new SuiteError("Suite must declare a non-empty steps array.");
   }
+  if (steps.length > 256) throw new SuiteError("A suite may contain up to 256 steps.");
   return steps.map((step, index) => parseStep(step, index));
 }
 
@@ -167,7 +210,7 @@ function parseStep(step, index) {
   }
 
   const verbKeys = Object.keys(step).filter((key) => !RESERVED_STEP_KEYS.has(key));
-  if (verbKeys.length !== 1) {
+  if (verbKeys.length > 1 || (!verbKeys.length && !step.expect)) {
     throw new SuiteError(
       `Step ${index} must have a single verb key (got: ${verbKeys.join(", ") || "none"}).`,
     );
@@ -175,12 +218,26 @@ function parseStep(step, index) {
 
   const verb = verbKeys[0];
   const expects = parseExpect(step.expect, `step ${index} expect`);
+  const options = {};
+  if (step.checkpoint !== undefined) {
+    if (typeof step.checkpoint !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(step.checkpoint)) {
+      throw new SuiteError("A checkpoint needs a short name using letters, numbers, underscores or hyphens.");
+    }
+    options.checkpoint = step.checkpoint;
+  }
+  if (step.within_ms !== undefined) {
+    if (!expects.length || !Number.isInteger(step.within_ms) || step.within_ms < 0 || step.within_ms > 10000) {
+      throw new SuiteError(`Step ${index} within_ms requires expectations and an integer from 0 to 10000.`);
+    }
+    options.within_ms = step.within_ms;
+  }
 
   if (verb === "action") {
     const validated = validateRunActionInput({
       session_id: SUITE_VALIDATION_SESSION_ID,
       action: step.action,
       postcondition: step.postcondition,
+      timeout_ms: step.timeout_ms,
     });
     if (!validated.ok) {
       throw new SuiteError(
@@ -191,7 +248,9 @@ function parseStep(step, index) {
       kind: "action",
       action: validated.input.action,
       postcondition: validated.input.postcondition,
+      ...(step.timeout_ms !== undefined && { timeout_ms: validated.input.timeout_ms }),
       expects,
+      ...options,
     };
   }
 
@@ -199,18 +258,33 @@ function parseStep(step, index) {
     throw new SuiteError(`Step ${index} postcondition is only valid with an action step.`);
   }
 
+  if (step.timeout_ms !== undefined) throw new SuiteError("timeout_ms is only supported on typed actions.");
+  if (!verb) {
+    if (!expects.length) throw new SuiteError("An observation step requires at least one expectation.");
+    return { kind: "observation", expects, ...options };
+  }
   const command = normalizeCommand(verb, step[verb], index);
-  return { kind: "command", command, expects };
+  const validated = validateCommandInput({ command });
+  if (!validated.ok) throw new SuiteError("Step " + index + " is not a supported command. " + validated.message);
+  if (command[0].toLowerCase() === "tab" && command.length > 1 && command[1] !== "list") {
+    throw new SuiteError(`Step ${index} changes tabs. Verification currently observes one application page.`);
+  }
+  return { kind: "command", command, expects, ...options };
 }
 
 // string value  -> [verb, value]
-// array value   -> raw argv passthrough (the value already is the full argv)
+// run/command arrays are full argv. Named verbs also accept positional args.
 function normalizeCommand(verb, value, index) {
   if (Array.isArray(value)) {
     if (value.length === 0 || !value.every((arg) => typeof arg === "string")) {
       throw new SuiteError(`Step ${index} argv must be a non-empty array of strings.`);
     }
-    return [...value];
+    // Retain legacy full-argv suites. A verb with positional arguments
+    // (e.g. { fill: ["#email", "Ada"] }) also preserves its named verb.
+    if (verb === "run" || verb === "command" || value[0] === verb) {
+      return [...value];
+    }
+    return [verb, ...value];
   }
   if (typeof value === "string") {
     return [verb, value];
@@ -274,7 +348,32 @@ function normalizeAssertion(kind, args, where) {
       `Unknown assertion kind "${kind}" in ${where}. Valid kinds: ${ASSERTION_KINDS.join(", ")}.`,
     );
   }
-  return { kind, ...args };
+  if (Object.hasOwn(args, "kind")) throw new SuiteError(`Nested assertion kind in ${where}.`);
+  const assertion = { ...args, kind };
+  const primary = PRIMARY_ARG_FIELD[kind];
+  if (primary) {
+    if (Object.keys(args).some(key => key !== primary)
+      || (primary === "ignore" ? args.ignore !== undefined && typeof args.ignore !== "string"
+        : typeof args[primary] !== "string" || !args[primary].trim())) {
+      throw new SuiteError(`Invalid ${kind} in ${where}. Expected a ${primary} string.`);
+    }
+  } else if (["page_changed", "url_changed"].includes(kind) && Object.keys(args).length) {
+    throw new SuiteError(`${kind} does not take arguments.`);
+  }
+  if (primary === "ignore" && args.ignore !== undefined) {
+    let regex;
+    try { regex = new RegExp(args.ignore); } catch {}
+    if (!regex || !args.ignore.trim() || args.ignore.length > 256 || regex.test("") || /^(?:\^)?\.(?:\+|\*)?\$?$/.test(args.ignore)) {
+      throw new SuiteError(`Invalid ${kind} ignore pattern in ${where}. Name a specific known issue.`);
+    }
+  }
+  try {
+    if (PAGE_ASSERTION_KINDS.includes(kind)) validatePageAssertion(assertion);
+    else validateResultAssertion(assertion);
+  } catch (error) {
+    throw new SuiteError(`Invalid ${kind} in ${where}: ${error.message}`);
+  }
+  return assertion;
 }
 
 function isPlainObject(value) {
@@ -286,4 +385,18 @@ export class SuiteError extends Error {
     super(message);
     this.name = "SuiteError";
   }
+}
+
+// Keep compatibility with exploratory suites. A delivery gate needs an
+// independent check, beyond dispatch, a toast, URL fragment or channel silence.
+// This is a structural safeguard. Only the project can specify the right result.
+export function outcomeCount(plan) {
+  const isOutcome = check => PAGE_ASSERTION_KINDS.includes(check.kind) ||
+    ["request", "project_check", "visible", "gone", "checked", "unchecked"].includes(check.kind);
+  // A setup assertion cannot verify a later submission. Trailing reads
+  // preserve the last outcome, while any unknown command may mutate state.
+  const lastMutation = plan.steps.findLastIndex(step => step.kind === "action" ||
+    (step.kind === "command" && !["snapshot", "get", "is", "screenshot", "wait"].includes(step.command[0])));
+  return plan.runChecks.filter(isOutcome).length + plan.steps.slice(Math.max(0, lastMutation))
+    .reduce((total, step) => total + step.expects.filter(isOutcome).length, 0);
 }

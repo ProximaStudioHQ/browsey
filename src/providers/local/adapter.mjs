@@ -1,5 +1,7 @@
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
+import { positionForPress } from "./pointer.mjs";
+import { resolveActionTarget } from "../../actions/resolution.mjs";
 import { LABEL } from "../../core/labels.mjs";
 import {
   redactEvidenceData,
@@ -71,6 +73,7 @@ import {
   isProtocolReadOnlyPolicy,
 } from "../../core/network-policy.mjs";
 import { runShell as defaultRunShell } from "./exec.mjs";
+import { PAGE_INSTRUMENTATION } from "../page-instrumentation.mjs";
 import { resolveLocalBrowserEnvironment } from "./browser-runtime.mjs";
 import {
   armProtocolReadOnlyGuard,
@@ -172,7 +175,7 @@ export class LocalAdapter {
     this.#connectOverCDP = options.connectOverCDP;
     this.#resolveBrowserEnvironment = this.#provider === PROVIDER
       ? () => (options.resolveBrowserEnvironment ?? resolveLocalBrowserEnvironment)({
-          env: options.env ?? process.env,
+          env: options.headed ? { ...(options.env ?? process.env), AGENT_BROWSER_HEADED: "true" } : options.env ?? process.env,
         })
       : null;
   }
@@ -240,6 +243,7 @@ export class LocalAdapter {
       // Watcher attestation state: the nonce the network-observer readback must
       // echo (set at every injection), and the ring-delta tails (identity of
       // the last-seen entry) into the two accumulating native buffers.
+      instrumented: Boolean(context[PAGE_INSTRUMENTATION]),
       observer_marker: null,
       console_tail: null,
       page_error_tail: null,
@@ -301,13 +305,22 @@ export class LocalAdapter {
           : null;
       assertOperationActive(context);
 
-      if (isProtocolReadOnlyPolicy(session.network_policy)) {
+      // Launch blank when an observer or protocol policy must attach before
+      // navigation. The session's agent-browser process still owns the tab.
+      const guarded = isProtocolReadOnlyPolicy(session.network_policy);
+      let cdpUrl;
+      if (guarded || session.instrumented) {
         browserTouched = true;
-        const cdpUrl = await this.#prepareProtocolGuardTarget(
+        cdpUrl = await this.#prepareBlankTarget(
           session,
           input.timeout_ms,
           context,
         );
+      }
+      if (session.instrumented) {
+        await context[PAGE_INSTRUMENTATION].connect(cdpUrl, input.timeout_ms);
+      }
+      if (guarded) {
         session.protocol_guard = await armProtocolReadOnlyGuard({
           cdp_url: cdpUrl,
           allowed_hosts: session.network_policy.allowed_hosts,
@@ -318,8 +331,8 @@ export class LocalAdapter {
         session.protocol_guard.assertHealthy();
       }
 
-      // Navigate first: agent-browser self-launches its Chromium on `open`, so
-      // the browser does not exist before it. Apply viewport afterwards.
+      // Instrumented sessions already have a page and viewport at this point.
+      // Other sessions launch on open and apply the viewport afterwards.
       if (input.url) {
         browserTouched = true;
         const opened = await this.#navigate(
@@ -344,7 +357,7 @@ export class LocalAdapter {
         session.protocol_guard?.assertHealthy();
       }
 
-      if (input.viewport) {
+      if (input.viewport && !session.instrumented) {
         browserTouched = true;
         const output = await this.#exec(
           session,
@@ -547,9 +560,8 @@ export class LocalAdapter {
       );
     }
 
-    const command = buildExecuteCode(input.command, input.screenshot ?? null);
     const suppressRawEvidence = internalAction?.suppress_raw_evidence === true;
-    const commandSensitiveValues = internalAction
+    const commandSensitiveValues = internalAction || session.instrumented
       ? []
       : publicCommandSensitiveValues(input.command);
     for (const value of commandSensitiveValues) {
@@ -569,19 +581,46 @@ export class LocalAdapter {
         beforeState = observation.state;
       }
 
+      // Agent Browser can report a named link in its snapshot but fail to
+      // find it by role. Resolve once before dispatch. Never retry a click
+      // after a failed provider response, which might follow a real write.
+      let argv = input.command;
+      const link = !internalAction && !session.protocol_guard && namedLinkTarget(argv);
+      if (link) {
+        const observed = await this.#observeActionState(session, input.timeout_ms, context);
+        const match = observed.ok ? resolveActionTarget(observed.state, link) : observed;
+        if (!match.ok || !/^e\d+$/.test(match.resolution.ref)) {
+          return createErrorReceipt("run_command", match.label ?? LABEL.OBSERVATION_FAILED,
+            "Expected one actionable named link in a complete page observation.",
+            { session_id: sessionId, provider: this.#provider }, context);
+        }
+        argv = [argv[3], "@" + match.resolution.ref];
+      }
+      if (argv[0] === "mouse" && argv[1] === "down" && argv[2] === "--target") {
+        if (session.protocol_guard) return createCommandRejectedReceipt("run_command",
+          "Targeted pointer presses are unavailable in guarded sessions.", { session_id: sessionId }, context);
+        const positioned = await positionForPress(argv[3], (code, trace) =>
+          this.#execRaw(session, code, input.timeout_ms, context, trace));
+        if (!positioned) return createErrorReceipt("run_command", LABEL.TARGET_NOT_ACTIONABLE,
+          "Pointer press needs one CSS match whose center receives input in the viewport.",
+          { session_id: sessionId, provider: this.#provider }, context);
+        argv = ["mouse", "down"];
+      }
+      const command = buildExecuteCode(argv, input.screenshot ?? null);
+
       // Step-boundary prep: reset the injected network observer so this step's
       // network evidence reflects only this step (no-op if not installed). The
       // native console/errors buffers are deliberately NOT cleared — clearing
       // destroys unread entries (session-start load logs, between-step
       // stragglers); their per-step deltas come from the ring-aware tail diff
       // at capture time instead.
-      if (!suppressRawEvidence && command.evidence_kind !== "screenshot") {
+      if (!session.instrumented && !suppressRawEvidence && command.evidence_kind !== "screenshot") {
         await this.#resetObserver(session, input.timeout_ms, context);
       }
 
       const output = await this.#exec(
         session,
-        input.command,
+        argv,
         input.timeout_ms,
         context,
         command,
@@ -630,7 +669,7 @@ export class LocalAdapter {
       }
 
       if (suppressRawEvidence) {
-        if (internalAction.mode === "dispatch" && command.verb !== "open") {
+        if (!session.instrumented && internalAction.mode === "dispatch" && command.verb !== "open") {
           await this.#injectObserver(session, input.timeout_ms, context);
         }
       } else if (command.evidence_kind === "screenshot") {
@@ -640,9 +679,14 @@ export class LocalAdapter {
           context,
           input.screenshot ?? null,
         );
+        if (!screenshot) {
+          return createErrorReceipt("run_command", LABEL.OBSERVATION_FAILED,
+            "Browser capture succeeded but Browsey could not store the screenshot.",
+            { session_id: sessionId, provider: this.#provider, retry_hint: "Check free space and artifact directory permissions." }, context);
+        }
         evidence = { screenshot };
         receiptOutput = summarizeScreenshotExecuteOutput(output, screenshot.byte_length);
-      } else {
+      } else if (!session.instrumented) {
         // Network capture-window disclosure: on `open` steps the observer only
         // attaches after the navigation completes, so this step's network
         // evidence starts post-load (load-time requests are architecturally
@@ -873,7 +917,7 @@ export class LocalAdapter {
 
   // --- internal transport -------------------------------------------------
 
-  async #prepareProtocolGuardTarget(session, timeoutMs, context) {
+  async #prepareBlankTarget(session, timeoutMs, context) {
     const opened = await this.#exec(
       session,
       ["open", "about:blank"],
@@ -883,7 +927,7 @@ export class LocalAdapter {
       { omit_allowed_domains: true },
     );
     if (opened.exit_code !== 0 || opened.killed) {
-      throw new Error("Protocol guard could not launch a blank browser page.");
+      throw new Error("Could not launch a blank browser page for CDP attachment.");
     }
     if (typeof session.steel_cdp_url === "string" && session.steel_cdp_url !== "") {
       return session.steel_cdp_url;
@@ -897,7 +941,7 @@ export class LocalAdapter {
     );
     const cdpUrl = parseCdpUrl(result);
     if (cdpUrl === null) {
-      throw new Error("Protocol guard could not obtain the local browser CDP URL.");
+      throw new Error("Could not obtain the local browser CDP URL.");
     }
     return cdpUrl;
   }
@@ -1064,6 +1108,7 @@ export class LocalAdapter {
   }
 
   async #injectObserver(session, timeoutMs, context) {
+    if (session.instrumented) return;
     // Fresh nonce per injection. Recorded on the session BEFORE the exec so a
     // swallowed injection still leaves an expectation the readback cannot
     // satisfy — watched:true is only ever earned by the marker round-tripping.
@@ -1347,7 +1392,8 @@ export class LocalAdapter {
         source: "agent-browser-screenshot",
         ...transformed.metadata,
       },
-    });
+    }).catch(() => null);
+    if (!artifact) return null;
     return {
       ...artifact,
       byte_length: transformed.data.byteLength,
@@ -2050,4 +2096,12 @@ class OperationInterruptedError extends Error {
     super("Browsey operation was aborted.");
     this.name = "OperationInterruptedError";
   }
+}
+
+function namedLinkTarget(argv) {
+  if (argv[0] !== "find" || argv[1] !== "role" || argv[2] !== "link"
+      || !["hover", "click", "focus"].includes(argv[3])) return null;
+  const args = argv.slice(4).filter(token => token !== "--exact");
+  if (args.length !== 2 || args[0] !== "--name" || !args[1].trim()) return null;
+  return { role: "link", name: args[1], exact: argv.includes("--exact") };
 }

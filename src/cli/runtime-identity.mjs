@@ -29,6 +29,7 @@ export function runtimeConfigurationIdentity(provider, env = process.env) {
     throw new TypeError(`Unknown runtime configuration provider: ${provider}.`);
   }
   const entries = [
+    ["BROWSEY_ARTIFACT_ROOT", normalizedPathSetting(env.BROWSEY_ARTIFACT_ROOT)],
     ["BROWSEY_SESSION_IDLE_MS", normalizedNumericSetting(env.BROWSEY_SESSION_IDLE_MS)],
     ["BROWSEY_SESSION_HARD_MS", normalizedNumericSetting(env.BROWSEY_SESSION_HARD_MS)],
     ["BROWSEY_SESSION_MAX_IDLE_MS", normalizedNumericSetting(env.BROWSEY_SESSION_MAX_IDLE_MS)],

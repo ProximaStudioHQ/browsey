@@ -495,7 +495,6 @@ function pageFullyObserved(state) {
 
 function collectVisibleText(state) {
   const chunks = [state.text];
-  if (observedUrl(state)) chunks.push(state.url);
 
   for (const element of state.elements) {
     if (observedBoolean(element, "visible") !== true) continue;

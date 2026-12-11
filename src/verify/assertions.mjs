@@ -1,37 +1,10 @@
-// Verification assertions.
-//
-// Two families share one evaluator:
-//   1. Eight value-safe command postconditions (url_contains, visible, ...).
-//      `value_equals` stays on the core command/action rail because public page
-//      maps intentionally omit form values; suites reject it rather than
-//      manufacturing a false failure from unavailable state. These are
-//      delegated VERBATIM to `evaluatePostcondition` so verification and the
-//      command rail agree field-for-field — verification adds no second
-//      postcondition language.
-//   2. Two verification-level checks the rail does not have: `no_console_errors`
-//      and `no_failed_requests`, evaluated over the inline console/network
-//      summary that the local adapter surfaces on each receipt
-//      (`evidence.console` / `evidence.network`). Each accepts an optional
-//      `{ ignore }` allowlist (string -> RegExp). A failure returns a
-//      postcondition_failed-style label plus the offending entries.
-//
-// Watcher attestation: a console/network check may only PASS over evidence
-// whose watcher was VERIFIED active — a pass MEANS "watched everywhere and
-// clean", never "saw nothing". The gate runs before the ignore allowlist, so
-// `{ ignore }` cannot bypass it, and its failures carry a distinct
-// `watcher_inactive: true` detail.
-//
-// `state` carries `{ before, after }` (for postconditions) and `report`
-// (for the console/network checks). Two report shapes are accepted:
-//   - step-level (the adapter's inline summary via the runner):
-//     `{ console: { entries, issues, watched }, network: { entries, failing,
-//     watched } }` — `watched` must be exactly true.
-//   - aggregate (the runner's whole-run rollup): channels additionally carry
-//     `watched_steps` / `unwatched_steps` (1-based step numbers); any unwatched
-//     step fails the check, and zero watched steps is a hard fail.
+// Value-safe page-map checks share the command postcondition evaluator. Channel
+// checks consume an attested window; checks.mjs dispatches the remaining kinds.
 
 import { LABEL } from "../core/labels.mjs";
 import { evaluatePostcondition } from "../core/postconditions.mjs";
+import { PAGE_ASSERTION_KINDS } from "./page-assertions.mjs";
+import { RESULT_ASSERTION_KINDS } from "./result-assertions.mjs";
 
 export const POSTCONDITION_ASSERTION_KINDS = Object.freeze([
   "url_contains",
@@ -52,6 +25,8 @@ export const VERIFICATION_ASSERTION_KINDS = Object.freeze([
 export const ASSERTION_KINDS = Object.freeze([
   ...POSTCONDITION_ASSERTION_KINDS,
   ...VERIFICATION_ASSERTION_KINDS,
+  ...RESULT_ASSERTION_KINDS,
+  ...PAGE_ASSERTION_KINDS,
 ]);
 
 export function isAssertionKind(kind) {
@@ -73,9 +48,45 @@ export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
     return evaluateNoFailedRequests(condition, state.report);
   }
 
-  // Everything else is a command postcondition; delegate verbatim. Unknown
-  // kinds fall through to evaluatePostcondition's default failure (no throw).
+  // Preserve the exploratory command contract. Verification cannot let
+  // "Unsubscribe" stand in for "Subscribe", or use a form value as a label.
+  if (kind === "text_visible" && state.after?.page_map) {
+    const map = state.after.page_map;
+    const publicText = {
+      elements: (map.elements ?? []).filter(e => e.visible !== false).map(({ label, text }) => ({ label, text })),
+      content: (map.content ?? []).filter(e => e.visible !== false).map(({ text }) => ({ text })),
+    };
+    return evaluatePostcondition(condition, { after: { ...state.after, page_map: publicText } });
+  }
+  if (["visible", "gone", "checked", "unchecked"].includes(kind)) {
+    if (kind === "gone") {
+      // Disappearance is a transition. Checking only the final map lets
+      // a typo pass without ever observing the intended target.
+      const before = evaluateMapTarget({ ...condition, kind: "visible" }, state.before?.page_map);
+      if (!before.ok) return failed(kind, "Target was not uniquely visible before the step.", before.details);
+    }
+    return evaluateMapTarget(condition, state.after?.page_map);
+  }
   return evaluatePostcondition(condition, state);
+}
+
+function evaluateMapTarget({ kind, target }, map) {
+  const normalize = text => String(text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const wanted = normalize(target);
+  const matches = item => [item.label, item.text, item.role, item.ref,
+    ...(item.ref ? ["@" + item.ref] : []), ...(item.selectors ?? []),
+    ...(item.role ? [`${item.role} "${item.label ?? item.text}"`] : [])].some(term => normalize(term) === wanted);
+  if (!map || !wanted) return failed(kind, "A page map and target are required.", { target });
+  const controls = (map.elements ?? []).filter(matches);
+  const content = (map.content ?? []).filter(matches);
+  const candidates = controls.length || ["checked", "unchecked"].includes(kind) ? controls : content;
+  const observed = candidates.slice(0, 5).map(({ role, label, ref, visible, checked }) => ({ role, label, ref, visible, checked }));
+  let ok;
+  if (kind === "gone") ok = [...controls, ...content].every(item => item.visible === false);
+  else if (kind === "visible") ok = candidates.length === 1 && candidates[0].visible === true;
+  else ok = candidates.length === 1 && candidates[0].checked === (kind === "checked");
+  return ok ? passed(kind, { target })
+    : failed(kind, `Expected ${kind} for an exact page-map target.`, { target, matches: candidates.length, observed });
 }
 
 function evaluateNoConsoleErrors(condition, report) {
@@ -87,11 +98,11 @@ function evaluateNoConsoleErrors(condition, report) {
   const offending = issues.filter((entry) => !matcher(consoleText(entry)));
 
   return offending.length === 0
-    ? passed("no_console_errors")
+    ? passed("no_console_errors", { ignored: issues.length })
     : failed(
         "no_console_errors",
         `Expected no console errors; found ${offending.length}.`,
-        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
+        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT), ignored: issues.length - offending.length },
       );
 }
 
@@ -104,15 +115,13 @@ function evaluateNoFailedRequests(condition, report) {
   const matcher = ignoreMatcher(condition.ignore);
   const offending = failing.filter((entry) => !matcher(requestText(entry)));
 
-  // A pass discloses the observed capture window(s): the eval-injected observer
-  // attaches post-load on open steps, so a pass means "clean within the
-  // observed windows", never a silent claim of total coverage.
+  // Include the observed window with a passing absence check.
   return offending.length === 0
-    ? passed("no_failed_requests", captureWindowDetails(summary))
+    ? passed("no_failed_requests", { ...captureWindowDetails(summary), ignored: failing.length })
     : failed(
         "no_failed_requests",
         `Expected no failed requests; found ${offending.length}.`,
-        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT) },
+        { entries: offending.slice(0, FAILURE_ENTRY_LIMIT), ignored: failing.length - offending.length },
       );
 }
 
@@ -163,26 +172,22 @@ function watcherInactiveFailure(kind, channel, summary) {
 
 // --- report readers --------------------------------------------------------
 
+// Do not let a provider's empty issue summary overrule a recorded failure.
+// Preserve duplicate events from the native stream, which supplies both lists.
+function failures(summary, key, predicate) {
+  const entries = (summary.entries ?? []).filter(predicate);
+  const known = new Set(entries.map(entry => JSON.stringify(entry)));
+  return entries.concat((summary[key] ?? []).filter(entry => !known.has(JSON.stringify(entry))));
+}
+
 function consoleIssues(report) {
-  const summary = report?.console;
-  if (Array.isArray(summary?.issues)) return summary.issues;
-  // Fall back to filtering entries if a pre-shaped issues list is absent.
-  const entries = Array.isArray(summary?.entries) ? summary.entries : [];
-  return entries.filter((entry) => ["error", "warn"].includes(entry?.level));
+  return failures(report.console, "issues", entry =>
+    ["error", "warn", "warning", "assert", "pageerror"].includes(entry?.level));
 }
 
 function failingRequests(report) {
-  const summary = report?.network;
-  if (Array.isArray(summary?.failing)) return summary.failing;
-  // Fallback filter for reports without a pre-shaped failing list. Mirrors
-  // shapeObserverReport: status 0 (XHR connection-refused/DNS/CORS) is failing.
-  const entries = Array.isArray(summary?.entries) ? summary.entries : [];
-  return entries.filter(
-    (entry) =>
-      entry?.error ||
-      (Number.isFinite(entry?.status) &&
-        (entry.status >= 400 || (entry.status === 0 && entry.ok !== true))),
-  );
+  return failures(report.network, "failing", entry => entry?.error || entry?.state === "failed" ||
+    entry?.status >= 400 || (entry?.status === 0 && entry?.ok !== true));
 }
 
 function consoleText(entry) {
@@ -197,25 +202,14 @@ function requestText(entry) {
 
 // --- ignore allowlist ------------------------------------------------------
 
-// An `ignore` value is a string compiled to a RegExp (so `"a|b"` ignores
-// either). A bad pattern degrades to a literal substring match rather than
-// throwing, so a malformed suite cannot crash the runner.
+// JSON suites validate patterns before launch. A malformed direct API
+// argument must never hide a failure.
 function ignoreMatcher(ignore) {
-  if (ignore === undefined || ignore === null || ignore === "") {
-    return () => false;
-  }
-  if (ignore instanceof RegExp) {
-    return (text) => ignore.test(text);
-  }
-  const pattern = String(ignore);
-  let regex = null;
+  if (!ignore) return () => false;
   try {
-    regex = new RegExp(pattern);
-  } catch {
-    regex = null;
-  }
-  return (text) =>
-    regex ? regex.test(text) : String(text).includes(pattern);
+    const regex = new RegExp(ignore);
+    return text => { regex.lastIndex = 0; return regex.test(text); };
+  } catch { return () => false; }
 }
 
 // --- result shaping (mirrors postconditions.mjs) ---------------------------

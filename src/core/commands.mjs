@@ -136,6 +136,16 @@ export function denyFilterCommand(command) {
   }
 
   const verb = command[0].toLowerCase();
+  // Retain the authenticated session when inspecting responsive layouts.
+  // This exact shape admits no other provider settings or global flags.
+  if (verb === "set" && command[1] === "viewport" && command.length === 4
+      && command.slice(2).every(n => /^[1-9]\d{0,4}$/.test(n) && Number(n) <= 10000)) {
+    return { ok: true };
+  }
+  if (verb === "mouse" && command[1] === "down" && command[2] === "--target"
+      && command.length === 4 && command[3].length <= 256 && !command[3].startsWith("-")) {
+    return { ok: true };
+  }
   if (!ALLOWED_VERBS.has(verb)) {
     return reject(
       LABEL.COMMAND_REJECTED,
@@ -194,7 +204,9 @@ export function denyFilterCommand(command) {
   if (verb === "find" && !isAllowedFindCommand(command)) {
     return reject(
       LABEL.COMMAND_REJECTED,
-      "Command form is not part of the public browser-control vocabulary: find",
+      command[3]?.startsWith("--")
+        ? "Put the action before find options. Example: find role button click --name Save"
+        : "Command form is not part of the public browser-control vocabulary: find",
     );
   }
 
@@ -269,7 +281,6 @@ const RECEIPT_IDENTITY_KEYS = new Set([
   "content_type",
   "evidence_id",
   "kind",
-  "label",
   "operation",
   "provider",
   "session_id",
@@ -277,20 +288,22 @@ const RECEIPT_IDENTITY_KEYS = new Set([
   "trace_id",
 ]);
 
-function scrubReceiptGraph(value, sensitiveValues, key = "") {
+function scrubReceiptGraph(value, sensitiveValues, key = "", depth = 0) {
   if (typeof value === "string") {
-    return RECEIPT_IDENTITY_KEYS.has(key)
+    // A page-map label is arbitrary page text. Only a receipt's own label
+    // belongs to the protocol and can be exempt from value scrubbing.
+    return RECEIPT_IDENTITY_KEYS.has(key) || (depth === 1 && key === "label")
       ? value
       : redactKnownValues(value, sensitiveValues, key);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubReceiptGraph(item, sensitiveValues, key));
+    return value.map((item) => scrubReceiptGraph(item, sensitiveValues, key, depth + 1));
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
       Object.entries(value).map(([childKey, childValue]) => [
         childKey,
-        scrubReceiptGraph(childValue, sensitiveValues, childKey),
+        scrubReceiptGraph(childValue, sensitiveValues, childKey, depth + 1),
       ]),
     );
   }
@@ -543,7 +556,7 @@ export function normalizePostcondition(postcondition) {
   }
 
   if (TARGET_POSTCONDITIONS.has(kind) && !hasTarget(postcondition)) {
-    return reject(LABEL.VALIDATION_FAILED, `${kind} postcondition requires target.`);
+    return reject(LABEL.VALIDATION_FAILED, `${kind} postcondition requires target as a non-empty string (for example a control name or ref).`);
   }
 
   if (kind === "value_equals" && !hasValue(postcondition)) {

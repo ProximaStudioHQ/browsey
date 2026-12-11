@@ -194,7 +194,7 @@ function observedText(state) {
 
 function collectText(state, elementFields) {
   const chunks = [];
-  for (const field of ["text", "visible_text", "title", "url"]) {
+  for (const field of ["text", "visible_text"]) {
     if (hasText(state[field])) chunks.push(state[field]);
   }
 

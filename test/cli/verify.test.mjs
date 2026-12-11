@@ -1,6 +1,7 @@
+import { bindTestObservation, emptyWindow } from "../support/verify-observation.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -20,7 +21,8 @@ function createFakeClient(options = {}) {
     capabilities() {
       return { provider: "fake" };
     },
-    async start_session(input) {
+    async start_session(input, context) {
+      bindTestObservation(context, () => options.evidence ?? emptyWindow());
       currentUrl = input.url ?? null;
       return {
         ok: true,
@@ -119,7 +121,6 @@ const COMMAND_EGRESS_CANARIES = Object.freeze([
   "BROWSEY_CLI_FIND_FILL_CANARY",
   "BROWSEY_CLI_URL_PASSWORD_CANARY",
   "BROWSEY_CLI_URL_TOKEN_CANARY",
-  "BROWSEY_CLI_HEADER_CANARY",
 ]);
 
 function credentialCommandSuite() {
@@ -136,13 +137,6 @@ function credentialCommandSuite() {
         run: [
           "open",
           `https://user:${COMMAND_EGRESS_CANARIES[5]}@example.test/private?token=${COMMAND_EGRESS_CANARIES[6]}`,
-        ],
-      },
-      {
-        run: [
-          "set",
-          "headers",
-          `{"Authorization":"Bearer ${COMMAND_EGRESS_CANARIES[7]}"}`,
         ],
       },
     ],
@@ -364,9 +358,9 @@ test("verify CLI: nested relative suite and storage-state paths use the Browsey 
     const client = createFakeClient();
     let startInput = null;
     const originalStart = client.start_session;
-    client.start_session = async (input) => {
+    client.start_session = async (input, context) => {
       startInput = input;
-      return originalStart(input);
+      return originalStart(input, context);
     };
 
     const code = await runVerifyCli(["verify/smoke.suite.json"], {
@@ -379,7 +373,7 @@ test("verify CLI: nested relative suite and storage-state paths use the Browsey 
     assert.equal(code, 0);
     assert.equal(
       startInput.storage_state,
-      path.join(root, ".browsey", "auth", "session.json"),
+      path.join(await realpath(root), ".browsey", "auth", "session.json"),
     );
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -598,7 +592,8 @@ function createLeakyClient() {
     capabilities() {
       return { provider: "fake" };
     },
-    async start_session(input) {
+    async start_session(input, context) {
+      bindTestObservation(context);
       currentUrl = input.url ?? null;
       return {
         ok: true,
@@ -650,7 +645,8 @@ function createFailureFactsClient({ pageText, pageUrl, elements, screenshotArtif
     capabilities() {
       return { provider: "fake" };
     },
-    async start_session(input) {
+    async start_session(input, context) {
+      bindTestObservation(context);
       currentUrl = input.url ?? null;
       return {
         ok: true,
@@ -924,5 +920,94 @@ test("verify CLI: --json deep-redacts receipt secrets (JWT / token= / Bearer) be
     assert.equal(typeof parsed.steps[0].receipt.current_url, "string");
     assert.ok(Object.hasOwn(parsed.steps[0].receipt, "output"));
     assert.ok(Object.hasOwn(parsed.steps[0].receipt, "page_map"));
+  });
+});
+
+test("the delivery gate refuses unasserted commands before creating a browser", async () => {
+  await withTempSuite(JSON.stringify({ target: "https://app.test", steps: [{ click: "#submit" }], expect: "no_console_errors" }), async file => {
+    const cap = createCapture();
+    let started = false;
+    assert.equal(await runVerifyCli([file, "--require-outcome"], { ...cap, createClient: () => { started = true; } }), 2);
+    assert.equal(started, false);
+    assert.match(cap.errText(), /application outcome/);
+  });
+});
+
+test("brief JSON points to detailed evidence and omits full browser receipts", async () => {
+  const suite = JSON.parse(failingSuite());
+  suite.expect = { visible: "Dashboard" };
+  await withTempSuite(JSON.stringify(suite), async file => {
+    const cap = createCapture();
+    assert.equal(await runVerifyCli([file, "--brief", "--require-outcome"], { ...cap, createClient: () => createFakeClient() }), 1);
+    const result = JSON.parse(cap.outText());
+    assert.equal(result.steps[0].phase, "assertion");
+    assert.equal(result.steps[0].failed_checks[0].kind, "url_contains");
+    assert.ok(result.steps[0].details);
+    assert.ok(!Object.hasOwn(result.steps[0], "receipt"));
+  });
+});
+
+test("a forbidden command in a later step is rejected before any mutation or echoed secret", async () => {
+  for (const command of [["set", "headers", "BROWSEY_HEADER_CANARY"], ["eval", "BROWSEY_SCRIPT_CANARY"]]) {
+    const steps = [{ click: "#submit" }, { run: command }];
+    await withTempSuite(JSON.stringify({ target: "https://app.test", steps }), async file => {
+      const cap = createCapture();
+      let started = false;
+      assert.equal(await runVerifyCli([file, "--json"], { ...cap, createClient: () => { started = true; } }), 2);
+      assert.equal(started, false);
+      assert.doesNotMatch(cap.outText() + cap.errText(), /CANARY/);
+    });
+  }
+});
+
+test("the delivery gate rejects setup-only proof and missing project code before any mutation", async () => {
+  for (const steps of [
+    [{ expect: { visible: "Ready" } }, { click: "#submit" }],
+    [{ action: { type: "click", target: { role: "button", name: "Approve" } },
+       postcondition: { kind: "text_visible", text: "Approval submitted" } }],
+    [{ click: "#submit", expect: [{ url_contains: "app" }, { text_visible: "Approved" }] }],
+    [{ expect: [{ visible: "Receipt" }, { no_failed_requests: { ignore: "http" } }] }],
+    [{ click: "#submit", expect: { project_check: { name: "missing" } } }],
+  ]) {
+    await withTempSuite(JSON.stringify({ target: "https://app.test", steps }), async file => {
+      const cap = createCapture();
+      let started = false;
+      assert.equal(await runVerifyCli([file, "--require-outcome"], { ...cap, createClient: () => { started = true; } }), 2);
+      assert.equal(started, false);
+    });
+  }
+});
+
+test("brief output counts ignored suite events even when all checks pass", async () => {
+  const spec = { target: "https://app.test", steps: [{ run: ["get", "title"] }],
+    expect: { no_failed_requests: { ignore: "^GET /metrics 503$" } } };
+  const entry = { method: "GET", url: "/metrics", status: 503 };
+  const evidence = emptyWindow();
+  evidence.network.entries = [entry];
+  await withTempSuite(JSON.stringify(spec), async file => {
+    const cap = createCapture();
+    assert.equal(await runVerifyCli([file, "--brief"], { ...cap, createClient: () => createFakeClient({ evidence }) }), 0);
+    const result = JSON.parse(cap.outText());
+    assert.equal(result.ignored_suite_events, 1);
+    assert.equal(result.outcome_declared, false);
+  });
+});
+
+test("only the operator can register project checks and predicates receive isolated facts", async () => {
+  const spec = { target: "https://app.test", steps: [{ expect: [
+    { project_check: { name: "first" } }, { project_check: { name: "second" } },
+  ] }] };
+  await withTempSuite(JSON.stringify(spec), async file => {
+    const module = path.join(path.dirname(file), "checks.mjs");
+    await writeFile(module, [
+      'export function first(facts) { facts.page.url = "changed"; return true; }',
+      'export function second({page}) { return page.url === "https://app.test"; }',
+    ].join("\n"));
+    const cap = createCapture();
+    const code = await runVerifyCli([file, "--checks", module, "--brief", "--require-outcome"], {
+      ...cap, createClient: () => createFakeClient(),
+    });
+    assert.equal(code, 0, cap.errText() + cap.outText());
+    assert.equal(JSON.parse(cap.outText()).ok, true);
   });
 });

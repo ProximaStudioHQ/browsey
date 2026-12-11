@@ -275,6 +275,7 @@ export function normalizePageMap(
     // Preserve repeated labels inside explicit `within` subtrees so dense lists
     // do not silently lose repeated tags, statuses, or subsystem labels.
     deduplicate: !actionMode && !options.within,
+    includeDisclosureState: !actionMode,
   });
   const elementRefs = orderedElementRefs(refs, snapshotEntries, {
     includeUnlisted: actionMode || !options.within,
@@ -663,12 +664,12 @@ function extractSnapshotEntries(snapshot) {
 // indentation tree so content under value-bearing controls is excluded while
 // ordinary page copy remains observable. Accessible control labels still
 // appear elsewhere in the tree and actionable elements retain their labels.
-function extractSnapshotContent(snapshot, { deduplicate = true } = {}) {
+function extractSnapshotContent(snapshot, { deduplicate = true, includeDisclosureState = false } = {}) {
   const content = [];
   const seenText = new Set();
   let excludedSubtreeIndent = null;
 
-  const addContent = (role, text, ref) => {
+  const addContent = (role, text, ref, expanded) => {
     if (!hasText(text)) return;
     const key = text.replace(/\s+/g, " ").trim();
     if (deduplicate && seenText.has(key)) return;
@@ -677,6 +678,7 @@ function extractSnapshotContent(snapshot, { deduplicate = true } = {}) {
       role: role.toLowerCase(),
       text: text.trim(),
       ...(ref ? { ref } : {}),
+      ...(expanded !== undefined ? { expanded } : {}),
     });
   };
 
@@ -700,7 +702,11 @@ function extractSnapshotContent(snapshot, { deduplicate = true } = {}) {
       continue;
     }
 
-    addContent(role, text, ref);
+    // Chromium exposes native summaries as DisclosureTriangle nodes, often
+    // without an actionable ref. Preserve the observed bit without inventing one.
+    const expanded = includeDisclosureState && role.toLowerCase() === "disclosuretriangle"
+      ? line.match(/\[expanded=(true|false)\]\s*$/)?.[1] : undefined;
+    addContent(role, text, ref, expanded === undefined ? undefined : expanded === "true");
   }
 
   return content;

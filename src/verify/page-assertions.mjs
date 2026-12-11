@@ -1,0 +1,173 @@
+import { compareScreenshot } from "./visual.mjs";
+import { PAGE_ASSERTION_KINDS, validatePageAssertion } from "./page-assertion-schema.mjs";
+export { PAGE_ASSERTION_KINDS, validatePageAssertion };
+
+export async function evaluatePageAssertion(page, check, { baselineRoot } = {}) {
+  validatePageAssertion(check);
+  try {
+    if (check.kind === "screenshot_matches") return await compareScreenshot(page, check, baselineRoot);
+    if (check.kind === "accessible_role" || check.kind === "accessible_label") {
+      const locator = check.kind === "accessible_label" ? page.getByLabel(check.label, { exact: true })
+        : page.getByRole(check.role, { name: check.name, exact: true });
+      const observed = await locator.count();
+      const expected = check.count ?? 1;
+      return { ok: observed === expected, details: { expected, observed } };
+    }
+    if (check.kind === "accessibility") {
+      const result = await page.evaluate(basicAccessibility);
+      if (result.details.unavailable) return result;
+      // Ask Playwright for computed accessible names. Placeholder text or
+      // textContent alone cannot establish that a control is labelled.
+      const roles = ["button", "link", "textbox", "checkbox", "combobox", "radio", "searchbox"];
+      const counts = await Promise.all(roles.map(role => page.getByRole(role, { name: "", exact: true }).count()));
+      for (const [i, count] of counts.entries()) {
+        if (count && result.details.rules.length < 10) result.details.rules.push("unnamed-" + roles[i]);
+        result.details.observed += count;
+      }
+      return { ok: result.details.observed === 0, details: result.details };
+    }
+    if (["element_enabled", "element_disabled"].includes(check.kind)) {
+      // Use Playwright's native disabled semantics (including fieldsets and
+      // ARIA ancestors) on an element resolved by the browser's CSS engine.
+      const handle = await page.evaluateHandle(selector => {
+        const matches = document.querySelectorAll(selector);
+        return matches.length === 1 ? matches[0] : null;
+      }, check.selector);
+      try {
+        const node = handle.asElement();
+        const expected = check.kind === "element_enabled";
+        const observed = node ? await node.isEnabled() : null;
+        return { ok: observed === expected, details: { expected_enabled: expected, observed_enabled: observed } };
+      } finally { await handle.dispose(); }
+    }
+    return await page.evaluate(checkDom, check);
+  } catch {
+    // Playwright errors can quote page data and CDP endpoints.
+    return { ok: false, message: "Page assertion could not read the required state.", details: { unavailable: true } };
+  }
+}
+
+// A fixed function reads one DOM turn. Only a verdict or bounded facts cross
+// back over CDP. No public page map or diagnostic acquires form-field values.
+function checkDom(a) {
+  const result = (ok, expected, observed) => ({ ok, details: { expected, observed } });
+  if (a.kind === "viewport_fit") {
+    const viewport = document.documentElement.clientWidth;
+    const content = document.documentElement.scrollWidth;
+    return result(content <= viewport, { max_width: viewport }, { width: content });
+  }
+  // Keep the origin check and read in one browser turn. A missing,
+  // cross-origin or still-loading frame cannot establish absence.
+  let root = document;
+  if (a.frame) {
+    const frames = document.querySelectorAll(a.frame);
+    root = frames.length === 1 && frames[0].localName === "iframe" ? frames[0].contentDocument : null;
+    if (!root || root.readyState !== "complete" || root.URL === "about:blank") {
+      return { ok: false, message: "Expected one loaded same-origin iframe.", details: { unavailable: true, capability: "frame_document" } };
+    }
+  }
+  const matches = root.querySelectorAll(a.selector);
+  if (a.kind === "element_count") return result(matches.length === a.equals, a.equals, matches.length);
+  if (matches.length !== 1) return { ok: false, message: "Expected one element.", details: { expected: 1, observed: matches.length } };
+  const el = matches[0];
+  if (a.kind === "computed_style") {
+    const actual = getComputedStyle(el).getPropertyValue(a.property);
+    return result(actual === a.equals, a.equals, actual);
+  }
+  if (["element_text", "element_value", "attribute_equals"].includes(a.kind)) {
+    let actual;
+    if (a.kind === "element_text") {
+      if (!el.checkVisibility({ visibilityProperty: true })) return result(false, "visible text", "hidden");
+      actual = el.innerText;
+    }
+    if (a.kind === "element_value" && el.matches("input,textarea,select")) actual = el.value;
+    if (a.kind === "attribute_equals") actual = el.getAttribute(a.attribute);
+    const ok = actual === a.equals;
+    const displayable = a.kind === "element_text" || (a.kind === "attribute_equals"
+      && /^(role|aria-(expanded|selected|checked|disabled|pressed|hidden|current)|data-state)$/.test(a.attribute));
+    if (!ok && displayable) {
+      const sample = text => text == null ? null : text.length <= 160 ? text : { length: text.length };
+      return result(false, sample(a.equals), sample(actual));
+    }
+    return result(ok, { length: a.equals.length }, actual == null ? null : { length: actual.length, equal: ok });
+  }
+  if (a.kind === "focused") return result(document.activeElement === el, true, document.activeElement === el);
+  const box = el.getBoundingClientRect();
+  if (!box.width || !box.height) return result(false, "rendered box", null);
+  if (a.kind === "hit_target") {
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return result(el.contains(hit), "center receives pointer", { x, y, hit: hit?.localName ?? null });
+  }
+  if (a.kind === "font_size_at_least") {
+    const px = parseFloat(getComputedStyle(el).fontSize);
+    return result(Number.isFinite(px) && px >= a.min_px, { min_px: a.min_px }, { px });
+  }
+  if (a.kind === "element_box") {
+    const keys = ["x", "y", "width", "height"].filter(key => key in a);
+    return result(keys.every(key => Math.abs(box[key] - a[key]) <= (a.tolerance_px ?? 0)),
+      Object.fromEntries(keys.map(key => [key, a[key]])), Object.fromEntries(keys.map(key => [key, box[key]])));
+  }
+  if (a.kind === "in_viewport") {
+    return result(box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      { width: innerWidth, height: innerHeight }, box.toJSON());
+  }
+  if (a.kind === "no_overlap") {
+    const others = document.querySelectorAll(a.other);
+    if (others.length !== 1) return result(false, "one second element", others.length);
+    const other = others[0].getBoundingClientRect();
+    if (!other.width || !other.height) return result(false, "rendered second element", null);
+    const area = Math.max(0, Math.min(box.right, other.right) - Math.max(box.left, other.left))
+      * Math.max(0, Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top));
+    return result(area === 0, { overlap_px2: 0 }, { overlap_px2: area });
+  }
+  if (a.kind !== "not_clipped") return result(false, "known check", null);
+  // Axis-aligned scrollport rectangles. Compare the actual client box,
+  // excluding scrollbars and borders, on each axis that clips overflow.
+  const clips = value => ["auto", "scroll", "hidden", "clip"].includes(value);
+  const style = getComputedStyle(el);
+  if ((clips(style.overflowX) && el.scrollWidth > el.clientWidth + 1)
+    || (clips(style.overflowY) && el.scrollHeight > el.clientHeight + 1)) return result(false, "unclipped", "own content clipped");
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const parentStyle = getComputedStyle(parent);
+    const bounds = parent.getBoundingClientRect();
+    const x = bounds.left + parent.clientLeft, y = bounds.top + parent.clientTop;
+    if ((clips(parentStyle.overflowX) && (box.left < x - 1 || box.right > x + parent.clientWidth + 1))
+      || (clips(parentStyle.overflowY) && (box.top < y - 1 || box.bottom > y + parent.clientHeight + 1))) {
+      return result(false, "unclipped", "ancestor clips element");
+    }
+  }
+  return result(true, "unclipped", "unclipped");
+}
+
+// Deliberately small document checks. Named roles/labels use Playwright's
+// accessibility algorithms above; focus is checked after real keyboard input.
+function basicAccessibility() {
+  const rules = [];
+  const elements = document.getElementsByTagName("*");
+  if (elements.length > 10000) return { ok: false, details: { unavailable: true, reason: "document_limit" } };
+  if (!document.documentElement.lang.trim()) rules.push("document-lang");
+  if (!document.title.trim()) rules.push("document-title");
+  const ids = new Set();
+  let total = rules.length;
+  for (const el of elements) {
+    let rule;
+    if (el.id && ids.has(el.id)) rule = "duplicate-id";
+    else if (el.tabIndex > 0) rule = "positive-tabindex";
+    else if (el.matches("img:not([alt]):not([role=presentation]):not([role=none])") && !el.closest("[hidden],[aria-hidden=true]")) rule = "img-alt";
+    if (el.id) ids.add(el.id);
+    if (rule) { total++; if (rules.length < 10) rules.push(rule); }
+  }
+  return { ok: total === 0, details: { expected: 0, observed: total, rules } };
+}
+
+// A hung renderer does not service page.evaluate. Bound the wait so the
+// runner can still close the session. Only read operations use this guard.
+export async function boundedPageRead(promise, timeoutMs = 5000) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Page inspection timed out.")), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
+}

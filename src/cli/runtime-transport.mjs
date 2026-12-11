@@ -263,14 +263,16 @@ export async function listSessionRoutes(options = {}) {
       configuration_identity: options.configuration_identity ?? runtimeConfigurationIdentity(route.provider, env),
     }, options);
     let runtime;
+    let urls = {};
     if (health.kind === "ready") {
       if (!registries.has(route.socket_path)) {
-        registries.set(route.socket_path, fetchRuntimeSessionIds(route.socket_path, request));
+        registries.set(route.socket_path, fetchRuntimeSessions(route.socket_path, request));
       }
-      const sessionIds = await registries.get(route.socket_path);
-      if (sessionIds === null) {
+      const sessions = await registries.get(route.socket_path);
+      if (sessions === null) {
         runtime = "unresponsive_runtime";
-      } else if (sessionIds.has(sessionId)) {
+      } else if (sessions.has(sessionId)) {
+        urls = sessions.get(sessionId);
         runtime = "tracked";
       } else {
         runtime = "session_expired";
@@ -287,13 +289,14 @@ export async function listSessionRoutes(options = {}) {
       session_id: sessionId,
       provider: route.provider,
       runtime,
+      ...urls,
       created_at: route.created_at,
     });
   }
   return results;
 }
 
-async function fetchRuntimeSessionIds(socketPath, request) {
+async function fetchRuntimeSessions(socketPath, request) {
   try {
     const result = await request({
       socket_path: socketPath,
@@ -301,11 +304,8 @@ async function fetchRuntimeSessionIds(socketPath, request) {
       path: "/sessions",
     });
     if (result?.ok !== true || !Array.isArray(result.sessions)) return null;
-    return new Set(
-      result.sessions
-        .map((session) => session?.session_id)
-        .filter((sessionId) => typeof sessionId === "string"),
-    );
+    return new Map(result.sessions.filter(session => typeof session?.session_id === "string")
+      .map(({ session_id, start_url, current_url }) => [session_id, { start_url, current_url }]));
   } catch {
     return null;
   }
@@ -626,7 +626,7 @@ async function waitForRuntime(socketPath, identity, options) {
     assertSafeToStart(status, identity);
     await delay(50);
   }
-  const error = new Error("Browsey runtime did not become ready before the startup deadline.");
+  const error = new Error("Browsey runtime did not become ready before the startup deadline. Run browsey doctor and check logs/runtime-" + identity.provider + ".log under BROWSEY_HOME (default ~/.browsey).");
   error.code = "runtime_start_timeout";
   throw error;
 }
@@ -859,8 +859,10 @@ async function defaultProcessIdentity(pid) {
 
 function psProcessIdentity(pid) {
   return new Promise((resolve, reject) => {
+    // Process identity authorizes signalling an idle daemon. Use macOS's
+    // own ps, independent of package-local shims and shell PATH wrappers.
     execFile(
-      "ps",
+      "/bin/ps",
       ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="],
       { encoding: "utf8" },
       (error, stdout) => {

@@ -14,12 +14,6 @@ import { runPlan } from "./runner.mjs";
 import { parseSuite } from "./suite.mjs";
 
 export async function runAdhoc(spec = {}, options = {}) {
-  const plan = parseSuite({
-    suite: spec.suite ?? "adhoc",
-    target: spec.target,
-    session: spec.session,
-    expect: spec.expect,
-    steps: spec.steps,
-  });
+  const plan = parseSuite({ ...spec, suite: spec.suite ?? "adhoc" });
   return runPlan(plan, options);
 }

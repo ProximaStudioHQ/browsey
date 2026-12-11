@@ -4,7 +4,7 @@
 // parser the runner uses (`parseSuite`), runs it via `runPlan` against an
 // injectable BrowseyClient, and prints either a readable per-step PASS/FAIL
 // summary or the raw structured result (`--json`). It returns an exit code; it
-// never throws and never calls process.exit (the thin `main` does that).
+// leaves process termination to Node so piped JSON can finish writing.
 //
 // Exit codes:
 //   0  every step + run-check passed
@@ -17,27 +17,30 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { resolveBrowseyProjectPath } from "../core/project.mjs";
 import { createProviderClient } from "./provider-client.mjs";
+import { briefResult } from "../verify/brief.mjs";
 import { runPlan } from "../verify/runner.mjs";
-import { parseSuite, SuiteError } from "../verify/suite.mjs";
+import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <path-to-suite.json> [--headed] [--json] [--provider <name>]
+  browsey verify <path-to-suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
 
 Runs a verification suite (a *.suite.json file) against a browser and reports a
 per-step PASS/FAIL summary plus an overall verdict.
 
 Options:
-  --headed          Run with a visible browser window. NOTE: the current
-                    agent-browser version does not honor a headed flag, so this
-                    is accepted but is currently a no-op (runs headless either
-                    way).
+  --headed          Open a visible local Chromium window.
   --json            Emit the machine-readable structured result to stdout
                     instead of the readable summary.
+  --brief           Emit compact JSON with failure artifact references.
+  --checks <file>   Load a trusted local module exporting named synchronous
+                    project predicates. Runs with your Node process privileges.
+  --require-outcome Reject a suite with no declared application outcome before
+                    starting the browser. Use this in software delivery gates.
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
                     "steel" drives a hosted Steel session (requires STEEL_API_KEY
                     in the environment; optional STEEL_USE_PROXY / STEEL_SOLVE_CAPTCHA).
@@ -69,16 +72,35 @@ export async function runVerifyCli(argv = [], deps = {}) {
 
   // Load + parse the suite (usage-class failure -> exit 2).
   let plan;
+  let baselineRoot;
+  let projectChecks;
   try {
     const resolveProjectPath = deps.resolveProjectPath ?? resolveBrowseyProjectPath;
     const resolved = await resolveProjectPath(parsedArgs.path, {
       cwd: deps.cwd ?? process.cwd(),
       home_directory: deps.home_directory,
     });
+    baselineRoot = path.dirname(resolved.path);
     plan = resolvePlanProjectPaths(
       await loadSuite(resolved.path),
       resolved.project_root,
     );
+    if (parsedArgs.requireOutcome && outcomeCount(plan) === 0) {
+      throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation, such as element_text or request.");
+    }
+    if (parsedArgs.checks) {
+      const modulePath = path.resolve(deps.cwd ?? process.cwd(), parsedArgs.checks);
+      projectChecks = await import(pathToFileURL(modulePath).href);
+    }
+    for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
+      if (parsedArgs.requireOutcome && check.ignore && !check.ignore.startsWith("^")) {
+        throw new SuiteError("Delivery gates require anchored ignore patterns. Scope each exception to a specific known failure.");
+      }
+      if (check.kind === "project_check" && (!projectChecks || !Object.hasOwn(projectChecks, check.name)
+          || typeof projectChecks[check.name] !== "function")) {
+        throw new SuiteError(`Missing project check ${check.name}. Register the trusted module with --checks.`);
+      }
+    }
   } catch (error) {
     stderr(`${suiteLoadMessage(error, parsedArgs.path)}\n`);
     return EXIT.USAGE;
@@ -89,20 +111,20 @@ export async function runVerifyCli(argv = [], deps = {}) {
   let result;
   try {
     const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
-    result = await runPlan(plan, { client });
+    result = await runPlan(plan, { client, baselineRoot, projectChecks });
   } catch (error) {
     stderr(`Verification run failed: ${errorMessage(error)}\n`);
     return EXIT.FAILED;
   }
 
-  if (parsedArgs.json) {
+  if (parsedArgs.json || parsedArgs.brief) {
     // Egress-boundary redaction: the result tree embeds raw receipts
     // (current_url, output, page_map, assertion details) that can carry
     // post-login tokens, Bearer headers, basic-auth URLs, etc. Deep-redact with
     // the canonical key-aware redactor before it reaches stdout / CI logs. The
     // tree is JSON-serializable (it is about to be stringified), and the
     // redactor preserves field shape while scrubbing secret values.
-    stdout(`${JSON.stringify(redactEvidenceData(result), null, 2)}\n`);
+    stdout(`${JSON.stringify(redactEvidenceData(parsedArgs.brief ? briefResult(result) : result), null, 2)}\n`);
   } else {
     stdout(formatSummary(result));
   }
@@ -140,9 +162,23 @@ function parseArgs(argv) {
       case "--headed":
         args.headed = true;
         break;
+      case "--brief":
+        args.brief = true;
+        break;
       case "--json":
         args.json = true;
         break;
+      case "--require-outcome":
+        args.requireOutcome = true;
+        break;
+      case "--checks": {
+        const file = argv[++i];
+        if (!file || file.startsWith("-") || !file.endsWith(".mjs")) {
+          return { ok: false, error: "--checks requires a trusted local .mjs file." };
+        }
+        args.checks = file;
+        break;
+      }
       case "--provider": {
         const value = argv[++i];
         if (!value || value.startsWith("-")) {
@@ -168,6 +204,8 @@ function parseArgs(argv) {
   if (args.provider !== "local" && args.provider !== "steel") {
     return { ok: false, error: `Unknown provider: ${args.provider} (expected local or steel).` };
   }
+  if (args.json && args.brief) return { ok: false, error: "Choose either --json or --brief." };
+  if (args.headed && args.provider !== "local") return { ok: false, error: "--headed requires the local provider." };
   return args;
 }
 
@@ -245,13 +283,19 @@ function formatSummary(result) {
   lines.push(`Suite: ${name}`);
 
   result.steps.forEach((step, index) => {
-    const command = formatCommand(step.command);
-    lines.push(`  ${verdict(step.ok)} step ${index + 1}: ${command}`);
+    const command = step.action?.type ?? (step.command ? formatCommand(step.command) : "observe");
+    lines.push(`  ${step.skipped ? "SKIP" : verdict(step.ok)} step ${index + 1}: ${command}`);
+    if (step.image) lines.push("      " + step.checkpoint + ": " + formatEvidenceRef(step.image));
+    if (step.receipt?.ok === false) lines.push("      " + (step.receipt.error?.message ?? step.receipt.label));
     for (const assertion of step.assertions ?? []) {
       lines.push(...formatAssertion(assertion));
     }
     if (step.failure_screenshot) {
       lines.push(`      screenshot: ${formatEvidenceRef(step.failure_screenshot)}`);
+    }
+    if (step.failure) {
+      lines.push(`      phase: ${step.failure.phase}, execution: ${step.failure.outcome}`);
+      if (step.failure.details) lines.push(`      details: ${formatEvidenceRef(step.failure.details)}`);
     }
   });
 
@@ -277,6 +321,15 @@ function formatSummary(result) {
   if (result.summary?.driver_error) {
     lines.push(`  driver error: ${result.summary.driver_error}`);
   }
+  if (!result.coverage?.complete) {
+    for (const channel of ["network", "console"]) {
+      const coverage = result.coverage?.[channel];
+      if (!coverage?.complete) lines.push(`  ${channel} observation incomplete: ${coverage?.reason ?? "unavailable"}`);
+    }
+  }
+  if (result.failure?.details) lines.push(`  suite details: ${formatEvidenceRef(result.failure.details)}`);
+  if (result.failure?.screenshot) lines.push(`  screenshot: ${formatEvidenceRef(result.failure.screenshot)}`);
+  if (result.summary?.declared_outcomes === 0) lines.push("  No independent application outcome was declared for the final operation.");
   if (result.cleanup?.ok === false) {
     const attempts = result.cleanup.attempts === 1
       ? "1 attempt"
@@ -365,7 +418,7 @@ function isMainModule() {
 
 async function main() {
   const code = await runVerifyCli(process.argv.slice(2), {});
-  process.exit(code);
+  process.exitCode = code;
 }
 
 if (isMainModule()) {

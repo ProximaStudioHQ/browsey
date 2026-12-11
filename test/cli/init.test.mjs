@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,7 +8,7 @@ import test from "node:test";
 import { runInitCli } from "../../src/cli/init.mjs";
 
 async function withTempDirectory(fn) {
-  const root = await mkdtemp(path.join(tmpdir(), "browsey-init-cli-"));
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-init-cli-"));
   try {
     return await fn(root);
   } finally {

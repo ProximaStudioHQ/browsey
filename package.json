@@ -25,6 +25,7 @@
   ],
   "exports": {
     ".": "./src/browsey.mjs",
+    "./verify": "./src/verify/index.mjs",
     "./core": "./src/core/index.mjs",
     "./providers": "./src/providers/index.mjs",
     "./brain": "./src/brain/openai-compatible.mjs",
@@ -36,12 +37,13 @@
   },
   "scripts": {
     "check": "bash scripts/check.sh",
+    "test:browser": "bash scripts/check-browser.sh",
     "test": "node --test --test-concurrency=1 test/*.test.mjs test/actions/*.test.mjs test/batches/*.test.mjs test/brain/*.test.mjs test/capture/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/http/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/providers/steel/*.test.mjs test/recipes/*.test.mjs test/screenshots/*.test.mjs test/verify/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"
   },
   "dependencies": {
     "agent-browser": "0.25.4",
-    "playwright-core": "^1.59.1",
+    "playwright-core": "1.59.1",
     "sharp": "0.35.3"
   }
 }

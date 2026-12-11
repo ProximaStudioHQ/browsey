@@ -1,0 +1,7 @@
+# CLI ownership
+
+`bin/browsey` resolves the installed package and selects the command. `verify.mjs` resolves project paths, validates the suite and explicitly requested host module, and calls the in-process runner. Keep policy and evidence interpretation in `src/verify`. Preserve exits 0, 1 and 2 and allow stdout to flush before exit. Check a large JSON result through a pipe.
+
+`runtime.mjs` controls persistent CLI sessions. `runtime-transport.mjs` routes session IDs through a private socket and `runtime-identity.mjs` distinguishes incompatible builds and configuration. A route record cannot prove a session is alive. Do not evict another installation's runtime to handle a mismatch.
+
+Run `node --test test/cli/*.test.mjs`, `./bin/browsey doctor` and `./bin/browsey self-test --json`. For concurrent testing use a private absolute `BROWSEY_HOME` for runtime state and `BROWSEY_ARTIFACT_ROOT` for artifacts. Keep both stable through teardown.

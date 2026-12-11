@@ -73,7 +73,7 @@ function pageWith(entries) {
 async function armedGuard(page, allowedHosts = ["golf.example"]) {
   const browser = new EventEmitter();
   const context = new EventEmitter();
-  const cdpSession = { send: async () => {} };
+  const cdpSession = { on: () => {}, send: async () => {} };
   browser.contexts = () => [context];
   browser.close = async () => {};
   context.pages = () => [page];

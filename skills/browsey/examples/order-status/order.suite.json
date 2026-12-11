@@ -1,0 +1,45 @@
+{
+  "suite": "Review and approve an order",
+  "target": "${ORDER_URL}",
+  "viewport": { "width": 900, "height": 650 },
+  "steps": [
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Review order" } },
+      "checkpoint": "review-dialog",
+      "postcondition": { "kind": "text_visible", "text": "Confirm approval" },
+      "expect": [
+        { "accessible_role": { "role": "dialog", "name": "Confirm approval" } },
+        { "in_viewport": { "selector": "dialog[open]" } },
+        { "focused": { "selector": "#cancel" } }
+      ]
+    },
+    {
+      "command": ["press", "Tab"],
+      "expect": { "focused": { "selector": "#approve" } }
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Approve order" } },
+      "checkpoint": "approval-result",
+      "postcondition": { "kind": "text_visible", "text": "Approval submitted" },
+      "within_ms": 1200,
+      "expect": [
+        { "request": { "path": "/api/order/42", "method": "POST", "status": 200, "field": "order.state", "equals": "approved", "max_duration_ms": 3000 } },
+        { "element_text": { "selector": "#state", "equals": "Approved" } },
+        { "element_count": { "selector": "dialog[open]", "equals": 0 } },
+        { "action_duration": { "max_ms": 10000 } }
+      ]
+    },
+    {
+      "command": ["reload"],
+      "expect": { "element_text": { "selector": "#state", "equals": "Approved" } }
+    }
+  ],
+  "expect": [
+    { "request": { "path": "/", "method": "GET", "status": 200 } },
+    { "attribute_equals": { "selector": "#state", "attribute": "role", "equals": "status" } },
+    { "request": { "path": "/api/order/42", "method": "POST", "count": 1 } },
+    "accessibility",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const cli = fileURLToPath(new URL("../../bin/browsey", import.meta.url));
+const live = process.env.BROWSEY_LOCAL_E2E === "1" ? false : "set BROWSEY_LOCAL_E2E=1 for real Chromium";
+
+test("static inspection catches occlusion, clipping, overflow and unnamed controls and flushes large piped JSON", { skip: live }, async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-layout-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let agent;
+  const server = createServer((req, res) => {
+    agent = req.headers["user-agent"];
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Layout</title><link rel="icon" href="data:,">
+      <style>#under,#over{position:absolute;left:0;top:0;width:100px;height:40px;font-size:12px}</style>
+      <button id="under"></button><div id="over"></div><p style="width:800px">Wide content</p>
+      <div style="height:8px;overflow:hidden"><p id="clip">Cut off</p></div><output id="device"></output>
+      <script>document.querySelector('#device').textContent = [innerWidth,devicePixelRatio,navigator.maxTouchPoints>0,matchMedia('(prefers-reduced-motion:reduce)').matches].join(',')</script>
+    </html>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const file = path.join(root, "inspection.suite.json");
+  await writeFile(file, JSON.stringify({
+    target: "http://127.0.0.1:" + server.address().port,
+    viewport: { width: 400, height: 800 },
+    emulation: { reducedMotion: "reduce", deviceScaleFactor: 2, hasTouch: true, userAgent: "BrowseyFixture" },
+    steps: [{ expect: [
+      { element_text: { selector: "#device", equals: "400,2,true,true" } },
+      { computed_style: { selector: "#under", property: "position", equals: "absolute" } },
+      { hit_target: { selector: "#under" } }, { not_clipped: { selector: "#clip" } },
+      { font_size_at_least: { selector: "#under", min_px: 16 } },
+      { no_overlap: { selector: "#under", other: "#over" } }, "viewport_fit", "accessibility",
+    ] }],
+    expect: Array.from({ length: 500 }, () => ({ url_contains: "127.0.0.1" })),
+  }));
+  const run = await promisify(execFile)(cli, ["verify", file, "--json"], {
+    env: { ...process.env, BROWSEY_ARTIFACT_ROOT: root }, timeout: 60000,
+  }).catch(error => error);
+  assert.equal(run.code, 1);
+  assert.ok(run.stdout.length > 65536);
+  const result = JSON.parse(run.stdout);
+  assert.equal(agent, "BrowseyFixture");
+  assert.equal(result.cleanup.ok, true);
+  const checks = result.steps[0].assertions;
+  assert.deepEqual(checks.map(check => check.ok), [true, true, false, false, false, false, false, false], JSON.stringify(checks));
+  assert.ok(checks.at(-1).details.rules.includes("unnamed-button"));
+});
+
+test("named links, summaries, frame reads, accessible renames and resizing use real browser state", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Product</title><link rel="icon" href="data:,">
+      <a href="/product" onmouseenter="this.dataset.hovered='yes'">Product</a>
+      <details><summary>Notebook options</summary><p>Paper size</p></details>
+      <iframe id="editor" srcdoc="<p class='saved'>Draft</p>"></iframe>
+      <button aria-label="Next" onclick="this.setAttribute('aria-label','Previous')">N</button>
+      <button id="hold" onpointerdown="this.dataset.state='pressed'" onpointerup="this.dataset.state='released'">Hold</button>
+      <output id="width"></output><script>onresize=()=>document.querySelector('#width').textContent=innerWidth</script>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const result = await runAdhoc({
+    target: "http://127.0.0.1:" + server.address().port,
+    viewport: { width: 900, height: 600 },
+    steps: [
+      { expect: [{ element_text: { frame: "#editor", selector: ".saved", equals: "Draft" } }, { visible: "Product" }] },
+      { find: ["role", "link", "hover", "--name", "Product"],
+        expect: { attribute_equals: { selector: "a", attribute: "data-hovered", equals: "yes" } } },
+      { click: "summary", expect: [{ element_count: { selector: "details[open]", equals: 1 } }, { visible: "Paper size" }] },
+      { action: { type: "click", target: { role: "button", name: "Next" } },
+        postcondition: { kind: "text_visible", text: "Previous" }, timeout_ms: 8000 },
+      { command: ["mouse", "down", "--target", "#hold"],
+        expect: { attribute_equals: { selector: "#hold", attribute: "data-state", equals: "pressed" } } },
+      { command: ["mouse", "up"],
+        expect: { attribute_equals: { selector: "#hold", attribute: "data-state", equals: "released" } } },
+      { set: ["viewport", "550", "720"], within_ms: 500,
+        expect: [{ element_text: { selector: "#width", equals: "550" } }, { element_count: { selector: "details[open]", equals: 1 } }] },
+    ],
+    expect: ["no_failed_requests", "no_console_errors"],
+  });
+  assert.equal(result.ok, true, JSON.stringify([result.summary, result.steps.map(s => [s.receipt?.label, s.assertions])]));
+  const expanded = i => result.steps[i].observation_receipt.page_map.content.find(entry => entry.role === "disclosuretriangle").expanded;
+  assert.equal(expanded(0), false);
+  assert.equal(expanded(2), true);
+});

@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
+import path from "node:path";
+import { evidenceFilePath } from "../core/artifacts.mjs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -97,6 +99,8 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       }
     }
     const safe = redactEvidenceData(sanitizePublicEvidenceOutput(outcome.result));
+    const shot = safe.evidence?.screenshot;
+    if (shot) await resolveLocalScreenshot(shot);
     writeResult(stdout, safe, parsed.json, outcome.kind);
     return outcome.result?.ok === false || outcome.result?.capture?.ok === false
       ? EXIT.FAILED
@@ -110,7 +114,7 @@ export async function runRuntimeCli(argv = [], deps = {}) {
         // useful outcome even if local routing cleanup also needs attention.
       }
       error.label = LABEL.SESSION_EXPIRED;
-      error.retry_hint = "Start a new Browsey session.";
+      error.retry_hint ??= "Start a new Browsey session.";
     }
     if (parsed.json) {
       stdout(`${JSON.stringify(redactEvidenceData(errorResult({
@@ -603,6 +607,17 @@ function parseCommand(argv) {
   return parsed;
 }
 
+// Only the CLI can disclose a host path. Discard the supplied ref and
+// reconstruct the filename from Browsey IDs, then confirm it exists here.
+async function resolveLocalScreenshot(shot) {
+  if (!/^evd_[a-z0-9]+$/.test(shot.evidence_id) || !/^trc_[a-z0-9]+$/.test(shot.trace_id)) return;
+  const file = path.resolve(evidenceFilePath({}, { ...shot, name: "screenshot" }));
+  try {
+    const stat = await lstat(file);
+    if (stat.isFile() && stat.size === shot.byte_length) shot.local_path = file;
+  } catch { /* An opaque evidence ID remains valid for other stores. */ }
+}
+
 function writeResult(stdout, result, json, kind) {
   if (json) {
     stdout(`${JSON.stringify(result, null, 2)}\n`);
@@ -614,7 +629,7 @@ function writeResult(stdout, result, json, kind) {
   }
   if (kind === "list") {
     if (result.sessions.length === 0) stdout("No tracked Browsey sessions.\n");
-    else for (const session of result.sessions) stdout(`${session.session_id}\t${session.provider}\t${session.runtime}\n`);
+    else for (const session of result.sessions) stdout(`${session.session_id}\t${session.provider}\t${session.runtime}${session.current_url ? "\t" + session.current_url : ""}\n`);
     return;
   }
   stdout(`${JSON.stringify(result, null, 2)}\n`);
@@ -735,10 +750,10 @@ function usageError(message) {
 }
 
 function sessionNotTrackedError(sessionId) {
-  const error = new Error(`Session ${sessionId} is not tracked by this Browsey installation.`);
+  const error = new Error(`Session ${sessionId} is not tracked by this Browsey installation. Use the same BROWSEY_HOME and package as session start, then run browsey session list.`);
   error.code = "session_not_found";
   error.label = LABEL.SESSION_EXPIRED;
-  error.retry_hint = "Start a new Browsey session.";
+  error.retry_hint = "Check browsey session list in the original BROWSEY_HOME before opening a replacement.";
   return error;
 }
 

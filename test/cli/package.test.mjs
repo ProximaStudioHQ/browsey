@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -21,7 +22,7 @@ test("screenshot processing pins a secure Sharp release and its supported Node f
 });
 
 test("packed install payload is allowlisted and excludes checkout secrets", async () => {
-  const stage = await mkdtemp(path.join(tmpdir(), "browsey-package-"));
+  const stage = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-package-"));
   try {
     const { stdout } = await execFileAsync(
       "npm",
@@ -39,6 +40,8 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     await access(path.join(packed, "scripts/install-local.sh"));
     await access(path.join(packed, "scripts/migrate-legacy-runtime.mjs"));
     await access(path.join(packed, "skills/browsey/SKILL.md"));
+    await access(path.join(packed, "skills/browsey/examples/order-status/order.suite.json"));
+    await access(path.join(packed, "skills/browsey/references/authoring.md"));
 
     await assert.rejects(access(path.join(packed, ".env")));
     await assert.rejects(access(path.join(packed, ".claude/settings.local.json")));
@@ -63,7 +66,9 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
       [
         "--input-type=module",
         "--eval",
-        "const mod=await import('browsey/screenshots');" +
+        "const {runAdhoc,runPlan,parseSuite}=await import('browsey/verify');" +
+          "if(![runAdhoc,runPlan,parseSuite].every(f=>typeof f==='function'))process.exit(1);" +
+          "const mod=await import('browsey/screenshots');" +
           "if(typeof mod.transformScreenshot!=='function')process.exit(1)",
       ],
       { cwd: consumer },

@@ -291,3 +291,8 @@ test("evaluates page_changed from URL, text, or page map changes", () => {
     false,
   );
 });
+
+test("text_visible cannot pass from the URL or browser-tab title alone", () => {
+  const check = { kind: "text_visible", text: "Approved" };
+  assert.equal(evaluatePostcondition(check, { after: { url: "https://app.test/Approved", title: "Approved", text: "Pending" } }).ok, false);
+});

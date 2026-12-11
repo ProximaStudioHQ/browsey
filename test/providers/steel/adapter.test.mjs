@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { PAGE_INSTRUMENTATION } from "../../../src/providers/page-instrumentation.mjs";
 import { LABEL } from "../../../src/core/labels.mjs";
 import {
   createOperationRuntimeContext,
@@ -525,4 +526,37 @@ test("Steel retains successful release when abort wins before post-release bookk
   assert.equal(retried.ok, true);
   assert.equal(client.calls.release.length, 1, "confirmed release is not repeated");
   assert.equal(shell.commands.filter((code) => code.includes("'close'")).length, 1);
+});
+
+test("verification attaches to the acquired Steel endpoint before target navigation and releases it", async () => {
+  const provider = fakeClient();
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client: provider, runShell: shell.runShell });
+  const context = { trace: false, [PAGE_INSTRUMENTATION]: { connect(endpoint) {
+    assert.ok(endpoint.startsWith("wss://connect.steel.dev/"));
+    assert.ok(shell.commands.some(code => code.includes("about:blank")));
+    assert.ok(shell.commands.every(code => !code.includes("https://example.test/app")));
+    shell.commands.push("observer-attached");
+  } } };
+  const started = await adapter.start_session({ url: "https://example.test/app" }, context);
+  assert.equal(started.ok, true);
+  assert.ok(shell.commands.findIndex(code => code.includes("https://example.test/app")) > shell.commands.indexOf("observer-attached"));
+  assert.ok(!JSON.stringify(started).includes("SECRET_KEY"));
+  const stopped = await adapter.stop_session({ session_id: started.session_id }, context);
+  assert.equal(stopped.ok, true);
+  assert.equal(provider.calls.release.length, 1);
+});
+
+test("failed verification attachment releases Steel without navigating or disclosing its endpoint", async () => {
+  const provider = fakeClient();
+  const shell = fakeShell();
+  const adapter = createSteelAdapter({ client: provider, runShell: shell.runShell });
+  const context = { trace: false, [PAGE_INSTRUMENTATION]: {
+    connect(endpoint) { throw new Error("CDP failed: " + endpoint); },
+  } };
+  const started = await adapter.start_session({ url: "https://example.test/app" }, context);
+  assert.equal(started.ok, false);
+  assert.equal(shell.commands.some(code => code.includes("https://example.test/app")), false);
+  assert.equal(provider.calls.release.length, 1);
+  assert.ok(!JSON.stringify(started).includes("SECRET_KEY"));
 });

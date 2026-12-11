@@ -15,12 +15,15 @@ export async function transformScreenshot(data, options) {
   }
 
   // The no-option path is deliberately identity-preserving. V1.1 callers keep
-  // the exact bytes they received from Agent Browser and do not pay a decode.
+  // the exact bytes they received from Agent Browser. Read the fixed-width
+  // PNG header only. A legacy opaque payload has no attested dimensions.
   if (options === null || options === undefined) {
+    const png = bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+      && bytes.readUInt32BE(8) === 13 && bytes.toString("ascii", 12, 16) === "IHDR";
     return {
       data: bytes,
       content_type: "image/png",
-      metadata: {},
+      metadata: png ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), format: "png" } : {},
     };
   }
 

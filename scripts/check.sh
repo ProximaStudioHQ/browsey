@@ -10,4 +10,4 @@ node -e 'const pkg = require(process.argv[1]); if (!pkg.bin || !pkg.bin.browsey)
 
 npm test --prefix "$ROOT"
 
-echo "check ok"
+echo "Deterministic check passed. Run npm run test:browser for local Chromium and daemon acceptance."

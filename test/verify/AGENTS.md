@@ -1,0 +1,5 @@
+# Testing verification
+
+Start with the claim that could go green incorrectly. Use the fake client to control dispatch, coverage, failed proof, and cleanup independently. Event-emitter tests establish windowing, pruning, missing bodies and secret handling. Use generated PNGs to test threshold boundaries without borrowing the browser's current output as its baseline.
+
+Run `node --test test/verify/*.test.mjs test/cli/verify.test.mjs` for the deterministic lane. Run `BROWSEY_LOCAL_E2E=1 node --test --test-concurrency=1 test/verify/*live*.test.mjs` for the loopback browser lane. The order test starts a disposable application and runs the public CLI twice. Its broken fixture deliberately shows a success message after a rejected POST. Verify the nonzero exit, completed dispatch, observed state, artifact contents and cleanup. `npm run test:browser` additionally runs actions, local sessions and Recipes, and fails on local skips. Hosted acceptance is a separate credentialed test in `test/recipes/steel-workflow.test.mjs`. A skipped live test supplies no browser evidence.

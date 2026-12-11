@@ -562,6 +562,23 @@ async function supplementCallerProof(runtime, evaluation) {
   ));
   if (callerIndex < 0) return { ok: true, evaluation };
 
+  // innerText omits accessible names. Prove an exact name against a
+  // freshly observed ref and ask the provider whether that ref is visible.
+  // A stale, hidden or ambiguous name supplies no proof.
+  const state = runtime.afterState;
+  const normalize = text => text?.trim().replace(/\s+/g, " ").toLowerCase();
+  const expected = normalize(runtime.input.postcondition.text);
+  const named = state.elements.filter(element => normalize(element.label) === expected);
+  if (state.enumeration_complete && !state.truncated && named.length === 1 && named[0].ref) {
+    const visible = await booleanProbe(runtime, named[0].ref, "visible");
+    if (!visible.ok) return visible;
+    if (visible.value) {
+      const next = evaluation.slice();
+      next[callerIndex] = { ...next[callerIndex], result: { state: "passed", details: { matched: true } } };
+      return { ok: true, evaluation: next };
+    }
+  }
+
   const attested = await runInternalCommand(
     runtime,
     ["eval", renderedTextNormalizedExpression(runtime.input.postcondition.text)],

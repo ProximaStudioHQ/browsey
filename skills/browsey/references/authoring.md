@@ -1,0 +1,46 @@
+# Designing a frontend verification suite
+
+An agent can repeat a check cheaply once the project has decided what counts as success. Start with the decision that depends on the result. If approval must persist, the words “Approval submitted” alone cannot answer that question.
+
+## Record the acceptance cases first
+
+Before implementation, save a small table with the requirement, test data, action, evidence and negative control. Keep the original alongside the suite while fixing the feature. Use the real roles, widths and environment constraints from the project. The following cases illustrate the coverage an approval flow can need.
+
+| Risk | Setup and action | Independent observations | Negative control |
+| --- | --- | --- | --- |
+| Wrong order or duplicate write | Start pending, open the named dialog and approve once | Exactly one POST to the correct path, status 200, correct JSON field, approved status after reload | Return 503 while showing the same optimistic confirmation |
+| Cancellation submits | Open on a narrow screen, press Escape | Dialog gone, focus restored, order pending, zero approval requests through the final check | Submit when Escape is pressed |
+| A protected action is offered | Seed a read-only test identity | Check the denied state and control count after loading completes | Use the approver identity |
+| Layout blocks interaction | Use the narrowest supported viewport, keyboard and reduced motion | Focus order, viewport fit, readable text, usable hit point and a reviewed image | Overlay the button or clip its parent |
+| Recovery loses input | Return a recoverable error, correct the form and submit once | Error message, retained value, enabled retry, then a fresh successful read | Clear the form on error |
+
+Choose applicable rows and record what is out of scope. Include empty, slow, disabled, boundary and duplicate cases where they change the answer. For a bug, the smallest suite reproducing the original defect becomes the regression guard. Freeze the pass criteria before editing the feature. A deleted assertion, looser tolerance, added ignore pattern or changed baseline needs a reason and independent review.
+
+## Own the lifecycle
+
+- The project harness starts the app, waits for a readiness endpoint, seeds a disposable identity and data per case, and tears them down in a `finally` block or its usual fixture hooks. Give concurrent workers independent data. Do not submit a real purchase or write to production for a smoke check.
+- Browsey opens `target` once, attaches before that request and stops the browser even on failure. Avoid duplicating the initial navigation. Put initial assertions in an expectation-only step. Suite-level expectations use the final page and whole event window.
+- A typed action runs once. Its `timeout_ms` bounds target resolution, dispatch and postcondition. Use `within_ms` for delayed step expectations. This repeats reads, never the click. Assertions that already hold, including counts of zero, finish immediately. Pair absence with the positive completion signal that gives it meaning. Avoid fixed sleeps.
+- A response-field check proves what the browser received. A reload proves what a fresh page showed. For a database claim add the project's own backend check. Keep trusted host checks reviewed and separate from suite JSON.
+- Run `npm run --silent browsey -- verify verify/approval.suite.json --require-outcome --brief` in CI. Confirm the intended failure with the fault enabled and a clean run after restoring data. A usage error, failed launch or unrelated exception is a failed experiment. Do not count it as a successful negative control.
+
+## Exercise the included example
+
+In the source checkout with dependencies and Chromium installed, run the following commands.
+
+```sh
+BROWSEY_LOCAL_E2E=1 node --test test/verify/order-live.test.mjs
+node skills/browsey/examples/order-status/matrix.mjs > /tmp/browsey-candidate.jsonl
+```
+
+The source test `test/verify/order-live.test.mjs` checks the CLI against a successful approval, a rejected approval and keyboard cancellation. For a manual run, start `node skills/browsey/examples/order-status/server.mjs` and run the printed command in another shell. Substitute `./bin/browsey` for `browsey` in a source checkout. Restart with `--broken` for the negative control.
+
+The [matrix example](../examples/order-status/matrix.mjs) uses `browsey/verify` from a project-owned Node fixture. Every viewport gets a fresh server and a fresh session. Each named state yields a JSON line containing the size, image path, coverage, cleanup and ordered control names. After reviewing a known-good matrix, compare the next run with `node skills/browsey/examples/order-status/compare.mjs reviewed.jsonl candidate.jsonl`. The comparison fails for missing states, incomplete maps or changed controls. Review the images for appearance. A structural match cannot establish visual equivalence.
+
+## Diagnose, explore and report
+
+Read the first failing assertion and its artifact before making another change. In compact output use `steps[n].details` or `failure.details`. In full JSON use `steps[n].failure.details.ref.path`. Check the recorded phase and action execution first. A failed observation after dispatch calls for reconciliation. Fix the cause, reset the fixture and rerun the unchanged case, then related cases.
+
+After the scripted pass, explore nearby interactions freely in a separate session. Open the menus the acceptance path skipped. Try back navigation, scrolling, keyboard dismissal, invalid input and two rapid edits. Keep observations separate from mechanical results. Add a case for each confirmed regression. For a visual claim, somebody must actually inspect the relevant images against the reference.
+
+Report each claim with suite path, fixture or revision, role, viewport, result, coverage, cleanup, evidence reference and exclusions. Record which failures were deliberate controls. Keep traces and sensitive images private with a project-defined retention period. A skipped browser lane supplies no browser evidence.

@@ -165,3 +165,24 @@ function liveRecipe(origin) {
   value.digest = computeRecipeDigest(value);
   return value;
 }
+
+live("the read-only guard prevents a redirect from reaching an undeclared host", async t => {
+  let reached = false;
+  const server = createServer((req, res) => {
+    if (req.url === "/") {
+      res.writeHead(302, { Location: "http://localhost:" + server.address().port + "/outside" });
+    } else if (req.url === "/outside") reached = true;
+    res.end("fixture");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const client = createBrowsey({ adapter: createLocalAdapter() });
+  const started = await client.start_session({
+    url: "http://127.0.0.1:" + server.address().port,
+    profile_writeback: false,
+    network_policy: { mode: "protocol_read_only_v1", allowed_hosts: ["127.0.0.1"], allow_private_networks: true },
+  });
+  if (started.ok) await client.stop_session({ session_id: started.session_id });
+  assert.equal(reached, false, "undeclared destination was contacted");
+  assert.equal(started.ok, false);
+});

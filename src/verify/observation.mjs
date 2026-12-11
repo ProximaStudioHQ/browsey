@@ -1,0 +1,115 @@
+import { chromium } from "playwright-core";
+import { publicCommandSensitiveValues } from "../core/commands.mjs";
+import { observePage } from "./native-observer.mjs";
+
+export function submittedValues(plan) {
+  return [...new Set(plan.steps.flatMap(step => step.kind === "command"
+    ? publicCommandSensitiveValues(step.command)
+    : [step.action?.value]).filter(value => typeof value === "string" && value.length))];
+}
+
+// One source owns the whole run. A mark delimits a step, while snapshot(0)
+// includes startup, between-step events, and the last assertion's observation.
+export function createVerificationObservation(plan, sensitiveValues) {
+  const requestChecks = [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)].filter(check => check.kind === "request");
+  const fieldChecks = requestChecks.filter(check => check.field);
+  let source;
+  let browser;
+  let page;
+  let reason = "provider_unsupported";
+  return {
+    fieldChecks, requestChecks,
+    get page() { return page; },
+    get supported() { return Boolean(source); },
+    bind(eventSource) {
+      if (plan.emulation) {
+        reason = "emulation_unsupported";
+        throw new Error("The provider cannot apply the requested emulation.");
+      }
+      source = eventSource;
+    },
+    async connect(endpoint, timeoutMs) {
+      reason = "attachment_failed";
+      // A disconnected or multi-page session cannot prove which page received
+      // the independent Agent Browser commands. Keep the coverage gate closed.
+      browser = await chromium.connectOverCDP(endpoint, { timeout: Math.min(timeoutMs ?? 10000, 10000) });
+      const contexts = browser.contexts();
+      // Chromium also exposes its internal new-tab UI as a chrome:// page.
+      // Only the blank application target may accept verification actions.
+      const pages = contexts.length === 1 ? contexts[0].pages().filter(tab => !tab.url().startsWith("chrome://")) : [];
+      if (pages.length !== 1 || pages[0].url() !== "about:blank") {
+        reason = "ambiguous_page";
+        throw new Error("Verification requires one initial blank page.");
+      }
+      page = pages[0];
+      source = observePage(page, { fieldChecks, requestChecks, sensitiveValues, target: plan.target });
+      if (plan.viewport) await page.setViewportSize(plan.viewport);
+      if (plan.emulation) await applyEmulation(page, plan.viewport, plan.emulation);
+    },
+    mark() {
+      // Zero is reserved for the entire session. Losing a boundary must
+      // never let a request from startup satisfy a later click.
+      const mark = source?.mark?.();
+      if (!Number.isSafeInteger(mark) || mark <= 0) {
+        reason = "step_boundary_unavailable";
+        throw new Error("The observer could not mark a step boundary.");
+      }
+      return mark;
+    },
+    async snapshot(since = 0, drainMs) {
+      if (source) {
+        try {
+          const report = { ...await source.snapshot(since, drainMs) };
+          for (const [name, issues] of [["network", "failing"], ["console", "issues"]]) {
+            const block = report[name];
+            if (!block || !Array.isArray(block.entries) || !Array.isArray(block[issues])
+                || block.entries.length > 256 || block[issues].length > 256) throw new Error();
+            // Validate the scope independently of a provider's watched flag.
+            // In particular, a complete final step cannot attest to startup.
+            const expectedWindow = since === 0 ? "session" : "step";
+            const gap = (reason === "step_boundary_unavailable" && reason) || block.reason || (block.dropped && "event_limit")
+              || (![expectedWindow, "full"].includes(block.capture_window) && "partial_window")
+              || (name === "network" && block.entries.some(event => event.state === "pending") && "pending_requests");
+            if (gap || block.watched !== true) {
+              report[name] = { ...block, watched: false, reason: gap || "unwatched" };
+            }
+          }
+          return report;
+        }
+        catch { reason = "read_failed"; }
+      }
+      const channel = { watched: false, entries: [], capture_window: "unavailable", reason };
+      return { console: { ...channel, issues: [] }, network: { ...channel, failing: [] } };
+    },
+    async close() {
+      try { await source?.dispose?.(); }
+      finally { if (browser?.isConnected()) await browser.close(); }
+    },
+  };
+}
+
+// Apply these on the blank tab so the first request and the app's startup
+// code see the chosen environment. Retain the CDP session for the page lifetime.
+async function applyEmulation(page, viewport, settings) {
+  const cdp = await page.context().newCDPSession(page);
+  const { deviceScaleFactor = 1, isMobile = false, hasTouch, userAgent, reducedMotion } = settings;
+  await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: isMobile });
+  if (hasTouch !== undefined) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: hasTouch });
+  if (userAgent) await cdp.send("Emulation.setUserAgentOverride", { userAgent });
+  if (reducedMotion) await page.emulateMedia({ reducedMotion });
+}
+
+export function observationCoverage(report) {
+  function channel(block) {
+    return {
+      complete: block?.watched === true,
+      window: block?.capture_window ?? "unavailable",
+      events: block?.entries?.length ?? 0,
+      ...(block?.reason ? { reason: block.reason } : {}),
+      ...(block?.dropped ? { dropped: block.dropped } : {}),
+    };
+  }
+  const network = channel(report?.network);
+  const console = channel(report?.console);
+  return { complete: network.complete && console.complete, network, console };
+}

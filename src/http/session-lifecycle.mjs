@@ -120,6 +120,7 @@ export function createSessionLifecycle({
         lastActivityAt: timestamp,
         idleLeaseMs: lease.idle_ms,
         hardLeaseMs: lease.hard_ms,
+        startUrl: statusUrl(options.startUrl ?? receipt?.current_url),
         currentUrl: safeResumeUrl(receipt?.current_url),
         inFlight: 0,
         stopPromise: null,
@@ -494,11 +495,23 @@ function expirationReason(record, timestamp) {
   return null;
 }
 
+// Session discovery should identify a page without disclosing credentials,
+// query strings or fragment tokens. This is the last observed location, not
+// a live page read: listing sessions never renews their leases.
+function statusUrl(value) {
+  const safe = safeResumeUrl(value);
+  if (!safe) return null;
+  const { origin, pathname } = new URL(safe);
+  return origin + pathname;
+}
+
 function statusSnapshot(record) {
   return {
     session_id: record.sessionId,
     provider: record.provider,
     lifecycle_state: record.lifecycleState,
+    start_url: record.startUrl,
+    current_url: statusUrl(record.currentUrl),
     created_at: new Date(record.createdAt).toISOString(),
     last_activity_at: new Date(record.lastActivityAt).toISOString(),
     idle_expires_at: new Date(record.lastActivityAt + record.idleLeaseMs).toISOString(),

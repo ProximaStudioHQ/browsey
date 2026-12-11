@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, copyFile, cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,7 +12,7 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("package bin resolves npm's node_modules/.bin symlink", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "browsey-bin-"));
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-bin-"));
   try {
     const binDirectory = path.join(root, "node_modules", ".bin");
     await mkdir(binDirectory, { recursive: true });
@@ -45,7 +46,7 @@ test("package bin resolves npm's node_modules/.bin symlink", async () => {
 });
 
 test("package bin routes init and writes only to the containing checkout", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "browsey-bin-init-"));
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-bin-init-"));
   try {
     const nested = path.join(root, "packages", "app");
     await mkdir(path.join(root, ".git"));
@@ -72,7 +73,7 @@ test("package bin routes init and writes only to the containing checkout", async
 });
 
 test("package bin resolves its exact agent-browser dependency from npm's hoisted bin", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "browsey-hoisted-bin-"));
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-hoisted-bin-"));
   try {
     const nodeModules = path.join(root, "node_modules");
     const browseyRoot = path.join(nodeModules, "browsey");
@@ -92,6 +93,9 @@ test("package bin resolves its exact agent-browser dependency from npm's hoisted
     await copyFile(path.join(ROOT, "package.json"), path.join(browseyRoot, "package.json"));
     await symlink(path.relative(hoistedBinDirectory, browseyBin), path.join(hoistedBinDirectory, "browsey"));
 
+    for (const dependency of ["sharp", "playwright-core"]) {
+      await symlink(path.join(ROOT, "node_modules", dependency), path.join(nodeModules, dependency));
+    }
     const packageJson = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8"));
     const expectedVersion = packageJson.dependencies["agent-browser"];
     assert.match(expectedVersion, /^\d+\.\d+\.\d+$/);
@@ -132,4 +136,16 @@ test("package bin resolves its exact agent-browser dependency from npm's hoisted
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("linked worktree node_modules runs the actual CLI entry point", async t => {
+  const root = await mkdtemp(path.join(realpathSync(tmpdir()), "browsey-linked-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "worktree"));
+  await mkdir(path.join(root, "deps/.bin"), { recursive: true });
+  await symlink(ROOT, path.join(root, "deps/browsey"));
+  await symlink("../browsey/bin/browsey", path.join(root, "deps/.bin/browsey"));
+  await symlink("../deps", path.join(root, "worktree/node_modules"));
+  const { stdout } = await execFileAsync(path.join(root, "worktree/node_modules/.bin/browsey"), ["verify", "--help"]);
+  assert.match(stdout, /--require-outcome/);
 });

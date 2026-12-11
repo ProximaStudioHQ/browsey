@@ -13,6 +13,7 @@ function harness({
   const context = new EventEmitter();
   const page = new EventEmitter();
   const cdpSession = {
+    on: (name, handler) => { context[name] = handler; },
     send: async (method, params) => {
       if (!serviceWorkerBypass) throw new Error("unsupported");
       context.cdpCalls.push({ method, params });
@@ -73,6 +74,9 @@ test("protocol guard permits bodyless safe methods only to exact declared hosts"
   assert.deepEqual(fixture.context.cdpCalls, [{
     method: "Network.setBypassServiceWorker",
     params: { bypass: true },
+  }, {
+    method: "Fetch.enable",
+    params: { patterns: [{ urlPattern: "*", requestStage: "Request" }] },
   }]);
 
   assert.deepEqual(await dispatch(fixture.context.http, {}), ["blocked"]);
@@ -224,4 +228,18 @@ test("guard refuses incomplete service-worker isolation", async () => {
     () => guard.assertHealthy(),
     (error) => error.code === "PROTOCOL_POLICY_VIOLATION",
   );
+});
+
+test("every redirected request is checked before it continues, including a second hop", async () => {
+  const { connectOverCDP, context } = harness();
+  const guard = await armProtocolReadOnlyGuard({ cdp_url: "ws://fixture", allowed_hosts: ["golf.example"], connectOverCDP });
+  guard.beginNavigation();
+  const pause = (id, url) => context["Fetch.requestPaused"]({
+    requestId: String(id), redirectedRequestId: String(id - 1), request: { url, method: "GET", headers: {} },
+  });
+  await pause(2, "https://golf.example/second");
+  assert.equal(context.cdpCalls.at(-1).method, "Fetch.continueRequest");
+  await pause(3, "https://another.example/");
+  assert.equal(context.cdpCalls.at(-1).method, "Fetch.failRequest");
+  assert.throws(() => guard.assertHealthy(), { code: "PROTOCOL_POLICY_VIOLATION" });
 });
