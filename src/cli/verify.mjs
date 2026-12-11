@@ -14,7 +14,7 @@
 // `deps.createClient` is injectable so tests drive a fake client (no browser).
 // The default builds a local-adapter-backed BrowseyClient.
 
-import { readFile } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,10 +27,11 @@ import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <path-to-suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
 
-Runs a verification suite (a *.suite.json file) against a browser and reports a
-per-step PASS/FAIL summary plus an overall verdict.
+Run one suite or all *.suite.json files under a directory in sorted order.
+Validate the entire set first. Run one session at a time and stop at the first
+failure, including unconfirmed cleanup. Empty directories are usage errors.
 
 Options:
   --headed          Open a visible local Chromium window.
@@ -70,66 +71,106 @@ export async function runVerifyCli(argv = [], deps = {}) {
     return EXIT.USAGE;
   }
 
-  // Load + parse the suite (usage-class failure -> exit 2).
-  let plan;
-  let baselineRoot;
-  let projectChecks;
+  // Validate every suite before the first possible write. A typo in the
+  // last suite must not leave the first suite's order already submitted.
+  let inputs, projectChecks, directory;
+  let current = parsedArgs.path;
   try {
     const resolveProjectPath = deps.resolveProjectPath ?? resolveBrowseyProjectPath;
     const resolved = await resolveProjectPath(parsedArgs.path, {
       cwd: deps.cwd ?? process.cwd(),
       home_directory: deps.home_directory,
     });
-    baselineRoot = path.dirname(resolved.path);
-    plan = resolvePlanProjectPaths(
-      await loadSuite(resolved.path),
-      resolved.project_root,
-    );
-    if (parsedArgs.requireOutcome && outcomeCount(plan) === 0) {
-      throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation, such as element_text or request.");
-    }
+    directory = (await stat(resolved.path)).isDirectory();
+    const files = directory ? await discoverSuites(resolved.path) : [resolved.path];
+    inputs = [];
     if (parsedArgs.checks) {
       const modulePath = path.resolve(deps.cwd ?? process.cwd(), parsedArgs.checks);
       projectChecks = await import(pathToFileURL(modulePath).href);
     }
-    for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
-      if (parsedArgs.requireOutcome && check.ignore && !check.ignore.startsWith("^")) {
-        throw new SuiteError("Delivery gates require anchored ignore patterns. Scope each exception to a specific known failure.");
-      }
-      if (check.kind === "project_check" && (!projectChecks || !Object.hasOwn(projectChecks, check.name)
-          || typeof projectChecks[check.name] !== "function")) {
-        throw new SuiteError(`Missing project check ${check.name}. Register the trusted module with --checks.`);
-      }
+    for (const file of files) {
+      current = directory ? path.relative(resolved.path, file) : parsedArgs.path;
+      const plan = resolvePlanProjectPaths(await loadSuite(file), resolved.project_root);
+      validateGate(plan, parsedArgs.requireOutcome, projectChecks);
+      inputs.push({ file: current, plan, baselineRoot: path.dirname(file) });
     }
   } catch (error) {
-    stderr(`${suiteLoadMessage(error, parsedArgs.path)}\n`);
+    stderr(redactEvidenceString(suiteLoadMessage(error, current)) + "\n");
     return EXIT.USAGE;
   }
 
-  // Run the suite. runPlan never throws (it catches driver errors and reports
-  // them on the result), but guard anyway so the CLI never throws uncaught.
-  let result;
-  try {
-    const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
-    result = await runPlan(plan, { client, baselineRoot, projectChecks });
-  } catch (error) {
-    stderr(`Verification run failed: ${errorMessage(error)}\n`);
-    return EXIT.FAILED;
+  // runPlan owns cleanup. Await that verdict before allocating another
+  // browser. Preserve the existing single-file output, even in JSON mode.
+  const suites = [];
+  const structured = parsedArgs.json || parsedArgs.brief;
+  let passed = 0;
+  let failed = 0;
+  for (const { file, plan, baselineRoot } of inputs) {
+    if (failed) {
+      if (structured) suites.push({ file, ok: null, skipped: "prerequisite_failed" });
+      else stdout(`SKIP ${redactEvidenceString(file)}\n`);
+      continue;
+    }
+    let result;
+    try {
+      const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
+      result = await runPlan(plan, { client, baselineRoot, projectChecks });
+    } catch (error) {
+      stderr(redactEvidenceString(`Verification run failed: ${errorMessage(error)}`) + "\n");
+      return EXIT.FAILED;
+    }
+    if (result.ok) passed++;
+    else failed++;
+    if (structured) {
+      const report = parsedArgs.brief ? briefResult(result) : result;
+      suites.push(directory ? { file, ...report } : report);
+    } else {
+      if (directory) stdout(`File: ${redactEvidenceString(file)}\n`);
+      stdout(formatSummary(result));
+    }
   }
-
-  if (parsedArgs.json || parsedArgs.brief) {
-    // Egress-boundary redaction: the result tree embeds raw receipts
-    // (current_url, output, page_map, assertion details) that can carry
-    // post-login tokens, Bearer headers, basic-auth URLs, etc. Deep-redact with
-    // the canonical key-aware redactor before it reaches stdout / CI logs. The
-    // tree is JSON-serializable (it is about to be stringified), and the
-    // redactor preserves field shape while scrubbing secret values.
-    stdout(`${JSON.stringify(redactEvidenceData(parsedArgs.brief ? briefResult(result) : result), null, 2)}\n`);
-  } else {
-    stdout(formatSummary(result));
+  const total = inputs.length;
+  const summary = { total, passed, failed, skipped: total - passed - failed };
+  if (structured) {
+    const result = directory ? { ok: failed === 0, summary, suites } : suites[0];
+    stdout(JSON.stringify(redactEvidenceData(result), null, 2) + "\n");
+  } else if (directory) {
+    stdout(`Suites: ${passed} passed, ${failed} failed, ${summary.skipped} skipped\n`);
   }
+  return failed ? EXIT.FAILED : EXIT.OK;
+}
 
-  return result.ok ? EXIT.OK : EXIT.FAILED;
+async function discoverSuites(root) {
+  const files = [];
+  async function visit(dir) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) throw new SuiteError("Suite directories cannot contain symbolic links: " + file);
+      if (entry.isDirectory()) await visit(file);
+      else if (entry.name.endsWith(".suite.json")) {
+        if (!entry.isFile()) throw new SuiteError("Expected a regular suite file: " + file);
+        files.push(file);
+      }
+    }
+  }
+  await visit(root);
+  if (!files.length) throw new SuiteError("No *.suite.json files found in the requested directory.");
+  return files.sort();
+}
+
+function validateGate(plan, requireOutcome, projectChecks) {
+  if (requireOutcome && outcomeCount(plan) === 0) {
+    throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation, such as element_text or request.");
+  }
+  for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
+    if (requireOutcome && check.ignore && !check.ignore.startsWith("^")) {
+      throw new SuiteError("Delivery gates require anchored ignore patterns. Scope each exception to a specific known failure.");
+    }
+    if (check.kind === "project_check" && (!projectChecks || !Object.hasOwn(projectChecks, check.name)
+        || typeof projectChecks[check.name] !== "function")) {
+      throw new SuiteError(`Missing project check ${check.name}. Register the trusted module with --checks.`);
+    }
+  }
 }
 
 function resolvePlanProjectPaths(plan, projectRoot) {
@@ -251,7 +292,7 @@ function suiteLoadMessage(error, path) {
       case "json":
         return `Suite file is not valid JSON: ${path} (${error.message})`;
       case "suite":
-        return `Invalid suite: ${error.message}`;
+        return `Invalid suite: ${path} (${error.message})`;
       default:
         return `Could not load suite ${path}: ${error.message}`;
     }

@@ -34,6 +34,9 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     const packed = path.join(stage, "package");
 
     await access(path.join(packed, "bin/browsey"));
+    for (const file of ["github-action/action.yml", "github-action/run.sh", "github-action/report.mjs", "examples/github-actions-verify.yml"]) {
+      await access(path.join(packed, file));
+    }
     await access(path.join(packed, "src/cli/runtime-daemon.mjs"));
     await access(path.join(packed, "src/cli/self-test.mjs"));
     await access(path.join(packed, "src/screenshots/transform.mjs"));
@@ -183,8 +186,10 @@ test("consumer setup is pinned and cannot fall through to the public npm package
     assert.match(content, /npm run --silent browsey -- init/);
     assert.match(content, /npm run --silent browsey -- doctor/);
   }
-  assert.match(contents[2], /npm run --silent browsey -- doctor/);
-  assert.match(contents[2], /npm run --silent browsey -- verify/);
+  assert.match(contents[2], /uses: \.\/node_modules\/browsey\/github-action/);
+  assert.match(contents[2], /cancel-in-progress: true/);
+  assert.doesNotMatch(contents[2], /pull_request_target|ubuntu-latest/);
+  assert.match(contents[2], /upload-failure: 'false'/);
   assert.match(
     contents[1],
     /npm run --silent browsey -- verify <suite>/,

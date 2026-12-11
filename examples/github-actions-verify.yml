@@ -1,21 +1,17 @@
-# Commit the app's lockfile, a reviewed Browsey build with --require-outcome,
-# the npm script below and verify/smoke.suite.json. Use an immutable dependency
-# available to CI. An absolute path on a developer's machine will not work.
-#   npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
-# Adapt the app command, readiness URL and fixture seeding to your project.
+# Commit this file under .github/workflows/ in the consuming app. Its lockfile
+# must pin a Browsey package containing github-action/action.yml.
 name: frontend-verification
 on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
-
-# A push supersedes the previous run for this PR. Other branches stay independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,15 +21,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: ./node_modules/.bin/playwright-core install --with-deps chromium
-      - run: npm run --silent browsey -- doctor
       - run: npm run build
-      - name: Check the disposable test application
-        env:
-          APP_URL: http://127.0.0.1:3000
-        run: |
-          npm run start &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-connrefused --max-time 5 "$APP_URL" >/dev/null
-          npm run --silent browsey -- verify verify/smoke.suite.json --require-outcome --brief
+      # Use the action installed by npm ci. It resolves Browsey's own Chromium,
+      # starts the project script, waits for readiness, verifies and stops it.
+      - uses: ./node_modules/browsey/github-action
+        with:
+          start-script: start:verify
+          app-url: http://127.0.0.1:3000
+          ready-path: /healthz
+          suites: verify
+          # Enable only for disposable data safe for repository readers.
+          upload-failure: 'false'

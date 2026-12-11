@@ -1,0 +1,56 @@
+name: Browsey frontend verification
+description: Start a disposable npm application and verify one suite or directory serially on Ubuntu.
+inputs:
+  suites:
+    description: Suite file or directory relative to the application
+    default: verify
+  start-script:
+    description: Name of the npm script that starts the disposable application
+    default: start
+  app-url:
+    description: IPv4 loopback origin with an explicit port, exported as APP_URL
+    default: http://127.0.0.1:3000
+  ready-path:
+    description: Local endpoint that returns 200 when the application and fixtures are ready
+    default: /healthz
+  working-directory:
+    description: Application directory relative to the checkout
+    default: .
+  upload-failure:
+    description: Retain verification JSON and masked images for one day on failure. Use synthetic data only.
+    default: 'false'
+outputs:
+  report:
+    description: Runner-local path to the portable JSON report for a completed verdict
+    value: ${{ steps.verify.outputs.report }}
+  artifact-url:
+    description: Link to the optional failure evidence
+    value: ${{ steps.upload.outputs.artifact-url }}
+runs:
+  using: composite
+  steps:
+    - name: Install the Chromium revision used by this Browsey package
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        playwright=$(node -p 'require.resolve("playwright-core/package.json")')
+        node "$(dirname "$playwright")/cli.js" install --with-deps --no-shell chromium
+    - name: Check the application
+      id: verify
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        APP_URL: ${{ inputs.app-url }}
+        READY_PATH: ${{ inputs.ready-path }}
+        START_SCRIPT: ${{ inputs.start-script }}
+        SUITES: ${{ inputs.suites }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+    - name: Keep the failure report
+      id: upload
+      if: ${{ !cancelled() && steps.verify.outcome == 'failure' && steps.verify.outputs.bundle != '' && inputs.upload-failure == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: browsey-${{ github.job }}-${{ github.run_attempt }}-${{ steps.verify.outputs.run-key }}
+        path: ${{ steps.verify.outputs.bundle }}
+        if-no-files-found: error
+        retention-days: 1

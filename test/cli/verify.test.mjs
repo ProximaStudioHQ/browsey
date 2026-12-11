@@ -1011,3 +1011,78 @@ test("only the operator can register project checks and predicates receive isola
     assert.equal(JSON.parse(cap.outText()).ok, true);
   });
 });
+
+test("directory verification waits for each cleanup and keeps the single-file receipt under each file", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey-suites-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, "nested"));
+  for (const file of ["nested/b.suite.json", "a.suite.json"]) {
+    await writeFile(path.join(dir, file), JSON.stringify({
+      target: "http://localhost/" + file,
+      steps: [{ expect: { url_contains: "localhost" } }],
+    }));
+  }
+  await writeFile(path.join(dir, "baseline.json"), "{}");
+  const events = [];
+  const cap = createCapture();
+  const code = await runVerifyCli([dir, "--brief"], { ...cap, createClient() {
+    const client = createFakeClient();
+    const start = client.start_session;
+    client.start_session = (input, context) => {
+      events.push(input.url);
+      return start(input, context);
+    };
+    client.stop_session = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      events.push("closed");
+      return { ok: true };
+    };
+    return client;
+  } });
+  assert.equal(code, 0, cap.errText());
+  const result = JSON.parse(cap.outText());
+  assert.deepEqual(events, ["http://localhost/a.suite.json", "closed", "http://localhost/nested/b.suite.json", "closed"]);
+  assert.deepEqual(result.summary, { total: 2, passed: 2, failed: 0, skipped: 0 });
+  assert.deepEqual(result.suites.map(s => s.file), ["a.suite.json", "nested/b.suite.json"]);
+  assert.ok(result.suites.every(s => s.ok && s.cleanup.ok && s.coverage.complete));
+});
+
+test("a directory preflights every gate before creating a client and rejects an empty tree", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey-invalid-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let starts = 0;
+  async function reject(message) {
+    const cap = createCapture();
+    const code = await runVerifyCli([dir, "--require-outcome"], { ...cap, createClient() { starts++; } });
+    assert.equal(code, 2);
+    assert.match(cap.errText(), message);
+    assert.equal(starts, 0);
+  }
+  await reject(/No .*suite.json/);
+  await writeFile(path.join(dir, "a.suite.json"), JSON.stringify({
+    target: "http://localhost", steps: [{ click: "#send", expect: { visible: "Receipt" } }],
+  }));
+  await writeFile(path.join(dir, "b.suite.json"), passingSuite());
+  await reject(/application outcome/);
+  await writeFile(path.join(dir, "b.suite.json"), "{");
+  await reject(/b\.suite\.json/);
+});
+
+test("an unconfirmed stop fails a directory and never starts its next browser", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey-stop-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await Promise.all(["a", "b"].map(key => writeFile(path.join(dir, key + ".suite.json"), passingSuite())));
+  let clients = 0;
+  const cap = createCapture();
+  const code = await runVerifyCli([dir, "--json"], { ...cap, createClient() {
+    clients++;
+    return { ...createFakeClient(), stop_session: async () => ({ ok: false }) };
+  } });
+  assert.equal(code, 1);
+  assert.equal(clients, 1);
+  const report = JSON.parse(cap.outText());
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.summary, { total: 2, passed: 0, failed: 1, skipped: 1 });
+  assert.equal(report.suites[0].cleanup.ok, false);
+  assert.equal(report.suites[1].skipped, "prerequisite_failed");
+});

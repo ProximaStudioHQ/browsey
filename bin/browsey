@@ -33,7 +33,7 @@ usage() {
   cat <<'EOF'
 Usage:
   browsey init [directory] [--json]
-  browsey verify <suite.json> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--provider <name>] [--checks <trusted-module.mjs>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
   browsey session start [url] [--provider <name>] [--input <json|->] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
@@ -57,7 +57,7 @@ Usage:
 
 Commands:
   init      Create or reuse the minimal .browsey project marker.
-  verify    Run a *.suite.json verification suite (exit 0 pass / 1 fail / 2 usage).
+  verify    Run a suite or a directory of *.suite.json files (exit 0 pass / 1 fail / 2 usage).
   inspect   One-shot page inspection: open a URL and report what is on the page.
   session   Start, inspect, list, or stop persistent Browsey sessions.
   page      Read a compact page map from a persistent session.

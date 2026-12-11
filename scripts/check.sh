@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 bash -n "$ROOT/bin/browsey"
+bash -n "$ROOT/github-action/run.sh"
 bash -n "$ROOT/scripts/install-local.sh"
 
 node -e 'const pkg = require(process.argv[1]); if (!pkg.bin || !pkg.bin.browsey) throw new Error("package.json must expose bin.browsey");' "$ROOT/package.json"

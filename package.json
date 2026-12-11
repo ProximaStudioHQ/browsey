@@ -11,6 +11,8 @@
     "bin",
     "src",
     "skills",
+    "github-action",
+    "examples/github-actions-verify.yml",
     "scripts/check.sh",
     "scripts/install-local.sh",
     "scripts/migrate-legacy-runtime.mjs",

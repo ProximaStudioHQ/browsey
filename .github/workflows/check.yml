@@ -46,5 +46,48 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: ./node_modules/.bin/playwright-core install --with-deps chromium
+      - name: Install the candidate in a disposable application
+        run: |
+          mkdir ci-app
+          npm pack --silent --pack-destination ci-app
+          cp test/support/ci-consumer.mjs ci-app/
+          cd ci-app
+          echo '{"name":"ci-app","private":true,"scripts":{"start:verify":"node ci-consumer.mjs start"}}' > package.json
+          npm install --package-lock-only --save-dev ./browsey-*.tgz
+          npm ci
+          mkdir verify
+          cp node_modules/browsey/skills/browsey/examples/order-status/*.suite.json verify/
+          sed -i 's/ORDER_URL/APP_URL/g' verify/*.suite.json
+      - name: Run the consumer's cancellation and approval suites
+        id: healthy
+        uses: ./ci-app/node_modules/browsey/github-action
+        with:
+          working-directory: ci-app
+          start-script: start:verify
+          app-url: http://127.0.0.1:3107
+          ready-path: /
+          suites: verify
+      - name: Require the installed action to detect a rejected write
+        id: rejected
+        continue-on-error: true
+        uses: ./ci-app/node_modules/browsey/github-action
+        env:
+          BROKEN: '1'
+        with:
+          working-directory: ci-app
+          start-script: start:verify
+          app-url: http://127.0.0.1:3107
+          ready-path: /
+          suites: verify/order.suite.json
+          upload-failure: 'true'
+      - name: Confirm the intended failure and teardown
+        working-directory: ci-app
+        env:
+          HEALTHY: ${{ steps.healthy.outputs.report }}
+          REJECTED: ${{ steps.rejected.outputs.report }}
+          REJECTED_OUTCOME: ${{ steps.rejected.outcome }}
+          ARTIFACT_URL: ${{ steps.rejected.outputs.artifact-url }}
+        run: |
+          test -n "$ARTIFACT_URL"
+          node ci-consumer.mjs
       - run: npm run test:browser

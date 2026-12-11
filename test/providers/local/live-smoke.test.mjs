@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import test from "node:test";
@@ -105,6 +105,10 @@ test(
   "local Agent Browser daemon reaps its exact session when the SDK owner disappears",
   { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
   async () => {
+    // Agent Browser's default socket directory varies by host. Read only
+    // the session created by this test, independent of XDG_RUNTIME_DIR.
+    const root = process.platform === "darwin" ? "/private/tmp" : tmpdir();
+    const socketDir = await mkdtemp(path.join(root, "browsey-idle-"));
     const seed = `browseyidlereap${process.pid}${Date.now()}`;
     let next = 0;
     const idFactory = () => `${seed}${++next}`;
@@ -113,6 +117,7 @@ test(
       env: {
         ...process.env,
         AGENT_BROWSER_IDLE_TIMEOUT_MS: "1000",
+        AGENT_BROWSER_SOCKET_DIR: socketDir,
       },
     });
     let sessionId = null;
@@ -126,7 +131,7 @@ test(
       assert.equal(started.ok, true, JSON.stringify(started.error ?? started.label));
       sessionId = started.session_id;
 
-      const pidPath = path.join(homedir(), ".agent-browser", `${sessionName}.pid`);
+      const pidPath = path.join(socketDir, `${sessionName}.pid`);
       daemonPid = Number((await readFile(pidPath, "utf8")).trim());
       assert.equal(processAlive(daemonPid), true, "session daemon is alive after start");
 
@@ -137,9 +142,10 @@ test(
       assert.equal(reaped, true, "idle timeout reaped the exact session daemon");
       await assert.rejects(access(pidPath), /ENOENT/);
     } finally {
-      if (sessionId && daemonPid && processAlive(daemonPid)) {
+      if (sessionId && (!daemonPid || processAlive(daemonPid))) {
         await adapter.stop_session({ session_id: sessionId }, { trace: false });
       }
+      await rm(socketDir, { recursive: true, force: true });
     }
   },
 );
