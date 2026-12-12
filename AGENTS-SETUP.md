@@ -2,43 +2,28 @@
 
 You are an agent setting up **Browsey** (real-browser frontend verification)
 for the project you're currently in. Follow these steps in order. By the end,
-`npm run --silent browsey -- verify` should be a routine part of the frontend
+`./node_modules/.bin/browsey verify` should be a routine part of the frontend
 edit loop, backed by a small suite library checked into this repo.
 
 For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of the local browser installation below. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
 
 ## 1. Install
 
-The checkout includes candidate verification features. The tag below installs the prior release. For the candidate, run `npm ci` and `npm pack` in this checkout and install the resulting archive in the consuming project with `npm install --save-dev /absolute/path/to/<packed-file>.tgz` in place of the first command. Use the installed package’s own `skills/browsey` guide and `verify --help` to confirm capabilities. Do not substitute a similarly named repository.
+If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. Use an authorized immutable source. For npm on macOS or Linux with Node 20.9+, replace `COMMIT_SHA` with the reviewed candidate commit before running this line in the application root.
+
+```sh
+npm install -D github:yusuf-jkhan1/browsey#COMMIT_SHA && ./node_modules/.bin/browsey setup --json
+```
+
+For a reviewed archive use `./vendor/browsey-1.8.0.tgz` in place of the Git spec. In a fresh worktree with a pinned lockfile run `npm ci && ./node_modules/.bin/browsey setup --json`. Never use `npx browsey`. It can fetch an unrelated public package. Do not substitute a global installation.
 
 <!-- x-release-please-start-version -->
-```sh
-npm install --save-dev github:yusuf-jkhan1/browsey#v1.8.0
-npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
-npm run --silent browsey -- init --json
-npx agent-browser install
-npm run --silent browsey -- doctor
-npm run --silent browsey -- self-test
-```
+The [v1.8.0 setup guide](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGENTS-SETUP.md) covers the earlier release. That tag lacks `setup`. Use `--help` to check installed commands since the candidate still shares the version number.
 <!-- x-release-please-end -->
 
-Browsey ships its exact `agent-browser` dependency; do not install a separate
-global copy. `doctor` checks the installation and launches an isolated browser.
-`self-test` then proves the persistent session, page map, typed action,
-screenshot evidence, and cleanup path. Fix either failure before continuing.
+Require exit 0 and `ok: true`. Setup initializes the project marker, checks the local dependencies and browser, and proves a form save, screenshot and cleanup on a loopback fixture. The marker alone proves nothing about readiness. Use `--no-download` to forbid downloading missing Chromium. If setup fails, inspect `phase` and `error`, correct the problem and rerun. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` must work. On minimal Linux systems ask the environment owner for the browser libraries or use hosted verification.
 
-`init` creates only `.browsey/config.json`. It is the committed project marker,
-so a relative verification suite and relative `storage_state` path resolve from
-the same root even when an agent runs Browsey from a nested directory.
-
-After steps 4 and 5, commit `package.json`, `package-lock.json`,
-`.browsey/config.json`, `verify/`, and the project-local agent/skill
-instructions created by this setup. Do not commit `node_modules`, credentials,
-browser profiles, or Browsey runtime artifacts. A new git worktree contains
-only committed files: run `npm ci`, then
-`npm run --silent browsey -- doctor`. Do not substitute `npx browsey`; when the
-local dependency is absent, npm can fetch an unrelated public package with
-that name.
+Keep the project manifest, lockfile, `.browsey/config.json`, suites and any agreed agent instructions together. Keep credentials, browser profiles, evidence and `node_modules` out of commits. Relative suite and storage-state paths resolve from the marker.
 
 ## 2. Learn the app
 
@@ -52,31 +37,20 @@ you start. Ask for a URL when no supported project harness is available.
 
 ## 3. Set up auth, if the app needs it
 
-<!-- x-release-please-start-version -->
-Read [`skills/browsey/references/auth.md`](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/skills/browsey/references/auth.md)
-(also shipped at `node_modules/browsey/skills/browsey/references/auth.md`
-after step 1) for the general principle: figure out the login path for this
-app's auth provider ONCE, then compile it into a reusable artifact — either a
-suite prologue (login-in-suite) or a stored session (capture-and-reseed /
-mint-and-inject). You may need one exchange with the human to get a test
-credential or a dev-instance URL; after that, every future verification run
-reuses what you worked out for free.
-<!-- x-release-please-end -->
-
-Skip this step for apps with no auth.
+Skip this step for apps with no auth. Otherwise follow the [installed authentication guide](skills/browsey/references/auth.md) to choose a test login or a reusable session. Keep credentials outside the suite and use a disposable account.
 
 ## 4. Prove one feature
 
 Before editing the application, identify a flow that matters, a seeded starting state, the expected user-visible result, and a fault that would make a superficial check pass. Use the bundled [authoring procedure](skills/browsey/references/authoring.md). Save the case in `verify/smoke.suite.json`. Include a specific outcome, an independent check where possible, and both channel checks.
 
-In the candidate run `npm run --silent browsey -- verify verify/smoke.suite.json --require-outcome --brief`. Validate the expected failure with a controlled fault, reset test data, then rerun unchanged. For an older release check `verify --help` and use the flags supported by that version. Require evidence of monitoring and cleanup before claiming success. If coverage is unavailable, record the gap.
+Run `./node_modules/.bin/browsey verify verify/smoke.suite.json --require-outcome --brief`. Validate the expected failure with a controlled fault, reset test data, then rerun unchanged. For an older release check `verify --help` and use the flags supported by that version. Require evidence of monitoring and cleanup before claiming success. If coverage is unavailable, record the gap.
 
 ## 5. Bake it into the loop
 
-- Add a short line to this project's `CLAUDE.md`/`AGENTS.md`: after changing
-  frontend code, run `npm run --silent browsey -- verify <suite> --require-outcome --brief` or inspect the hosted check on the current revision before
+- Follow the project’s conventions for agent instructions. With permission, add a short line to this project's `CLAUDE.md`/`AGENTS.md`: after changing
+  frontend code, run `./node_modules/.bin/browsey verify <suite> --require-outcome --brief` or inspect the hosted check on the current revision before
   claiming the work done.
-- Install the shipped `browsey` skill as a project-local skill. For Claude Code:
+- Read the shipped `node_modules/browsey/skills/browsey/SKILL.md`. If the project maintains local skills, check for an existing copy before adding one. For Claude Code in a new skill directory use the following commands.
 
   ```sh
   mkdir -p .claude/skills/browsey
@@ -91,7 +65,7 @@ In the candidate run `npm run --silent browsey -- verify verify/smoke.suite.json
   gets a new suite, a reported bug gets a suite that reproduces it and then
   stays on as a regression guard.
 
-## 6. Run on GitHub-hosted Ubuntu
+## 6. Optional GitHub-hosted Ubuntu checks
 
 Follow [the CI setup](skills/browsey/references/github-actions.md) and copy [the candidate workflow](examples/github-actions-verify.yml) into the app. Adapt the startup script, readiness URL, suite count and fixture lifecycle. Keep test data disposable. Keep credentials out of jobs running untrusted changes. Require the current revision's passing check before claiming success.
 

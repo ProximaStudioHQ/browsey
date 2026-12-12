@@ -28,6 +28,14 @@ export async function runSelfTestCli(argv = [], deps = {}) {
     return EXIT.USAGE;
   }
 
+  const result = await runSelfTest(deps);
+  if (json) stdout(`${JSON.stringify(result, null, 2)}\n`);
+  else stdout(formatResult(result));
+  return result.ok ? EXIT.OK : EXIT.FAILED;
+}
+
+// Setup consumes the same proof and cleanup result as a standalone self-test.
+export async function runSelfTest(deps = {}) {
   const operations = {
     createFixture: deps.createFixture ?? createFixture,
     ensureRuntime: deps.ensureRuntime ?? ensureRuntime,
@@ -142,7 +150,7 @@ export async function runSelfTestCli(argv = [], deps = {}) {
   }
 
   const ok = failure === null && cleanup?.ok === true && fixtureCleanup.ok === true;
-  const result = {
+  return {
     ok,
     version: operations.version(),
     session_id: sessionId,
@@ -155,9 +163,6 @@ export async function runSelfTestCli(argv = [], deps = {}) {
         ? { label: fixtureCleanup.label, message: fixtureCleanup.message }
         : null),
   };
-  if (json) stdout(`${JSON.stringify(result, null, 2)}\n`);
-  else stdout(formatResult(result));
-  return ok ? EXIT.OK : EXIT.FAILED;
 }
 
 async function call(route, sessionId, operation, body, operations, signal) {

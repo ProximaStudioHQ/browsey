@@ -33,6 +33,29 @@ jobs:
       - run: npm ci
       - run: npm run check
 
+  # Hosted runners already have Chrome. Use a disposable Debian image to
+  # prove the download path on demand without changing the runner's browsers.
+  first-install:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the package and only the OS libraries for Chromium
+        run: |
+          mkdir first-app
+          npm pack --ignore-scripts --silent --pack-destination first-app
+          cd first-app
+          echo '{"name":"first-app","private":true,"scripts":{"browsey":"exit 42"}}' > package.json
+          npm install --save-dev --ignore-scripts ./browsey-*.tgz
+          node node_modules/playwright-core/cli.js install-deps chromium
+      - name: Exercise missing browser, automatic download and reuse
+        working-directory: first-app
+        run: node ../test/ci/first-install.mjs
+
   # Playwright 1.59.1 ships a dependency map for Noble. Test an OS upgrade
   # with the browser binary before changing this image.
   frontend-verification:

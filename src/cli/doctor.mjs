@@ -12,6 +12,15 @@ const DIAGNOSTIC_LIMIT = 2000;
 export async function runDoctorCli(deps = {}) {
   const stdout = deps.stdout ?? ((value) => process.stdout.write(value));
   const stderr = deps.stderr ?? ((value) => process.stderr.write(value));
+  const result = await checkLocalRuntime({ ...deps, stdout });
+  if (!result.ok) stderr(`${result.message}\n`);
+  return result.ok ? 0 : 1;
+}
+
+// Diagnostic only. Setup uses the same native launch probe and may repair
+// exactly one condition, a missing browser under automatic discovery.
+export async function checkLocalRuntime(deps = {}) {
+  const stdout = deps.stdout ?? (() => {});
   const run = deps.run ?? runExecutable;
   const resolveEnvironment = deps.resolveEnvironment ?? resolveLocalBrowserEnvironment;
   const platform = deps.platform ?? process.platform;
@@ -28,20 +37,16 @@ export async function runDoctorCli(deps = {}) {
     timeout_ms: 5000,
   });
   if (version.exit_code !== 0) {
-    stderr("agent-browser: NOT FOUND or not runnable on PATH\n");
-    stderr("Reinstall Browsey dependencies with: npm install\n");
-    return 1;
+    return failure("dependency", "agent-browser: NOT FOUND or not runnable on PATH\nReinstall Browsey dependencies with: npm install");
   }
   const versionLine = firstLine(version.stdout || version.stderr);
   stdout(`agent-browser: ${versionLine}\n`);
   const actualAgentBrowserVersion = extractVersion(versionLine);
   if (actualAgentBrowserVersion !== expectedAgentBrowserVersion) {
-    stderr(
+    return failure("dependency",
       `agent-browser: version mismatch (found ${actualAgentBrowserVersion ?? "unknown"}; ` +
-      `expected ${expectedAgentBrowserVersion})\n`,
+      `expected ${expectedAgentBrowserVersion})\nReinstall Browsey dependencies with: npm install`,
     );
-    stderr("Reinstall Browsey dependencies with: npm install\n");
-    return 1;
   }
 
   // Starting Chromium alone misses native modules imported by the daemon.
@@ -53,15 +58,14 @@ export async function runDoctorCli(deps = {}) {
   try {
     await probe();
   } catch {
-    stderr("runtime:       FAILED loading sharp or playwright-core on " + platform + "-" + arch + ".\n");
-    stderr("Reinstall Browsey dependencies on this platform with optional dependencies included.\n");
-    return 1;
+    return failure("dependency",
+      `runtime:       FAILED loading sharp or playwright-core on ${platform}-${arch}.\n` +
+      "Reinstall Browsey dependencies on this platform with optional dependencies included.",
+    );
   }
   const runtime = await resolveEnvironment({ env: process.env });
   if (runtime.error) {
-    stderr(`browser:       FAILED (${runtime.error})\n`);
-    stderr(`${browserInstallHint(platform, arch)}\n`);
-    return 1;
+    return failure("configuration", `browser:       FAILED (${runtime.error})\nCorrect or unset AGENT_BROWSER_EXECUTABLE_PATH.`);
   }
 
   const session = `browsey-doctor-${process.pid}`;
@@ -76,23 +80,38 @@ export async function runDoctorCli(deps = {}) {
 
   // Always try to remove the isolated probe session, including after a partial
   // launch. Cleanup output must not replace the launch diagnosis.
-  await run("agent-browser", ["close"], { env, timeout_ms: 5000 });
+  const closed = await run("agent-browser", ["close"], { env, timeout_ms: 5000 });
 
   if (opened.exit_code !== 0 || opened.killed) {
-    stderr("browser:       FAILED to launch\n");
     const detail = diagnostic(opened.stderr || opened.stdout);
-    if (detail) stderr(`browser error: ${detail}\n`);
-    stderr(`${browserInstallHint(platform, arch)}\n`);
-    return 1;
+    // agent-browser 0.25.4 reports discovery failure with this specific
+    // message. A timeout, a broken binary or missing OS libraries must
+    // never trigger a second browser installation.
+    const missing = runtime.source === "agent-browser" && !opened.killed &&
+      /\bChrome not found\. Checked:/i.test(detail);
+    const hint = missing ? browserInstallHint(platform, arch)
+      : platform === "linux" && /shared libraries|cannot open shared object/i.test(detail)
+        ? "Install the Chromium system libraries with your system administrator or use hosted verification."
+        : "Check the launch error and the configured browser executable.";
+    return failure(missing ? "browser_missing" : "launch",
+      `browser:       FAILED to launch\n${detail ? `browser error: ${detail}\n` : ""}${hint}`,
+    );
+  }
+  if (closed.exit_code !== 0 || closed.killed) {
+    return failure("cleanup", `Could not confirm cleanup of browser probe ${session}.`);
   }
 
-  const source = runtime.source === "playwright"
-    ? `Playwright Chromium (${runtime.executable_path})`
-    : runtime.source === "environment"
-      ? `AGENT_BROWSER_EXECUTABLE_PATH (${runtime.executable_path})`
-      : "agent-browser managed/system Chromium";
+  const source = {
+    shared: `shared Chromium (${runtime.executable_path})`,
+    playwright: `Playwright Chromium (${runtime.executable_path})`,
+    environment: `AGENT_BROWSER_EXECUTABLE_PATH (${runtime.executable_path})`,
+  }[runtime.source] ?? "agent-browser managed/system Chromium";
   stdout(`browser:       ok - ${source}\n`);
-  return 0;
+  return { ok: true, source: runtime.source };
+}
+
+function failure(code, message) {
+  return { ok: false, code, message: diagnostic(message) };
 }
 
 function runExecutable(command, args, options = {}) {
@@ -115,9 +134,9 @@ function runExecutable(command, args, options = {}) {
 
 function browserInstallHint(platform, arch) {
   if (platform === "linux" && arch === "arm64") {
-    return "Install an ARM64 browser with `npx playwright-core install chromium`; Browsey will auto-detect it. You may also set AGENT_BROWSER_EXECUTABLE_PATH explicitly.";
+    return "Run Browsey setup to install Chromium, or use the local playwright-core install chromium command on ARM64.";
   }
-  return "Install a browser with `npx agent-browser install`, or set AGENT_BROWSER_EXECUTABLE_PATH to a runnable Chromium/Chrome binary.";
+  return "Run Browsey setup to install Chromium or set AGENT_BROWSER_EXECUTABLE_PATH to a runnable Chromium/Chrome binary.";
 }
 
 function diagnostic(value) {

@@ -39,6 +39,8 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     }
     await access(path.join(packed, "src/cli/runtime-daemon.mjs"));
     await access(path.join(packed, "src/cli/self-test.mjs"));
+    await access(path.join(packed, "src/cli/setup.mjs"));
+    await access(path.join(packed, "AGENTS-SETUP.md"));
     await access(path.join(packed, "src/screenshots/transform.mjs"));
     await access(path.join(packed, "scripts/install-local.sh"));
     await access(path.join(packed, "scripts/migrate-legacy-runtime.mjs"));
@@ -64,6 +66,13 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
       ["install", archive, "--ignore-scripts", "--no-audit", "--no-fund"],
       { cwd: consumer },
     );
+    const setup = await execFileAsync(
+      path.join(consumer, "node_modules", ".bin", "browsey"),
+      ["setup", "--help"],
+      { cwd: consumer },
+    );
+    assert.match(setup.stdout, /setup \[--no-download\] \[--json\]/);
+    await assert.rejects(access(path.join(consumer, ".browsey")));
     const imported = await execFileAsync(
       process.execPath,
       [
@@ -179,12 +188,9 @@ test("consumer setup is pinned and cannot fall through to the public npm package
     ].map((match) => match[1]);
     assert.ok(pinnedTags.length > 0);
     assert.deepEqual([...new Set(pinnedTags)], [releaseTag]);
-    assert.match(
-      content,
-      /npm pkg set scripts\.browsey=['"]\.\/node_modules\/browsey\/bin\/browsey['"]/,
-    );
-    assert.match(content, /npm run --silent browsey -- init/);
-    assert.match(content, /npm run --silent browsey -- doctor/);
+    assert.match(content, /npm install -D github:yusuf-jkhan1\/browsey#COMMIT_SHA && \.\/node_modules\/\.bin\/browsey setup/);
+    assert.match(content, /npm ci && \.\/node_modules\/\.bin\/browsey setup/);
+    assert.doesNotMatch(content, /npm pkg set scripts\.browsey|npm run --silent browsey --/);
   }
   assert.match(contents[2], /uses: \.\/node_modules\/browsey\/github-action/);
   assert.match(contents[2], /cancel-in-progress: true/);
@@ -192,10 +198,10 @@ test("consumer setup is pinned and cannot fall through to the public npm package
   assert.match(contents[2], /upload-failure: 'false'/);
   assert.match(
     contents[1],
-    /npm run --silent browsey -- verify <suite>/,
+    /\.\/node_modules\/\.bin\/browsey verify <suite>/,
   );
   for (const content of contents.slice(3)) {
     assert.match(content, /Never use `npx browsey`/);
-    assert.match(content, /npm run --silent browsey -- session start/);
+    assert.match(content, /\.\/node_modules\/\.bin\/browsey session start/);
   }
 });

@@ -16,6 +16,7 @@
     "scripts/check.sh",
     "scripts/install-local.sh",
     "scripts/migrate-legacy-runtime.mjs",
+    "AGENTS-SETUP.md",
     "README.md"
   ],
   "engines": {

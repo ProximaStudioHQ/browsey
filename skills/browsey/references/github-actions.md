@@ -10,8 +10,7 @@ Use a reviewed Browsey build that includes `github-action/action.yml`. The older
 shasum -a 256 ./vendor/browsey-1.8.0.tgz
 npm install --save-dev ./vendor/browsey-1.8.0.tgz
 test -f node_modules/browsey/github-action/action.yml
-npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
-npm run --silent browsey -- init --json
+./node_modules/.bin/browsey init --json
 mkdir -p .github/workflows
 cp node_modules/browsey/examples/github-actions-verify.yml .github/workflows/frontend-verification.yml
 ```

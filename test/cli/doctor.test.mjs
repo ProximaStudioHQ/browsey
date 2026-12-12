@@ -25,7 +25,7 @@ test("doctor fails with the browser launch stderr when agent-browser cannot laun
     if (args[0] === "open") {
       return {
         stdout: "",
-        stderr: "Auto-launch failed: Chrome not found. Checked browser cache.",
+        stderr: "Auto-launch failed: Chrome not found. Checked: browser cache.",
         exit_code: 1,
         killed: false,
       };

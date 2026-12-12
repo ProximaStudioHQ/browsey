@@ -13,13 +13,13 @@ Check whether the project runs [verification on GitHub Actions](references/githu
 
 For a local run, pass the suite directory to `verify` to run one browser session at a time. Supply `--expected-suites N` when the project tracks a required count. Use `--no-ignores` to reject channel exceptions. Use `--target-origin http://127.0.0.1:3000` to bind the initial URL of every suite to your test app. These checks happen before any browser action.
 
-Use the project's pinned `npm run --silent browsey --` script. In a shared installation without a project pin use `browsey` instead. Inside the Browsey source tree use `./bin/browsey`. Never use `npx browsey`. Keep one installation and the same `BROWSEY_HOME` throughout a session.
+Use the project’s pinned `./node_modules/.bin/browsey` binary from the app root. In a shared installation without a project pin use `browsey` instead. Inside the Browsey source tree use `./bin/browsey`. Never use `npx browsey`. Keep one installation and the same `BROWSEY_HOME` throughout a session.
 
 ```sh
-npm run --silent browsey -- verify verify/checkout.suite.json --require-outcome --brief
+./node_modules/.bin/browsey verify verify/checkout.suite.json --require-outcome --brief
 ```
 
-Use a suite the project actually owns. For a fresh local installation run `doctor` and `self-test` first. `init --json` creates a project marker so relative suite and storage-state paths resolve from the same root. The app must be running at the target URL. Use its existing development or test harness. Check `verify --help` before assuming an older release has the candidate flags.
+Use a suite the project actually owns. For a fresh local candidate run `./node_modules/.bin/browsey setup --json` first. It initializes the marker, reuses a working browser or downloads missing Chromium, and checks a disposable form and cleanup. Use `--no-download` to prohibit the download. Require exit 0 and `ok: true` before testing the app. The app must be running at the target URL. Use its existing development or test harness. Check `verify --help` before assuming an older release has the candidate flags.
 
 ## Turn a change into evidence
 
@@ -45,10 +45,10 @@ Read the [authoring procedure](references/authoring.md) when creating or reviewi
 ## Inspect a live page
 
 ```sh
-npm run --silent browsey -- session start --input '{"url":"http://localhost:3000","viewport":{"width":1280,"height":720}}' --json
-npm run --silent browsey -- page <session-id> --json
-npm run --silent browsey -- screenshot <session-id> --json
-npm run --silent browsey -- session stop <session-id> --json
+./node_modules/.bin/browsey session start --input '{"url":"http://localhost:3000","viewport":{"width":1280,"height":720}}' --json
+./node_modules/.bin/browsey page <session-id> --json
+./node_modules/.bin/browsey screenshot <session-id> --json
+./node_modules/.bin/browsey session stop <session-id> --json
 ```
 
 A typed click takes `{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}` via `action <session-id> --input - --json` on stdin. The `visible` and `gone` postconditions take a target **string**. For low-level commands, put `--json` before the separator in `command <session-id> --json -- press Tab`.

@@ -25,7 +25,7 @@ For projects that track suite revisions, `--brief` and `--json` include `suite_s
 - A typed action runs once. Its `timeout_ms` bounds target resolution, dispatch and postcondition. Use `within_ms` for delayed step expectations. This repeats reads, never the click. Assertions that already hold, including counts of zero, finish immediately. Pair absence with the positive completion signal that gives it meaning. Avoid fixed sleeps.
 - Tie each critical write to unique synthetic test data. A background request can match the same route during an action. Prefer a record-specific path, exact method and expected response field. If multiple callers share the route, confirm the unique state through an independent fresh read. Timing alone cannot establish which caller caused a request.
 - A response-field check proves what the browser received. A reload proves what a fresh page showed. For a database claim add the project's own backend check. Keep trusted host checks reviewed and separate from suite JSON.
-- Run `npm run --silent browsey -- verify verify/approval.suite.json --require-outcome --brief` in CI. Confirm the intended failure with the fault enabled and a clean run after restoring data. A usage error, failed launch or unrelated exception is a failed experiment. Do not count it as a successful negative control.
+- Run `./node_modules/.bin/browsey verify verify/approval.suite.json --require-outcome --brief` in CI. Confirm the intended failure with the fault enabled and a clean run after restoring data. A usage error, failed launch or unrelated exception is a failed experiment. Do not count it as a successful negative control.
 
 ## Decide whether the project can rely on the suite
 

@@ -10,6 +10,32 @@ A project records the expected behavior in a JSON suite. Browsey performs each a
 | Guard a feature after a code change | `verify` | The declared checks pass, monitoring covers the run and cleanup succeeds |
 | Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
 
+## Set up a local project
+
+Use macOS or Linux, Node.js 20.9+ and npm. In the application root, install the reviewed candidate and run setup in one paste. This preview needs repository access. Replace `COMMIT_SHA` with the full approved commit ID.
+
+```sh
+npm install -D github:yusuf-jkhan1/browsey#COMMIT_SHA && ./node_modules/.bin/browsey setup
+```
+
+Already have the dependency in your lockfile? Run `npm ci && ./node_modules/.bin/browsey setup`. If you received a reviewed archive instead, use `npm install -D ./vendor/browsey-1.8.0.tgz && ./node_modules/.bin/browsey setup`. Keep private archives in authorized projects.
+
+Setup creates or reuses `.browsey/config.json`. It launches an existing browser first and downloads pinned Chromium only if automatic discovery reports Chrome missing. It fills and saves a form on a disposable local page, checks the result, captures a screenshot and confirms cleanup. **Ready** means the tool works. Your app still needs its own test.
+
+Give your agent this prompt after setup.
+
+```text
+Follow node_modules/browsey/AGENTS-SETUP.md from step 2. Pick one important flow in this app. Write a repeatable suite and demonstrate that it passes on working behavior and fails for the right reason on a controlled fault. Restore test data and report the evidence.
+```
+
+- `setup --json` returns a readiness receipt. `setup --no-download` allows only existing browsers. `doctor` remains a read-only launch diagnostic. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` takes precedence. Minimal Linux images need the Chromium system libraries. Setup never runs sudo.
+- Keep the lockfile, manifest, marker and suites together. No global installation or npm script is required. Never use `npx browsey`. It can fetch an unrelated package when the local dependency is absent.
+- Prefer to keep browsers off the developer machine? Use [GitHub Actions](skills/browsey/references/github-actions.md) below and skip local setup.
+
+<!-- x-release-please-start-version -->
+The [v1.8.0 release](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGENTS-SETUP.md) predates setup and the candidate verification features. The preview still shares its version number. Use the commit or archive digest to identify the build.
+<!-- x-release-please-end -->
+
 ## Verify pull requests on GitHub Actions
 
 The candidate includes a [workflow template](examples/github-actions-verify.yml) and a [setup guide](skills/browsey/references/github-actions.md) for GitHub-hosted Ubuntu. A developer can push a change without installing or running Chromium locally. The job starts the project's disposable app, waits for readiness, runs the suites serially and stops the app. A newer commit cancels stale work for that pull request.
@@ -60,73 +86,9 @@ Use `--brief --require-outcome` for agent loops and `--json` for full receipts. 
 
 Local Chromium is the default. Steel is a hosted browser for reachable sites. The automated verification lane exercises local Chromium. Steel's attachment contract has test doubles, and requires a separate live check with credentials. The library also ships a Firecrawl adapter for non-sessionful workflows.
 
-**Installation scope.** The instructions below pin the released version. To try these candidate features in another project, run `npm pack` here, install that local tarball as a dev dependency and follow [the setup guide](AGENTS-SETUP.md). Source and release share the package version until release preparation.
-
-## Give this to your agent
-
-For **hosted verification**, give the agent the [candidate setup guide](skills/browsey/references/github-actions.md). Ask it to pin the reviewed package, define a disposable app fixture and demonstrate that the same suite catches a broken response on GitHub Actions. The released tag below predates the action.
-
-For **local installation of the released CLI**, use this prompt in your project.
-
-<!-- x-release-please-start-version -->
-```text
-Set up Browsey for this project. Read and follow this guide completely: https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGENTS-SETUP.md
-```
-<!-- x-release-please-end -->
-
-## Install
-
-Browsey currently supports macOS and Linux with Node.js 20.9 or newer. Its
-browser-control CLI is installed as a package dependency; no global
-`agent-browser` install is required.
-
-<!-- x-release-please-start-version -->
-```sh
-npm install --save-dev github:yusuf-jkhan1/browsey#v1.8.0
-npm pkg set scripts.browsey='./node_modules/browsey/bin/browsey'
-npm run --silent browsey -- init
-npx agent-browser install
-npm run --silent browsey -- doctor
-```
-<!-- x-release-please-end -->
-
-Release tags are immutable. For a later build, replace it with another release tag
-or an exact commit SHA; do not install a floating branch in an agent runtime.
-
-Commit the resulting `package.json`, `package-lock.json`, and
-`.browsey/config.json` together with the project's `verify/` suites and
-relevant agent instructions. Do not commit `node_modules`, credentials,
-browser profiles, or Browsey runtime artifacts. A fresh git worktree receives
-only committed files, so run `npm ci` in that worktree and then
-`npm run --silent browsey -- doctor`. The local npm script names the installed
-package exactly and fails when Browsey is absent; `npx browsey` can instead
-download an unrelated public package with the same name.
-
-The local provider needs a Chromium/Chrome runtime. The usual install is:
-
-```sh
-npx agent-browser install
-```
-
-On Linux ARM64, where Chrome for Testing may not be available through that
-installer, use Playwright Chromium:
-
-```sh
-npx playwright-core install chromium
-```
-
-Browsey auto-detects the installed Playwright Chromium. An explicit
-`AGENT_BROWSER_EXECUTABLE_PATH=/path/to/chromium` takes precedence.
-
-For a shared local agent environment, clone the repository and run
-`npm run install-local`. That installs the `browsey` command, its exact
-dependencies, and the Browsey skill into the available Claude/Codex catalogs.
-
 ## Usage
 
-The examples below use the project-local dependency installed above. If you
-used `npm run install-local` for a shared agent environment, the shorter bare
-`browsey` command is also available.
+The examples use the installed project binary. In the Browsey source checkout substitute `./bin/browsey`. For a shared agent environment, `npm run install-local` from the checkout installs the CLI and skill outside the application.
 
 `browsey init` creates only `.browsey/config.json`, the committed marker for
 the checkout. After that, relative verification suite and storage-state paths
@@ -134,21 +96,21 @@ resolve from that root even when the agent runs Browsey from a nested
 directory. Re-running init is safe; Browsey refuses to overwrite malformed or
 unsupported config.
 
-First prove the complete local path:
+To diagnose the local installation independently, run the two checks separately.
 
 ```sh
-npm run --silent browsey -- doctor
-npm run --silent browsey -- self-test
+./node_modules/.bin/browsey doctor
+./node_modules/.bin/browsey self-test
 ```
 
 Then use a persistent browser session:
 
 ```sh
-npm run --silent browsey -- session start https://example.com --json
-npm run --silent browsey -- page <session-id> --json
-npm run --silent browsey -- screenshot <session-id> --json
-npm run --silent browsey -- session status <session-id> --json
-npm run --silent browsey -- session stop <session-id> --json
+./node_modules/.bin/browsey session start https://example.com --json
+./node_modules/.bin/browsey page <session-id> --json
+./node_modules/.bin/browsey screenshot <session-id> --json
+./node_modules/.bin/browsey session status <session-id> --json
+./node_modules/.bin/browsey session stop <session-id> --json
 ```
 
 An authenticated session can reuse a Browsey-owned named profile or seed a
@@ -157,10 +119,10 @@ stdin so its reference does not appear in the process list:
 
 ```sh
 printf '%s' '{"url":"https://example.com/account","profile_key":"account"}' \
-  | npm run --silent browsey -- session start --input - --json
+  | ./node_modules/.bin/browsey session start --input - --json
 
 printf '%s' '{"url":"https://example.com/account","storage_state":"./private/auth.storage.json"}' \
-  | npm run --silent browsey -- session start --input - --json
+  | ./node_modules/.bin/browsey session start --input - --json
 ```
 
 Use one mechanism per session. `profile_key` refers to state managed under
@@ -170,7 +132,7 @@ not place its contents in the command or receipt.
 For a known long-running workflow, opt that session into longer bounded leases:
 
 ```sh
-npm run --silent browsey -- session start https://example.com \
+./node_modules/.bin/browsey session start https://example.com \
   --idle-lease-ms 900000 \
   --hard-lease-ms 3600000 \
   --json
@@ -180,9 +142,9 @@ Screenshots can be kept small for vision models without changing the browser
 viewport or responsive layout:
 
 ```sh
-npm run --silent browsey -- screenshot <session-id> --detail low --format jpeg --quality 60 --json
-npm run --silent browsey -- screenshot <session-id> --target "main" --detail standard --json
-npm run --silent browsey -- screenshot <session-id> --full-page --annotate --detail low --json
+./node_modules/.bin/browsey screenshot <session-id> --detail low --format jpeg --quality 60 --json
+./node_modules/.bin/browsey screenshot <session-id> --target "main" --detail standard --json
+./node_modules/.bin/browsey screenshot <session-id> --full-page --annotate --detail low --json
 ```
 
 `low`, `standard`, and `high` are post-capture pixel budgets. The receipt
@@ -195,23 +157,23 @@ values do not appear in the process list:
 
 ```sh
 printf '%s' '{"action":{"type":"fill","target":{"role":"textbox","name":"Email"},"value":"person@example.com"}}' \
-  | npm run --silent browsey -- action <session-id> --input - --json
+  | ./node_modules/.bin/browsey action <session-id> --input - --json
 ```
 
 A click must say how Browsey should prove the effect:
 
 ```sh
 printf '%s' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
-  | npm run --silent browsey -- action <session-id> --input - --json
+  | ./node_modules/.bin/browsey action <session-id> --input - --json
 ```
 
 Other entry points:
 
 ```sh
-npm run --silent browsey -- verify path/to/x.suite.json  # repeatable frontend verification
-npm run --silent browsey -- inspect https://example.com  # one-shot page inspection
-npm run --silent browsey -- serve                        # authenticated HTTP API
-npm run --silent browsey -- --help
+./node_modules/.bin/browsey verify path/to/x.suite.json  # repeatable frontend verification
+./node_modules/.bin/browsey inspect https://example.com  # one-shot page inspection
+./node_modules/.bin/browsey serve                        # authenticated HTTP API
+./node_modules/.bin/browsey --help
 ```
 
 `verify` exit codes: **0** pass · **1** a step/assertion failed · **2** usage,
@@ -241,28 +203,28 @@ Browsey-side model calls, and returns a proved Acquisition Receipt.
 
 ```sh
 # Start an empty journal.
-npm run --silent browsey -- capture start --json
+./node_modules/.bin/browsey capture start --json
 
 # Join one complete browser session to it.
-npm run --silent browsey -- session start --capture <capture-id> --json
-npm run --silent browsey -- action <session-id> --capture <capture-id> --input - --json
-npm run --silent browsey -- page <session-id> --capture <capture-id> --json
-npm run --silent browsey -- session stop <session-id> --capture <capture-id> --json
+./node_modules/.bin/browsey session start --capture <capture-id> --json
+./node_modules/.bin/browsey action <session-id> --capture <capture-id> --input - --json
+./node_modules/.bin/browsey page <session-id> --capture <capture-id> --json
+./node_modules/.bin/browsey session stop <session-id> --capture <capture-id> --json
 
 # Finalize and compile it using an explicit extraction/output declaration.
-npm run --silent browsey -- capture finish <capture-id> --json
-npm run --silent browsey -- recipe promote <capture-id> --input promotion.json
+./node_modules/.bin/browsey capture finish <capture-id> --json
+./node_modules/.bin/browsey recipe promote <capture-id> --input promotion.json
 
 # Optional: turn selected safe URL values into named typed inputs.
-npm run --silent browsey -- recipe inspect <recipe-id> --version 1 --eligible-inputs
-npm run --silent browsey -- recipe derive <recipe-id> 1 --input derive.json
-npm run --silent browsey -- recipe tool <recipe-id> --version 2
+./node_modules/.bin/browsey recipe inspect <recipe-id> --version 1 --eligible-inputs
+./node_modules/.bin/browsey recipe derive <recipe-id> 1 --input derive.json
+./node_modules/.bin/browsey recipe tool <recipe-id> --version 2
 
 # A candidate must prove itself before it can become active. V3 specifically
 # requires an alternate parameter input.
-npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
-npm run --silent browsey -- recipe activate <recipe-id> <version> --input activation.json
-npm run --silent browsey -- recipe replay <recipe-id> --provider local
+./node_modules/.bin/browsey recipe validate <recipe-id> <version> --provider local
+./node_modules/.bin/browsey recipe activate <recipe-id> <version> --input activation.json
+./node_modules/.bin/browsey recipe replay <recipe-id> --provider local
 ```
 
 Recipe v1 is intentionally narrow: literal navigation, exact semantic link
@@ -326,7 +288,7 @@ stdin so the profile reference does not enter the process list:
 
 ```sh
 printf '%s' '{"url":"https://golf.example/search","profile_writeback":false,"network_policy":{"mode":"protocol_read_only_v1","allowed_hosts":["golf.example"],"allow_private_networks":false}}' \
-  | npm run --silent browsey -- session start --input - --capture <capture-id> --json
+  | ./node_modules/.bin/browsey session start --input - --capture <capture-id> --json
 ```
 
 Promotion remains explicit: its v4 declaration maps every captured control
@@ -408,8 +370,8 @@ in a durable ledger under `~/.browsey/batches/`.
 ```
 
 ```sh
-npm run --silent browsey -- batch run <session-id> --input batch-plan.json --json
-npm run --silent browsey -- batch status <ledger-id> --json
+./node_modules/.bin/browsey batch run <session-id> --input batch-plan.json --json
+./node_modules/.bin/browsey batch status <ledger-id> --json
 ```
 
 Repeating the same `batch_id` and `run_key` with the same plan skips confirmed
@@ -432,16 +394,16 @@ fixed-helper path has equivalent proof.
 ### Remote provider (Steel)
 
 ```sh
-STEEL_API_KEY=... npm run --silent browsey -- verify path/to/x.suite.json --provider steel
+STEEL_API_KEY=... ./node_modules/.bin/browsey verify path/to/x.suite.json --provider steel
 ```
 
 The same direct session loop works remotely:
 
 ```sh
-STEEL_API_KEY=... npm run --silent browsey -- session start https://example.com --provider steel --json
-npm run --silent browsey -- page <session-id> --json
-npm run --silent browsey -- screenshot <session-id> --json
-npm run --silent browsey -- session stop <session-id> --json
+STEEL_API_KEY=... ./node_modules/.bin/browsey session start https://example.com --provider steel --json
+./node_modules/.bin/browsey page <session-id> --json
+./node_modules/.bin/browsey screenshot <session-id> --json
+./node_modules/.bin/browsey session stop <session-id> --json
 ```
 
 Optional: `STEEL_USE_PROXY=1`, `STEEL_SOLVE_CAPTCHA=1`. Steel is a **remote**
@@ -501,13 +463,13 @@ Dense pages can be read progressively instead of placing the whole map in an
 agent's context. First request a compact semantic structure:
 
 ```bash
-npm run --silent browsey -- page <session-id> --input '{"detail":"structure"}' --json
+./node_modules/.bin/browsey page <session-id> --input '{"detail":"structure"}' --json
 ```
 
 Then drill into one returned container by role, accessible name, and occurrence:
 
 ```bash
-npm run --silent browsey -- page <session-id> --input '{
+./node_modules/.bin/browsey page <session-id> --input '{
   "within": {
     "role": "region",
     "name": "Available tee times",

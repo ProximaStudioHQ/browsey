@@ -14,7 +14,7 @@ product boundary for the framing: Browsey is the reusable core, not any one
 consumer's shape.
 
 Commands below use the pinned project-local installation:
-`npm run --silent browsey -- <args>`. A shared agent installation may
+`./node_modules/.bin/browsey <args>`. A shared agent installation may
 substitute the shorter `browsey <args>` command. Never use `npx browsey`.
 
 ## The primitive rail
@@ -42,15 +42,15 @@ The default local path is sessionful and starts its private runtime
 automatically; do not start a separate service or call Agent Browser directly:
 
 ```sh
-npm run --silent browsey -- session start https://example.com --json
-npm run --silent browsey -- page <session-id> --json
-npm run --silent browsey -- action <session-id> --input - --json
-npm run --silent browsey -- command <session-id> --json -- get title
-npm run --silent browsey -- screenshot <session-id> --json
-npm run --silent browsey -- batch run <session-id> --input plan.json --json
-npm run --silent browsey -- batch status <ledger-id> --json
-npm run --silent browsey -- session status <session-id> --json
-npm run --silent browsey -- session stop <session-id> --json
+./node_modules/.bin/browsey session start https://example.com --json
+./node_modules/.bin/browsey page <session-id> --json
+./node_modules/.bin/browsey action <session-id> --input - --json
+./node_modules/.bin/browsey command <session-id> --json -- get title
+./node_modules/.bin/browsey screenshot <session-id> --json
+./node_modules/.bin/browsey batch run <session-id> --input plan.json --json
+./node_modules/.bin/browsey batch status <ledger-id> --json
+./node_modules/.bin/browsey session status <session-id> --json
+./node_modules/.bin/browsey session stop <session-id> --json
 ```
 
 `action --input -` reads one JSON object from stdin, which is preferred for
@@ -70,7 +70,7 @@ The defaults are five idle minutes and thirty total minutes. A caller that
 expects a longer workflow can choose bounded leases for that one session:
 
 ```sh
-npm run --silent browsey -- session start https://example.com \
+./node_modules/.bin/browsey session start https://example.com \
   --idle-lease-ms 900000 \
   --hard-lease-ms 3600000 \
   --json
@@ -158,12 +158,12 @@ Recipe schema v3 makes literal read-only Recipes reusable with explicit typed
 URL inputs:
 
 ```bash
-npm run --silent browsey -- recipe inspect <recipe-id> --version <n> --eligible-inputs --json
-npm run --silent browsey -- recipe derive <recipe-id> <n> --input derive.json --json
-npm run --silent browsey -- recipe validate <recipe-id> <candidate-n> --input inputs.json --json
-npm run --silent browsey -- recipe activate <recipe-id> <candidate-n> --input activation.json --json
-npm run --silent browsey -- recipe replay <recipe-id> --input inputs.json --json
-npm run --silent browsey -- recipe tool <recipe-id> [--version <n>] --json
+./node_modules/.bin/browsey recipe inspect <recipe-id> --version <n> --eligible-inputs --json
+./node_modules/.bin/browsey recipe derive <recipe-id> <n> --input derive.json --json
+./node_modules/.bin/browsey recipe validate <recipe-id> <candidate-n> --input inputs.json --json
+./node_modules/.bin/browsey recipe activate <recipe-id> <candidate-n> --input activation.json --json
+./node_modules/.bin/browsey recipe replay <recipe-id> --input inputs.json --json
+./node_modules/.bin/browsey recipe tool <recipe-id> [--version <n>] --json
 ```
 
 Minimal `derive.json` structure (run `browsey recipe derive --help` for full details):
@@ -231,7 +231,7 @@ Guarded capture start can carry its closed provider input on stdin:
 
 ```sh
 printf '%s' '{"url":"https://example.com/search","profile_writeback":false,"network_policy":{"mode":"protocol_read_only_v1","allowed_hosts":["example.com"],"allow_private_networks":false}}' \
-  | npm run --silent browsey -- session start --input - --capture <capture-id> --json
+  | ./node_modules/.bin/browsey session start --input - --capture <capture-id> --json
 ```
 
 ### Bounded repeated actions
@@ -357,7 +357,7 @@ the `serve` command; it wraps **one** `BrowseyClient` behind a small JSON API.
 The responses are the same raw, already-redacted receipts.
 
 ```
-npm run --silent browsey -- serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
+./node_modules/.bin/browsey serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
 ```
 
 Environment:

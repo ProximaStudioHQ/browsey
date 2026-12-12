@@ -4,8 +4,8 @@ For one low-risk proved click repeated across a bounded rendered collection,
 use a closed Batch Plan instead of an agent loop:
 
 ```sh
-npm run --silent browsey -- batch run <session-id> --input <plan.json|-> --json
-npm run --silent browsey -- batch status <ledger-id> --json
+./node_modules/.bin/browsey batch run <session-id> --input <plan.json|-> --json
+./node_modules/.bin/browsey batch status <ledger-id> --json
 ```
 
 Each click step requires a postcondition. Reusing the same `batch_id` and
@@ -21,14 +21,14 @@ When the same browser acquisition will run repeatedly, capture the successful
 discovery instead of spending model context rediscovering it every time:
 
 ```sh
-npm run --silent browsey -- capture start --json
-npm run --silent browsey -- session start --capture <capture-id> --json
+./node_modules/.bin/browsey capture start --json
+./node_modules/.bin/browsey session start --capture <capture-id> --json
 # Drive proved typed actions and collect the final page map with the same capture ID.
-npm run --silent browsey -- capture finish <capture-id> --json
-npm run --silent browsey -- recipe promote <capture-id> --input <promotion-json|->
-npm run --silent browsey -- recipe validate <recipe-id> <version> --provider local
-npm run --silent browsey -- recipe activate <recipe-id> <version> --input <activation-json|->
-npm run --silent browsey -- recipe replay <recipe-id> --provider local
+./node_modules/.bin/browsey capture finish <capture-id> --json
+./node_modules/.bin/browsey recipe promote <capture-id> --input <promotion-json|->
+./node_modules/.bin/browsey recipe validate <recipe-id> <version> --provider local
+./node_modules/.bin/browsey recipe activate <recipe-id> <version> --input <activation-json|->
+./node_modules/.bin/browsey recipe replay <recipe-id> --provider local
 ```
 
 Recipe v1 compiles only safe read-only work: literal navigation, an exact link
