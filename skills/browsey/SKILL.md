@@ -63,7 +63,7 @@ For each suite, check `coverage.complete` and `cleanup.ok` and open `observation
 
 A typed click takes `{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}` via `action <session-id> --input - --json` on stdin. The `visible` and `gone` postconditions take a target **string**. For low-level commands, put `--json` before the separator in `command <session-id> --json -- press Tab`.
 
-Open `evidence.screenshot.local_path` when present. The file store normally uses `~/.browsey/evidence/<screenshot.trace_id>/<evidence_id>-screenshot.png` for a PNG. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
+Open `evidence.screenshot.local_path` when present. Use the path from the receipt. The file store normally puts screenshots under `~/.browsey/evidence/<screenshot.trace_id>/`. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
 
 Use `--idle-lease-ms` and `--hard-lease-ms` at session start for longer work. Stop sessions explicitly. The local provider reaches localhost. Steel runs remotely and needs an accessible target and approved credentials. Read [driving](references/driving.md), [authentication](references/auth.md), [examples](references/examples.md) or [batch and Recipe boundaries](references/reuse.md) as needed. Keep custom scripts out of browser commands.
 

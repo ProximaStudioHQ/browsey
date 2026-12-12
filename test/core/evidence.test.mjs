@@ -53,7 +53,7 @@ test("writes JSON evidence to the local file artifact store by default", async (
   assert.equal(result.name, "after click");
   assert.equal(result.content_type, "application/json");
   assert.equal(result.ref.kind, "file");
-  assert.match(result.ref.path, /\/evidence\/trc_local\/evd_fixed1-after_click\.json$/);
+  assert.match(result.ref.path, /\/evidence\/trc_local\/evd_fixed1\.after_click\.json$/);
   assert.equal(Object.hasOwn(result, "data"), false);
 
   const content = JSON.parse(await readFile(result.ref.path, "utf8"));
@@ -64,6 +64,17 @@ test("writes JSON evidence to the local file artifact store by default", async (
   });
   assert.equal((await stat(result.ref.path)).mode & 0o777, 0o600);
   assert.equal((await stat(path.dirname(result.ref.path))).mode & 0o777, 0o700);
+});
+
+test("a random ID ending in fc keeps its evidence path through redaction", async () => {
+  const artifact = await writeEvidenceArtifact({
+    artifact_root: await tempArtifactRoot(),
+    idFactory: () => "b681386432c44b35a47f02ec29f70bfc",
+  }, { name: "verification-failure", content_type: "image/png", data: Buffer.from("image") });
+  const safe = redactEvidenceData({ path: artifact.ref.path, note: "key fc-secret" });
+  assert.equal(safe.path, artifact.ref.path);
+  assert.equal(await readFile(safe.path, "utf8"), "image");
+  assert.equal(safe.note, "key [redacted-firecrawl-key]");
 });
 
 test("redactEvidenceString scrubs secret-shaped substrings beyond Bearer/fc-", () => {

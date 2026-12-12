@@ -42,7 +42,7 @@ if (process.argv[2] === "start") {
   assert.ok(events.console.length > 0);
   await access(path.join(folder, step.screenshot));
   for (const file of await readdir(folder)) {
-    assert.match(file, /^(report\.json|evd_\w+-verification-[a-z]+\.(json|png))$/);
+    assert.match(file, /^(report\.json|evd_\w+\.verification-[a-z]+\.(json|png))$/);
     if (file.endsWith(".json")) assert.doesNotMatch(await readFile(path.join(folder, file), "utf8"), /body-canary-42/);
   }
   // The same port was used in both runs. Confirm that even the failed run

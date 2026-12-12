@@ -123,7 +123,9 @@ export function evidenceFilePath(context = {}, artifact = {}) {
   const evidenceId = safeFileName(artifact.evidence_id ?? "evidence");
   const name = safeFileName(artifact.name ?? artifact.kind ?? "artifact");
   const extension = extensionForContentType(artifact.content_type);
-  return path.join(evidenceRoot(context), traceDir, `${evidenceId}-${name}${extension}`);
+  // A hyphen after a random ID ending in "fc" creates a token-shaped
+  // substring. Keep references readable without weakening secret filtering.
+  return path.join(evidenceRoot(context), traceDir, `${evidenceId}.${name}${extension}`);
 }
 
 export function traceRoot(context = {}) {

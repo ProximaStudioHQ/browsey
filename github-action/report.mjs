@@ -46,7 +46,7 @@ export async function prepareReport(root, code, failure = null) {
     if (!item?.[key]) return;
     const file = item[key];
     const name = path.basename(file);
-    if (path.dirname(file) !== evidence || !/^evd_[a-z0-9]+-verification-(?:(?:failure|observation)\.json|(?:failure|checkpoint)\.png)$/.test(name)
+    if (path.dirname(file) !== evidence || !/^evd_[a-z0-9]+[.-]verification-(?:(?:failure|observation)\.json|(?:failure|checkpoint)\.png)$/.test(name)
         || await realpath(file) !== path.join(await realpath(root), "store/evidence/untraced", name)
         || !(await stat(file)).isFile()) {
       throw new Error("Unexpected verification artifact.");
