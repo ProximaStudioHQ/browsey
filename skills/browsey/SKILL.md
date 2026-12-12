@@ -23,10 +23,12 @@ Use a suite the project actually owns. For a fresh local installation run `docto
 
 ## Turn a change into evidence
 
+Follow the project’s review process. By default, agree on the acceptance criteria before implementation and keep them fixed while making the change. If you think a test is wrong, preserve the failing case and report the discrepancy with expected and observed behavior. Propose the correction separately for review by the person or agent responsible for the criteria. Rerun the agreed suite after any correction.
+
 1. **Before editing**, write down the starting data, action, expected result and a plausible false success. List the roles, states and widths that matter. Keep one row for each claim, including rejection, cancellation and recovery where relevant.
 2. **Discover** the accessible names and selectors with a session. In `page_map.elements` the accessible name is `label`. Prefer stable role and name over a temporary ref. Close discovery sessions in cleanup.
 3. **Encode** each independently resettable flow in `verify/*.suite.json`. Use a typed action and an explicit postcondition, then add independent facts. A save can show a confirmation after a failed request. The delivery gate requires a page, request or project check beyond an action's own proof. A phrase or URL fragment alone cannot meet it. Check the POST on the step that sends it. For a cancelled write, check a positive result such as focus restoration alongside `count: 0`. A suite-wide request might have happened during startup. Check final status and a fresh read after reload if persistence matters. Put `no_console_errors` and `no_failed_requests` at suite scope. Wait for a meaningful ready state before testing absence.
-4. **Prove the test can fail.** Reproduce the bug or inject a known fault in a disposable fixture. Validate the failing assertion and phase. Restore the fixture and run the same suite again. Preserve the original failing case. Explain and review any change to the acceptance criteria separately.
+4. **Prove the test can fail.** Reproduce the bug or inject a known fault in a disposable fixture. Validate the failing assertion and phase. Restore the fixture and run the same suite again.
 5. **Run the matrix**, open the checkpoint images needed for visual claims, then do a separate exploratory pass. Try keyboard navigation, dismissals, repeated submission, overflow and adjacent controls. Turn reproducible findings into new regression cases.
 6. **Report** the scenarios, widths, observed outcomes, coverage, cleanup and remaining uncertainty. Keep the suite in source control. Keep user data, storage state and screenshots private. A green exit says only that the declared checks passed within the observed window.
 

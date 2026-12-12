@@ -14,6 +14,7 @@
 // `deps.createClient` is injectable so tests drive a fake client (no browser).
 // The default builds a local-adapter-backed BrowseyClient.
 
+import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -27,7 +28,7 @@ import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
 
 const USAGE = `Usage:
-  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
+  browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--expected-sha256 <hex>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
 
 Run one suite or all *.suite.json files under a directory in sorted order.
 Validate the entire set first. Run one session at a time and stop at the first
@@ -44,6 +45,7 @@ Options:
                     starting the browser. Use this in software delivery gates.
   --target-origin <origin>  Require each initial suite URL to use this HTTP(S) origin.
   --expected-suites <n>  Reject an unexpected file count before running any suite.
+  --expected-sha256 <hex>  Check one suite file's SHA-256 before running it.
   --no-ignores      Refuse channel ignore patterns, including anchored patterns.
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
                     "steel" drives a hosted Steel session (requires STEEL_API_KEY
@@ -85,20 +87,24 @@ export async function runVerifyCli(argv = [], deps = {}) {
       home_directory: deps.home_directory,
     });
     directory = (await stat(resolved.path)).isDirectory();
+    if (directory && parsedArgs.expectedSha256) {
+      throw new SuiteError("--expected-sha256 requires a single suite file.");
+    }
     const files = directory ? await discoverSuites(resolved.path) : [resolved.path];
     if (parsedArgs.expectedSuites && parsedArgs.expectedSuites !== files.length) {
       throw new SuiteError(`Expected ${parsedArgs.expectedSuites} suite files, found ${files.length}.`);
     }
     inputs = [];
-    if (parsedArgs.checks) {
-      const modulePath = path.resolve(deps.cwd ?? process.cwd(), parsedArgs.checks);
-      projectChecks = await import(pathToFileURL(modulePath).href);
-    }
     for (const file of files) {
       current = directory ? path.relative(resolved.path, file) : parsedArgs.path;
-      const plan = resolvePlanProjectPaths(await loadSuite(file), resolved.project_root);
+      const { suite, sha256 } = await loadSuite(file, parsedArgs.expectedSha256);
+      const plan = resolvePlanProjectPaths(suite, resolved.project_root);
+      if (parsedArgs.checks && !projectChecks) {
+        const modulePath = path.resolve(deps.cwd ?? process.cwd(), parsedArgs.checks);
+        projectChecks = await import(pathToFileURL(modulePath).href);
+      }
       validateGate(plan, parsedArgs, projectChecks);
-      inputs.push({ file: current, plan, baselineRoot: path.dirname(file) });
+      inputs.push({ file: current, sha256, plan, baselineRoot: path.dirname(file) });
     }
   } catch (error) {
     const message = suiteLoadMessage(error, current);
@@ -112,9 +118,9 @@ export async function runVerifyCli(argv = [], deps = {}) {
   const structured = parsedArgs.json || parsedArgs.brief;
   let passed = 0;
   let failed = 0;
-  for (const { file, plan, baselineRoot } of inputs) {
+  for (const { file, sha256, plan, baselineRoot } of inputs) {
     if (failed) {
-      if (structured) suites.push({ file, ok: null, skipped: "prerequisite_failed" });
+      if (structured) suites.push({ file, suite_sha256: sha256, ok: null, skipped: "prerequisite_failed" });
       else stdout(`SKIP ${redactEvidenceString(file)}\n`);
       continue;
     }
@@ -131,7 +137,7 @@ export async function runVerifyCli(argv = [], deps = {}) {
     else failed++;
     if (structured) {
       const report = parsedArgs.brief ? briefResult(result) : result;
-      suites.push(directory ? { file, ...report } : report);
+      suites.push({ ...(directory && { file }), ...report, suite_sha256: sha256 });
     } else {
       if (directory) stdout(`File: ${redactEvidenceString(file)}\n`);
       stdout(formatSummary(result));
@@ -235,6 +241,14 @@ function parseArgs(argv) {
         args.targetOrigin = url.origin;
         break;
       }
+      case "--expected-sha256": {
+        const value = argv[++i];
+        if (args.expectedSha256 || !/^[a-f0-9]{64}$/i.test(value)) {
+          return { ok: false, error: "--expected-sha256 requires one 64-digit hexadecimal digest." };
+        }
+        args.expectedSha256 = value.toLowerCase();
+        break;
+      }
       case "--expected-suites": {
         const count = argv[++i];
         if (!/^[1-9][0-9]*$/.test(count) || !Number.isSafeInteger(Number(count))) {
@@ -287,23 +301,29 @@ function parseArgs(argv) {
   return args;
 }
 
-async function loadSuite(path) {
+async function loadSuite(path, expectedSha256) {
   let raw;
   try {
-    raw = await readFile(path, "utf8");
+    raw = await readFile(path);
   } catch (error) {
     throw new SuiteLoadError("read", error);
   }
 
+  // Hash and parse a single read. The receipt identifies the loaded source
+  // even if the file changes later. Substituted secrets never enter the hash.
+  const sha256 = createHash("sha256").update(raw).digest("hex");
+  if (expectedSha256 && sha256 !== expectedSha256) {
+    throw new SuiteError("Suite SHA-256 mismatch. Check the file against the reviewed version.");
+  }
   let obj;
   try {
-    obj = JSON.parse(raw);
+    obj = JSON.parse(raw.toString("utf8"));
   } catch (error) {
     throw new SuiteLoadError("json", error);
   }
 
   try {
-    return parseSuite(obj);
+    return { suite: parseSuite(obj), sha256 };
   } catch (error) {
     if (error instanceof SuiteError) throw new SuiteLoadError("suite", error);
     throw error;

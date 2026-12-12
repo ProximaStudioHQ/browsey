@@ -1,5 +1,6 @@
 import { bindTestObservation, emptyWindow } from "../support/verify-observation.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,6 +92,44 @@ async function withTempSuite(contents, fn) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
+test("structured receipts identify the exact source file, including whitespace, before interpolation", async t => {
+  const source = JSON.stringify({ target: "http://localhost/${BROWSEY_TEST_PATH}", steps: [{ expect: { url_contains: "localhost" } }] }) + "\r\n";
+  const previous = process.env.BROWSEY_TEST_PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BROWSEY_TEST_PATH;
+    else process.env.BROWSEY_TEST_PATH = previous;
+  });
+  await withTempSuite(source, async file => {
+    for (const mode of ["--json", "--brief"]) {
+      process.env.BROWSEY_TEST_PATH = mode.slice(2);
+      const cap = createCapture();
+      const code = await runVerifyCli([file, mode, "--expected-sha256", sha256(source)], {
+        ...cap, createClient: () => createFakeClient(),
+      });
+      assert.equal(code, 0, cap.errText());
+      assert.equal(JSON.parse(cap.outText()).suite_sha256, sha256(source));
+    }
+  });
+});
+
+test("a mismatched, ambiguous or malformed suite pin stops before creating a client", async () => {
+  const source = passingSuite();
+  await withTempSuite(source, async file => {
+    let starts = 0;
+    const pin = ["--expected-sha256", sha256(source)];
+    for (const args of [[file, "--expected-sha256", sha256(source + "\n")], [file, ...pin, ...pin],
+      [file, "--expected-sha256", "invalid"], [file, "--expected-sha256"], [path.dirname(file), ...pin]]) {
+      const cap = createCapture();
+      assert.equal(await runVerifyCli(args, { ...cap, createClient() { starts++; } }), 2);
+      assert.match(cap.errText(), /SHA-256 mismatch|--expected-sha256 requires/);
+      assert.equal(cap.outText(), "");
+    }
+    assert.equal(starts, 0);
+  });
+});
 
 function passingSuite() {
   return JSON.stringify({
@@ -1086,6 +1125,7 @@ test("an unconfirmed stop fails a directory and never starts its next browser", 
   assert.deepEqual(report.summary, { total: 2, passed: 0, failed: 1, skipped: 1 });
   assert.equal(report.suites[0].cleanup.ok, false);
   assert.equal(report.suites[1].skipped, "prerequisite_failed");
+  assert.deepEqual(report.suites.map(row => row.suite_sha256), [sha256(passingSuite()), sha256(passingSuite())]);
 });
 
 test("CI can reject missing suites and disallow exceptions before any mutation", async () => {

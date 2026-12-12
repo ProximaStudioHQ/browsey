@@ -2,6 +2,7 @@
 // its installed package, including the fixture used by the project script.
 import assert from "node:assert/strict";
 import { access, readFile, readdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { startOrderFixture } from "./node_modules/browsey/skills/browsey/examples/order-status/server.mjs";
@@ -17,6 +18,10 @@ if (process.argv[2] === "start") {
   assert.deepEqual(healthy.suites.map(row => row.file), ["cancel.suite.json", "order.suite.json"]);
   assert.equal(process.env.REJECTED_OUTCOME, "failure");
   const broken = await read(process.env.REJECTED);
+  // Both verdicts must come from the same suite, even though the app changed.
+  const orderHash = createHash("sha256").update(await readFile("verify/order.suite.json")).digest("hex");
+  assert.equal(healthy.suites[1].suite_sha256, orderHash);
+  assert.equal(broken.suite_sha256, orderHash);
   assert.equal(broken.ok, false);
   assert.equal(broken.cleanup.ok && broken.coverage.complete, true);
   const step = broken.steps[2];

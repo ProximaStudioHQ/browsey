@@ -14,7 +14,9 @@ Before implementation, save a small table with the requirement, test data, actio
 | Layout blocks interaction | Use the narrowest supported viewport, keyboard and reduced motion | Focus order, viewport fit, readable text, usable hit point and a reviewed image | Overlay the button or clip its parent |
 | Recovery loses input | Return a recoverable error, correct the form and submit once | Error message, retained value, enabled retry, then a fresh successful read | Clear the form on error |
 
-Choose applicable rows and record what is out of scope. Include empty, slow, disabled, boundary and duplicate cases where they change the answer. For a bug, the smallest suite reproducing the original defect becomes the regression guard. Freeze the pass criteria before editing the feature. A deleted assertion, looser tolerance, added ignore pattern or changed baseline needs a reason and independent review.
+Choose applicable rows and record what is out of scope. Include empty, slow, disabled, boundary and duplicate cases where they change the answer. For a bug, the smallest suite reproducing the original defect becomes the regression guard. Keep the agreed criteria fixed during implementation. If a test conflicts with the requirement, describe the conflict in the project’s usual review channel or draft an issue. Include the suite, failing step, expected and observed results, and a redacted evidence reference. Propose any changed assertion, tolerance, ignore rule or baseline separately. Once the criteria owner reviews the change, rerun the agreed suite with its negative control.
+
+For projects that track suite revisions, `--brief` and `--json` include `suite_sha256` per file. To check one file before launch, pass `--expected-sha256 <hex>` using the digest from a trusted copy. The digest covers the exact file bytes, including whitespace, before environment substitution. It excludes external baselines, fixtures, project code and runtime values. The project decides who can approve changes and where to keep the trusted copy.
 
 ## Own the lifecycle
 

@@ -1,6 +1,8 @@
 # Browsey
 
-Browsey lets a coding agent drive a browser and check whether a frontend change worked. A project records the expected behavior in a JSON suite. Browsey performs each action once, checks the result and returns the evidence needed to decide whether to proceed, investigate or stop.
+Browsey lets you define observable frontend outcomes, execute them against a real browser, and obtain machine-checkable evidence of whether they occurred.
+
+A project records the expected behavior in a JSON suite. Browsey performs each action once and checks the result. A coding agent can use the evidence to decide whether to proceed, investigate or stop.
 
 | Task | Interface | What counts as success |
 | --- | --- | --- |
@@ -217,7 +219,7 @@ file, or parse error.
 
 Flags:
 
-- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
+- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--expected-sha256 <hex>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
 - `inspect <url> [--json] [--screenshot] [--settle <ms>]`
 
 Persistent local runtimes start automatically over an owner-only Unix socket.
