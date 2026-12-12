@@ -8,7 +8,15 @@ mkdir "$HOME" "$work/empty project"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 unset AGENT_BROWSER_EXECUTABLE_PATH BROWSEY_HOME PLAYWRIGHT_BROWSERS_PATH BROWSEY_ARTIFACT_ROOT
 cd "$work/empty project"
+# A standalone trial must work before installation, including in a shell
+# configured for an unrelated project. These settings would break startup
+# if Node or the browser inherited them.
+export AGENT_BROWSER_EXECUTABLE_PATH="$work/missing-browser" NODE_OPTIONS="--require=$work/missing.cjs"
+"$root/browsey" demo --json > "$work/trial.json" || { cat "$work/trial.json"; exit 1; }
+test ! -e "$HOME/.local/bin/browsey"
+test -z "$(ls -A)"
 "$root/browsey" install --json > "$work/installed.json" || { cat "$work/installed.json"; exit 1; }
+unset AGENT_BROWSER_EXECUTABLE_PATH NODE_OPTIONS
 test -z "$(ls -A)"
 mv "$root" "$work/original download"
 cli="$HOME/.local/bin/browsey"
@@ -22,6 +30,11 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const read = file => JSON.parse(readFileSync(file, "utf8"));
+const trial = read(join(process.argv[2], "trial.json"));
+assert.equal(trial.ok, true);
+assert.equal(trial.working.status, 200);
+assert.equal(trial.rejected.status, 503);
+assert.ok(trial.working.cleanup && trial.rejected.cleanup);
 const install = read(join(process.argv[2], "installed.json"));
 assert.equal(install.ok, true);
 assert.equal(install.reused, false);

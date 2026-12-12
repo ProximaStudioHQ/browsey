@@ -6,8 +6,8 @@ who supplied it. macOS builds are unsigned and have not been notarized.
 Stop if blocked. Never override OS protections or use administrator access.
 
 Choose Try Browsey on macOS or run ./browsey demo in this folder.
-The sample app says “Approval submitted” even when the save fails. Browsey
-checks the browser request, the result on screen and what survives reload.
+Both apps say “Approval submitted”. The working save survives reload.
+The failed save returns HTTP 503 and leaves the order pending.
 The trial writes evidence under ~/.browsey/demo. It leaves your project alone.
 
 To keep the CLI, choose Install Browsey on macOS or run ./browsey install.
@@ -17,7 +17,8 @@ From your app folder run ~/.local/bin/browsey setup to initialize the project.
 Give your agent the guide printed after installation.
 
 You can also use this folder directly. Keep runtime beside browsey.
-Use ./browsey doctor for launch problems and ./browsey --help for commands.
+If the OS allows launch but the browser fails, use ./browsey doctor.
+Stop on security prompts. Use ./browsey --help for commands.
 The bundled browser is headless. Minimal Linux systems need Chromium's shared
 libraries. Windows users with WSL should extract the Linux archive inside WSL.
 

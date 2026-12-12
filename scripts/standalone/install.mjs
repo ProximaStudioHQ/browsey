@@ -82,7 +82,7 @@ async function checkInstallation(launcher) {
   const { stdout } = await promisify(execFile)(launcher, ["demo", "--json"], { env }).catch(error => {
     let reason;
     try { reason = JSON.parse(error.stdout).error; } catch { /* incomplete startup */ }
-    throw new Error(reason || "The bundled browser could not start. Run ./browsey doctor for details.");
+    throw new Error(reason || "The bundled browser could not start. Stop on security prompts. Otherwise run ./browsey doctor.");
   });
   return JSON.parse(stdout);
 }

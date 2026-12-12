@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+# The standalone trial and installer exercise the shipped runtime. A project's
+# browser override or Node preload must not run as part of trying a download.
+if [[ "${1:-}" == demo || "${1:-}" == install ]]; then
+  export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  unset NODE_PATH NODE_OPTIONS AGENT_BROWSER_EXECUTABLE_PATH
+fi
+
 # The same launcher works in an unpacked folder and through the installed
 # symlink. Never change the caller's directory or search for a global Node.
 source_file="${BASH_SOURCE[0]}"

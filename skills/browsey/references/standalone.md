@@ -35,7 +35,7 @@ Choose the build for the computer that executes the task. For example, a phone c
    Without the skill, hash the file with `shasum -a 256 "$ARCHIVE"` on macOS or `sha256sum "$ARCHIVE"` on Linux. Require an exact match before extracting into a new private folder. If the original archive or trusted digest is unavailable, stop and report what is missing.
 3. Keep the whole folder together. The private macOS preview is unsigned and has not been notarized. If a security prompt or policy blocks a launch, stop and report it. Never clear quarantine, approve prompts on someone's behalf, change security settings or retry through a different launcher. A matching digest identifies bytes. It cannot grant permission to run them.
 
-Use `./browsey demo --json` for a trial. The sample result checks browser behavior. It cannot authenticate software or prove anything about the user's app.
+Use `./browsey demo --json` for a trial. The standalone trial uses the included browser even if the project has its own browser override. The sample result checks browser behavior. It cannot authenticate software or prove anything about the user's app.
 
 ## Use it in a project
 
@@ -51,13 +51,15 @@ The standalone launcher works from the extracted folder too. In a temporary clou
 
 ## If a launch fails
 
-- Run `./browsey doctor`. For an unsupported CPU, pick the other archive for that OS. On Windows with an existing WSL installation, extract the matching Linux archive **inside** the Linux filesystem and run it there. Native Windows is unsupported.
+Stop on any security prompt or OS policy block. Do not retry with `doctor` or another executable.
+
+- If the OS allowed launch and the runtime failed, run `./browsey doctor`. For an unsupported CPU, verify the correct archive for the host before trying again. On Windows with an existing WSL installation, extract the matching Linux archive **inside** the Linux filesystem and run it there. Native Windows is unsupported.
 - Linux targets glibc systems with Chromium's standard shared libraries. Very small containers can lack them. On a supported Ubuntu or Debian host the environment owner can run `./runtime/bin/node ./runtime/node_modules/playwright-core/cli.js install-deps chromium` in the extracted folder. This can use administrator privileges and change system packages. Browsey never runs it automatically.
 - The included browser is headless. For headed verification set `AGENT_BROWSER_EXECUTABLE_PATH` to a full compatible Chrome or Chromium executable. Clear an invalid override to return to the bundled browser.
 - An unrelated `~/.local/bin/browsey` will block installation. Use the extracted command directly. Do not replace another installation without its owner's approval.
 
 ## Upgrade or remove
 
-Run the newer archive's installer. It keeps the previous copy available for active sessions and switches the link after success. Repeating installation of the same active build checks it again. No shell startup files are changed.
+Verify the newer archive first, then run its installer. It keeps the previous copy available for active sessions and switches the link after success. Repeating installation of the same active build checks it again. No shell startup files are changed.
 
 To remove an account installation, finish active sessions and inspect `readlink ~/.local/bin/browsey`. Only remove that link if it points inside `~/.local/share/browsey/standalone/`. Remove unwanted build directories there once unused. `~/.browsey` contains separate runtime state and evidence. Leave that data and any project files alone unless you intend to remove them.

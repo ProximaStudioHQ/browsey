@@ -89,14 +89,14 @@ async function sample(broken, { scratch, directory, signal, browser }) {
       cwd: scratch, env, signal, timeout: 90_000,
     }).catch(error => error);
     signal.throwIfAborted();
-    if (!run.stdout) throw new Error("Verification did not return a report. Run Browsey doctor for a launch diagnostic.");
+    if (!run.stdout) throw new Error("Verification did not return a report. Stop on security prompts. Otherwise run Browsey doctor.");
     await writeFile(reportPath, run.stdout, { mode: 0o600 });
     const report = JSON.parse(run.stdout);
     const action = report.steps?.[2];
     if ((run.code ?? 0) !== (broken ? 1 : 0) || report.ok !== !broken ||
         !report.suite_sha256 || report.outcome_declared !== true ||
         report.coverage?.complete !== true || report.cleanup?.ok !== true) {
-      throw new Error("Unexpected verdict or incomplete browser run. Check " + reportPath + " and run Browsey doctor.");
+      throw new Error("Unexpected verdict or incomplete browser run. Check " + reportPath + ". Stop on security prompts.");
     }
     const events = JSON.parse(await readFile(report.observation, "utf8"));
     const writes = events.requests.filter(request => request.method === "POST");

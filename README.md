@@ -19,7 +19,7 @@ The standalone preview includes the CLI, Node, its dependencies and a headless b
 | macOS | Open **Try Browsey.command** | Open **Install Browsey.command** |
 | Linux | `./browsey demo` | `./browsey install` |
 
-The sample submits the same order twice against separate disposable apps. Both show “Approval submitted”. One keeps the change. One returns 503. Browsey checks what survived reload and saves the failure screenshot. The installer runs this test on its copy before activating it. To use it in an app, run `~/.local/bin/browsey setup` in the app folder. No shell edits or global npm packages are needed.
+The sample submits the same order twice against separate disposable apps. Both show “Approval submitted”. Browsey confirms the successful save survives reload. It catches the HTTP 503 on the other app and records a screenshot of the order still pending. The installer runs this test on its copy before activating it. To use it in an app, run `~/.local/bin/browsey setup` in the app folder. No shell edits or global npm packages are needed.
 
 Once verified, agents can use `./browsey demo --json` or `./browsey install --json`. See [standalone setup](skills/browsey/references/standalone.md) for Linux requirements, cloud workspaces and removal. These are internal builds. macOS signing and notarization are pending. Existing WSL users can try a Linux build inside WSL. Native Windows is unsupported.
 
