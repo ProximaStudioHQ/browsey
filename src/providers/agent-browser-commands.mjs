@@ -28,16 +28,7 @@ export const ACTIVE_SURFACE_SNAPSHOT_COMMAND =
 // still capped in memory and explicitly marked incomplete when that cap is hit.
 export const ACTION_OBSERVATION_SNAPSHOT_COMMAND = "agent-browser --json snapshot --urls";
 export const ACTION_OBSERVATION_MAX_ELEMENTS = 1000;
-export const SCREENSHOT_COMMAND =
-  [
-    'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"',
-    'cleanup(){ rm -f "$tmp"; }',
-    "trap cleanup EXIT HUP INT TERM",
-    'agent-browser screenshot "$tmp" >/dev/null',
-    "status=$?",
-    'if [ "$status" -eq 0 ]; then base64 < "$tmp"; status=$?; fi',
-    'exit "$status"',
-  ].join("; ");
+export const SCREENSHOT_COMMAND = buildScreenshotCommand({});
 export const PAGE_MAP_SOURCE = "agent-browser-snapshot";
 
 const INTERACTIVE_PAGE_MAP_ROLES = new Set([
@@ -139,9 +130,13 @@ function buildScreenshotCommand(options) {
   }
   args.push('"$tmp"');
   return [
-    'tmp="$(mktemp /tmp/browsey-screenshot-XXXXXX.png)"',
-    'cleanup(){ rm -f "$tmp"; }',
-    "trap cleanup EXIT HUP INT TERM",
+    // BSD mktemp only randomizes trailing Xs. Give every capture a private
+    // directory and keep the extension the browser needs on the inner file.
+    'dir="$(mktemp -d "${TMPDIR:-/tmp}/browsey-screenshot-XXXXXXXX")" || exit 1',
+    'tmp="$dir/capture.png"',
+    'cleanup(){ rm -f "$tmp" && rmdir "$dir" || exit 1; }',
+    "trap cleanup EXIT",
+    "trap 'exit 1' HUP INT TERM",
     `${args.join(" ")} >/dev/null`,
     "status=$?",
     'if [ "$status" -eq 0 ]; then base64 < "$tmp"; status=$?; fi',

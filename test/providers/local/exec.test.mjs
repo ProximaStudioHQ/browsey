@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp } from "node:fs/promises";
+import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { buildExecuteCode } from "../../../src/providers/agent-browser-commands.mjs";
 import { runShell } from "../../../src/providers/local/exec.mjs";
 
 test("runShell runs a command through /bin/sh and returns stdout + exit_code", async () => {
@@ -76,4 +77,37 @@ test("runShell gives an interrupted shell time to remove sensitive temporary fil
 
   assert.equal(result.killed, true);
   await assert.rejects(access(sensitive), (error) => error?.code === "ENOENT");
+});
+
+
+test("overlapping screenshot commands isolate PNGs and clean up failed captures", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "browsey captures-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Return the destination itself as synthetic image data. Both invocation
+  // forms must allocate unique private paths with a real .png extension.
+  await writeFile(path.join(root, "agent-browser"), [
+    "#!/bin/sh",
+    "for dest do :; done",
+    'printf "%s" "$dest" > "$dest" || exit 2',
+    'exit "${FAIL:-0}"',
+  ].join("\n"), { mode: 0o700 });
+  const env = { PATH: `${root}:/usr/bin:/bin`, TMPDIR: root };
+  const plain = buildExecuteCode(["screenshot"]).code;
+  const full = buildExecuteCode(["screenshot"], { full_page: true }).code;
+  const captures = await Promise.all([plain, full].map(code => runShell(code, { env })));
+  const files = captures.map(capture => {
+    assert.equal(capture.exit_code, 0, capture.stderr);
+    const file = Buffer.from(capture.stdout, "base64").toString();
+    assert.equal(path.dirname(path.dirname(file)), root);
+    assert.equal(path.extname(file), ".png");
+    return file;
+  });
+  assert.notEqual(files[0], files[1]);
+  const failed = await runShell(plain, { env: { ...env, FAIL: "7" } });
+  assert.equal(failed.exit_code, 7);
+  assert.equal(failed.stdout, "");
+  const unavailable = await runShell(full, { env: { ...env, TMPDIR: path.join(root, "missing") } });
+  assert.notEqual(unavailable.exit_code, 0);
+  assert.equal(unavailable.stdout, "");
+  assert.deepEqual(await readdir(root), ["agent-browser"]);
 });

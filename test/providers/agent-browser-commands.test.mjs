@@ -78,7 +78,7 @@ test("rendered-text waits lower to one fixed browser predicate with inert caller
 
 test("typed screenshot lowering preserves the managed destination and safe quoting", () => {
   assert.equal(buildExecuteCode(["screenshot"]).code, SCREENSHOT_COMMAND);
-  assert.match(SCREENSHOT_COMMAND, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(SCREENSHOT_COMMAND, /trap cleanup EXIT; trap 'exit 1' HUP INT TERM/);
   assert.match(SCREENSHOT_COMMAND, /base64 < "\$tmp"/);
   assert.doesNotMatch(SCREENSHOT_COMMAND, /base64 "\$tmp"/);
   assert.match(SCREENSHOT_COMMAND, /exit "\$status"$/);
@@ -93,7 +93,7 @@ test("typed screenshot lowering preserves the managed destination and safe quoti
     annotate: true,
   });
   assert.match(lowered.code, /agent-browser screenshot --annotate/);
-  assert.match(lowered.code, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(lowered.code, /trap cleanup EXIT; trap 'exit 1' HUP INT TERM/);
   assert.match(lowered.code, /base64 < "\$tmp"/);
   assert.doesNotMatch(lowered.code, /base64 "\$tmp"/);
   assert.match(lowered.code, /main \[data-name=/);

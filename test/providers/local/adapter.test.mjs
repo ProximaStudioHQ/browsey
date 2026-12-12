@@ -802,7 +802,7 @@ test("run_command screenshot writes evidence without leaking base64", async () =
   assert.equal(receipt.evidence.screenshot.content_type, "image/png");
   assert.equal(receipt.evidence.screenshot.byte_length, screenshotBytes.byteLength);
   assert.equal(receipt.output.stdout, `[screenshot-bytes:${screenshotBytes.byteLength}]`);
-  const screenshotCall = codesOf(shell).find((code) => code.includes("mktemp /tmp/browsey-screenshot"));
+  const screenshotCall = codesOf(shell).find((code) => code.includes("mktemp -d") && code.includes("browsey-screenshot-"));
   assert.match(screenshotCall, /^export AGENT_BROWSER_SESSION='abx_[^']+';/);
   assert.match(screenshotCall, /; agent-browser screenshot /);
   assert.doesNotMatch(JSON.stringify(receipt), new RegExp(screenshotBase64));

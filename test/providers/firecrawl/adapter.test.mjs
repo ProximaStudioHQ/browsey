@@ -1425,7 +1425,7 @@ test("typed Firecrawl screenshot uses the shared bounded transform and safe meta
   assert.equal((await sharp(evidenceWrites[0].data).metadata()).format, "jpeg");
   const code = JSON.parse(fetch.calls[1].init.body).code;
   assert.match(code, /screenshot --full --annotate/);
-  assert.match(code, /trap cleanup EXIT HUP INT TERM/);
+  assert.match(code, /trap cleanup EXIT; trap 'exit 1' HUP INT TERM/);
   assertNoProviderSecrets(receipt);
 });
 
