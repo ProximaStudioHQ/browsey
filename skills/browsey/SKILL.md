@@ -32,11 +32,21 @@ Follow the project’s review process. By default, agree on the acceptance crite
 5. **Run the matrix**, open the checkpoint images needed for visual claims, then do a separate exploratory pass. Try keyboard navigation, dismissals, repeated submission, overflow and adjacent controls. Turn reproducible findings into new regression cases.
 6. **Report** the scenarios, widths, observed outcomes, coverage, cleanup and remaining uncertainty. Keep the suite in source control. Keep user data, storage state and screenshots private. A green exit says only that the declared checks passed within the observed window.
 
+`element_text` requires one visible element. Check dialog text while the dialog is open. After Escape, a closed native dialog can still be in the DOM. Check `{"element_count":{"selector":"dialog[open]","equals":0}}` and `{"focused":{"selector":"#review"}}` for the button that opened it. Adapt the selectors to the app.
+
 Read the [authoring procedure](references/authoring.md) when creating or reviewing suites. The [approval](examples/order-status/order.suite.json) and [cancel](examples/order-status/cancel.suite.json) examples demonstrate opposite outcomes. The [assertion reference](references/assertions.md) lists exact inputs, timings, observation limits and trusted project checks.
 
 ## Read the result
 
-- `--brief` returns compact JSON. Require `outcome_declared: true` before treating a passing run as evidence for a change. Open `observation` for browser events. `--json` includes individual assertions and receipts. Exit 0 means pass, 1 means a failed run, and 2 means invalid input or usage. Treat missing or malformed output as a tooling failure.
+Run `--brief --require-outcome` and check the process exit code first. Exit 1 means failure and 2 means invalid input or usage. Only accept exit 0 with valid JSON and `report.ok === true`. The argument to `verify` determines where the suite results live, even if a directory contains just one file.
+
+| Input | Where to check the outcome |
+| --- | --- |
+| `verify verify/order.suite.json` | Require `report.outcome_declared === true`. |
+| `verify verify/` | Require a nonempty `report.suites`, `report.summary.skipped === 0` and `report.suites.every(s => s.ok === true && s.outcome_declared === true)`. The directory has no top-level `outcome_declared`. |
+
+For each suite, check `coverage.complete` and `cleanup.ok` and open `observation` for browser events. For instance, the first suite's steps in a directory are at `report.suites[0].steps`. Use `--json` for individual assertions and receipts. Declaring an outcome alone never proves it passed.
+
 - On a failure, read the first failing step's `phase`, `execution`, `failed_checks`, `details` and `screenshot`. For a run-wide failure use `failure`. Inspect observed values, request methods/statuses, console and page facts in the details file. Missing capability, coverage loss or unconfirmed cleanup blocks a pass.
 - A successful raw command establishes dispatch. A successful `run_prompt` records the model's decision to finish. Keep these exploratory results separate from a passing verification suite.
 - Review every nonzero `ignored_suite_events` or step `ignored` count against the event file. Even an anchored pattern can hide a real regression. Narrow exceptions to a specific known issue and keep the reason next to the suite.

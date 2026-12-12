@@ -16,6 +16,10 @@ if (process.argv[2] === "start") {
   assert.equal(healthy.ok, true);
   assert.deepEqual(healthy.summary, { total: 2, passed: 2, failed: 0, skipped: 0 });
   assert.deepEqual(healthy.suites.map(row => row.file), ["cancel.suite.json", "order.suite.json"]);
+  // A directory wraps the individual receipts. Keep the installed skill's
+  // field paths exercised against both shapes in this consumer.
+  assert.equal(Object.hasOwn(healthy, "outcome_declared"), false);
+  assert.ok(healthy.suites.every(s => s.ok === true && s.outcome_declared === true));
   assert.equal(process.env.REJECTED_OUTCOME, "failure");
   const broken = await read(process.env.REJECTED);
   // Both verdicts must come from the same suite, even though the app changed.
@@ -23,6 +27,7 @@ if (process.argv[2] === "start") {
   assert.equal(healthy.suites[1].suite_sha256, orderHash);
   assert.equal(broken.suite_sha256, orderHash);
   assert.equal(broken.ok, false);
+  assert.equal(broken.outcome_declared, true);
   assert.equal(broken.cleanup.ok && broken.coverage.complete, true);
   const step = broken.steps[2];
   assert.equal(step.execution, "completed");

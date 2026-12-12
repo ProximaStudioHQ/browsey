@@ -23,7 +23,7 @@ With a viewport, `emulation` accepts `reducedMotion` (`reduce` or `no-preference
 | `action_duration` | `{"max_ms":1500}` | Wall time from invoking the typed action through its successful proof, including target resolution and browser round trips. At suite scope this checks the slowest proved action. |
 | `element_count`, `attribute_equals` | `{"selector":"li.issue","equals":3}`, `{"selector":"button","attribute":"aria-expanded","equals":"true"}` | Count or exact DOM attribute. |
 | `element_enabled`, `element_disabled`, `focused` | `{"selector":"#save"}` | Playwright enabled state or actual keyboard focus. Use a step such as `{"command":["press","Tab"]}` to exercise focus movement. |
-| `element_text`, `element_value` | `{"selector":"#status","equals":"Approved"}` | Exact rendered element text or current form-control value. Comparisons keep field contents out of diagnostics. |
+| `element_text`, `element_value` | `{"selector":"#status","equals":"Approved"}` | `element_text` requires one visible element and compares its `innerText` exactly. A hidden element fails even when its DOM text matches. `element_value` checks the current form-control value and keeps the value out of diagnostics. |
 | `element_box`, `in_viewport` | `{"selector":"nav","x":0,"height":48,"tolerance_px":1}`, `{"selector":"dialog[open]"}` | Specified bounding-box coordinates/dimensions or full containment in the current CSS viewport. |
 | `no_overlap`, `not_clipped` | `{"selector":"#save","other":"footer"}`, `{"selector":"#save"}` | Zero intersection area between rendered boxes or no overflow clipping by the element or its ancestors. Geometry uses axis-aligned CSS boxes. |
 | `viewport_fit` | Bare kind | The document has no horizontal overflow. |
