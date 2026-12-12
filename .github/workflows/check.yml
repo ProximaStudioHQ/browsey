@@ -59,17 +59,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/unpack"
-          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c *.sha256)
+          # Record the tested archive's digest outside the download. The
+          # artifact upload has its own digest for the outer transport ZIP.
+          read -r digest archive < "$RUNNER_TEMP"/dist/*.sha256
+          root=$(cd "$RUNNER_TEMP" && bash "$GITHUB_WORKSPACE/skills/browsey/scripts/unpack.sh" \
+            "$RUNNER_TEMP/dist/$archive" "$digest")
           if [[ "$RUNNER_OS" == macOS ]]; then
-            ditto -x -k "$RUNNER_TEMP"/dist/*.zip "$RUNNER_TEMP/unpack"
-            bash test/ci/standalone.sh "$RUNNER_TEMP/unpack/Browsey"
+            bash test/ci/standalone.sh "$root"
           else
-            tar -xzf "$RUNNER_TEMP"/dist/*.tar.gz -C "$RUNNER_TEMP/unpack"
-            cp test/ci/standalone.sh "$RUNNER_TEMP/unpack/smoke.sh"
-            docker build -f test/ci/standalone.Dockerfile -t browsey-test "$RUNNER_TEMP/unpack"
+            cp test/ci/standalone.sh "$(dirname "$root")/smoke.sh"
+            docker build -f test/ci/standalone.Dockerfile -t browsey-test "$(dirname "$root")"
             docker run --rm --network=none browsey-test
           fi
+          printf '### %s\n\nCommit `%s`\n\nArchive SHA-256 `%s`\n' \
+            "$archive" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep only tested private builds
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

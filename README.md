@@ -12,7 +12,7 @@ A project records the expected behavior in a JSON suite. Browsey performs each a
 
 ## Try it without changing your project
 
-The standalone preview includes the CLI, Node, its dependencies and a headless browser. Choose the archive for your OS and processor. Extract the entire folder. You can try it without Git, npm or an application checkout.
+The standalone preview includes the CLI, Node, its dependencies and a headless browser. You can try it without Git, npm or an application checkout. Start with the [agent prompt and download check](skills/browsey/references/standalone.md). Verify the archive against the approved build before extraction. If the source is uncertain or macOS blocks launch, stop and keep protections enabled.
 
 | From the extracted folder | Try the sample | Keep the CLI for your account |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ The standalone preview includes the CLI, Node, its dependencies and a headless b
 
 The sample submits the same order twice against separate disposable apps. Both show “Approval submitted”. One keeps the change. One returns 503. Browsey checks what survived reload and saves the failure screenshot. The installer runs this test on its copy before activating it. To use it in an app, run `~/.local/bin/browsey setup` in the app folder. No shell edits or global npm packages are needed.
 
-For agents use `./browsey demo --json` or `./browsey install --json`. See [standalone setup](skills/browsey/references/standalone.md) for the copyable agent prompt, checksums, Linux requirements, cloud workspaces and removal. These are internal builds. macOS signing and notarization are pending. Existing WSL users can try a Linux build inside WSL. Native Windows is unsupported.
+Once verified, agents can use `./browsey demo --json` or `./browsey install --json`. See [standalone setup](skills/browsey/references/standalone.md) for Linux requirements, cloud workspaces and removal. These are internal builds. macOS signing and notarization are pending. Existing WSL users can try a Linux build inside WSL. Native Windows is unsupported.
 
 ## Set up a local project with npm
 

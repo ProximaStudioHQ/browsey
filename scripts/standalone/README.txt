@@ -1,5 +1,10 @@
 Browsey  |  Standalone preview
 
+Only run this preview if the original archive matched the SHA-256 from an
+approved build record. A checksum from the same download alone cannot show
+who supplied it. macOS builds are unsigned and have not been notarized.
+Stop if blocked. Never override OS protections or use administrator access.
+
 Choose Try Browsey on macOS or run ./browsey demo in this folder.
 The sample app says “Approval submitted” even when the save fails. Browsey
 checks the browser request, the result on screen and what survives reload.
@@ -16,6 +21,4 @@ Use ./browsey doctor for launch problems and ./browsey --help for commands.
 The bundled browser is headless. Minimal Linux systems need Chromium's shared
 libraries. Windows users with WSL should extract the Linux archive inside WSL.
 
-This is a private preview. Check the supplied checksum before extraction.
-macOS builds have not gone through signing and notarization. Leave OS
-security controls enabled. The package contains third-party notices in runtime.
+The package contains third-party notices in runtime.

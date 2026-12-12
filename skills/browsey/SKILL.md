@@ -9,7 +9,7 @@ Use `verify` to check a change against a repeatable suite. Use a live session to
 
 ## Start here
 
-For a first trial use [standalone setup](references/standalone.md). Run `./browsey demo --json` from the extracted download. It checks the same order against a working and broken app on loopback. Report whether the sample ran and where its evidence lives. A passing demo provides no evidence about the user's app. Stop before installing or changing the project unless that is part of the request.
+For a standalone download follow [standalone setup](references/standalone.md) **before extraction**. Require a trusted source and an independently obtained SHA-256 for the approved build. Stop on a missing or mismatched digest or an OS security block. Never bypass protections. For a trial run `./browsey demo --json` from the verified folder. It checks the same order against a working and broken app on loopback. Report whether the sample ran and where its evidence lives. A passing demo provides no evidence about the user's app. Stop before installing or changing the project unless that is part of the request.
 
 Check whether the project runs [verification on GitHub Actions](references/github-actions.md). In a hosted-only project, use its checks for the current revision. Skip local browser installation, doctor and self-test. A pending, skipped, stale or cancelled job cannot verify the change. Use the project’s established review and push permissions. Inspect any failed bundle before retrying a consequential action.
 

@@ -8,6 +8,7 @@ bash -n "$ROOT/github-action/run.sh"
 bash -n "$ROOT/scripts/install-local.sh"
 bash -n "$ROOT/scripts/standalone/build.sh"
 bash -n "$ROOT/scripts/standalone/browsey"
+bash -n "$ROOT/skills/browsey/scripts/unpack.sh"
 
 node -e 'const pkg = require(process.argv[1]); if (!pkg.bin || !pkg.bin.browsey) throw new Error("package.json must expose bin.browsey");' "$ROOT/package.json"
 

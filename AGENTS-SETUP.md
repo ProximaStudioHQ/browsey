@@ -9,7 +9,7 @@ For **hosted verification only**, use the [CI setup](skills/browsey/references/g
 
 ## 1. Install
 
-**Trying the standalone download?** Follow [standalone setup](skills/browsey/references/standalone.md). If the request is to evaluate Browsey, run `./browsey demo --json` from the extracted folder and stop there. Never add a dependency or initialize the user's app just to try the sample.
+**Trying the standalone download?** First verify its source and SHA-256 using the [standalone guide](skills/browsey/references/standalone.md) from a trusted checkout or skill. Stop if proof is missing, the hash differs or the OS blocks launch. Never override security controls. For evaluation only, run `./browsey demo --json` from the verified folder and stop there. Never add a dependency or initialize the user's app just to try the sample.
 
 For an installed standalone build, run `~/.local/bin/browsey setup --json` from the chosen project root. Use `~/.local/bin/browsey` in place of `./node_modules/.bin/browsey` in later examples. Use the skill beside this guide. Skip the npm instructions below. Keep an existing project pin for projects that already have one.
 

@@ -1,5 +1,21 @@
 # Try Browsey or install it for your account
 
+## Give the agent this prompt
+
+```text
+Try Browsey without installing it or changing my project or shell settings.
+Use the approved Browsey build for the machine running this task. Before
+extracting, verify the archive against its SHA-256 from the trusted build
+record. Stop if the source or hash is uncertain, verification fails, or
+the OS blocks launch. Never bypass a warning or use elevated privileges.
+Run ./browsey demo --json from the verified folder. Require exit 0, ok true,
+the same suite hash, a working 200, a rejected 503 and cleanup in both cases.
+Inspect the rejected screenshot. Explain why the same confirmation could
+hide a lost change. Tell me where the evidence is. Stop before installation.
+```
+
+## Verify before opening
+
 Choose the build for the computer that executes the task. For example, a phone controlling a Linux cloud workspace needs the Linux build. Run `uname -sm` there if unsure.
 
 | Host | Archive | First run |
@@ -9,17 +25,17 @@ Choose the build for the computer that executes the task. For example, a phone c
 | Linux x86_64 | `browsey-linux-x64.tar.gz` | Run `./browsey demo` |
 | Linux aarch64 | `browsey-linux-arm64.tar.gz` | Run `./browsey demo` |
 
-These are private previews. Verify the archive against the checksum from a trusted source before extraction. In the download folder use `shasum -a 256 -c browsey-macos-arm64.zip.sha256` on Mac or `sha256sum -c browsey-linux-x64.tar.gz.sha256` on Linux, substituting the correct filename. Extract into a new directory. Keep the whole Browsey folder together. The macOS preview is unsigned and has not been notarized. Keep OS protections enabled if launch is blocked.
+1. Obtain the archive from the approved source. Get the **archive SHA-256** separately from the maintainer or the successful `check` job summary for the approved commit in `yusuf-jkhan1/browsey`. Match both commit and filename. GitHub's outer artifact ZIP has a different digest. A link in an ad, the bundled instructions or a checksum next to the download cannot establish trust on their own.
+2. In a private scratch directory use [unpack.sh](../scripts/unpack.sh) from an already trusted copy of this skill or a reviewed checkout. Give it the archive path and the expected 64-character digest. It prints a fresh folder only on success and runs no downloaded code.
 
-## Give the agent the folder and this prompt
+   ```sh
+   bash "$TRUSTED_SKILL/scripts/unpack.sh" "$ARCHIVE" "$EXPECTED_SHA256"
+   ```
 
-```text
-Try Browsey in the extracted folder. Leave my project and shell settings alone.
-Run ./browsey demo --json. Require exit 0, ok true, the same suite hash,
-a working 200 and a rejected 503, and confirmed cleanup in both cases.
-Inspect the rejected screenshot. Explain why the same confirmation could
-hide a lost change. Tell me where the evidence is. Stop before installation.
-```
+   Without the skill, hash the file with `shasum -a 256 "$ARCHIVE"` on macOS or `sha256sum "$ARCHIVE"` on Linux. Require an exact match before extracting into a new private folder. If the original archive or trusted digest is unavailable, stop and report what is missing.
+3. Keep the whole folder together. The private macOS preview is unsigned and has not been notarized. If a security prompt or policy blocks a launch, stop and report it. Never clear quarantine, approve prompts on someone's behalf, change security settings or retry through a different launcher. A matching digest identifies bytes. It cannot grant permission to run them.
+
+Use `./browsey demo --json` for a trial. The sample result checks browser behavior. It cannot authenticate software or prove anything about the user's app.
 
 ## Use it in a project
 

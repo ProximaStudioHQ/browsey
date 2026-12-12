@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { machine, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,45 @@ async function fixture(t) {
   await build("a");
   return { home, root, link, build };
 }
+
+test("the trusted skill rejects a substituted archive even with a matching sidecar", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "browsey download-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../../skills/browsey/scripts/unpack.sh", import.meta.url));
+  const run = promisify(execFile);
+  const cpu = machine() === "x86_64" ? "x64" : "arm64";
+  const mac = process.platform === "darwin";
+  const file = mac ? `browsey-macos-${cpu}.zip` : `browsey-linux-${cpu}.tar.gz`;
+  const archive = path.join(dir, file);
+  const digest = async () => createHash("sha256").update(await readFile(archive)).digest("hex");
+  const unpack = (...args) => run("/bin/bash", [script, ...args], { cwd: dir });
+
+  await mkdir(path.join(dir, "Browsey"));
+  await writeFile(path.join(dir, "Browsey/browsey"), "#!/bin/sh\nexit 73\n", { mode: 0o755 });
+  if (mac) await run("ditto", ["-c", "-k", "--keepParent", "Browsey", file], { cwd: dir });
+  else await run("tar", ["-czf", file, "Browsey"], { cwd: dir });
+  // The test launcher must stay inert and retain macOS download checks.
+  const quarantine = "0083;619ab321;Safari;";
+  if (mac) await run("xattr", ["-w", "com.apple.quarantine", quarantine, archive]);
+  const expected = await digest();
+  const { stdout } = await unpack(archive, expected);
+  const launcher = path.join(stdout.trim(), "browsey");
+  assert.equal(await readFile(launcher, "utf8"), "#!/bin/sh\nexit 73\n");
+  if (mac) {
+    const metadata = await run("xattr", ["-p", "com.apple.quarantine", launcher]);
+    assert.equal(metadata.stdout.trim(), quarantine);
+  }
+
+  // No download-controlled checksum can authorize extraction.
+  await writeFile(archive, "substituted");
+  await writeFile(archive + ".sha256", `${await digest()}  ${file}\n`);
+  const before = await readdir(dir);
+  await assert.rejects(unpack(archive), /TRUSTED_SHA256/);
+  await assert.rejects(unpack(archive, "bad"), /TRUSTED_SHA256/);
+  await assert.rejects(unpack(archive, expected), /SHA-256 mismatch/);
+  await assert.rejects(unpack("wrong-platform.zip", expected), /for this host/);
+  assert.deepEqual(await readdir(dir), before);
+});
 
 test("a standalone install checks the copy, keeps relative links and rechecks on repeat", async t => {
   const { home, root, link } = await fixture(t);
