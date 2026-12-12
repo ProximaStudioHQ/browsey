@@ -1,19 +1,28 @@
-# Bootstrap Browsey for This Project
+# Browsey for coding agents
 
-You are an agent setting up **Browsey** (real-browser frontend verification)
-for the project you're currently in. For evaluation only, follow **Evaluate first** and stop. For installation, start at **1. Install**. After setup,
-`verify` should be a routine part of the frontend
-edit loop, backed by a small suite library checked into this repo.
+Choose the path that matches the request.
 
-For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of the local browser installation below. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
+- **Evaluate** — read [Evaluate first](#evaluate-first) and stop before installation.
+- **Set up an application** — start at [step 1](#1-install).
+- **Already installed** — start at [step 2](#2-learn-the-app). For later changes, use the [verification skill](skills/browsey/SKILL.md).
+
+For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of local browser installation. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
 
 ## Evaluate first
 
-For a trial, stop at the end of this section. Leave the user's project,
-settings and dependencies untouched. Use a disposable copy of this source tree
-on macOS or Linux with Node 20.9 or newer.
-Run these commands there. If dependencies and Chromium are already present,
-only the final command is needed.
+Leave the user's project, settings and dependencies untouched. Use only
+authorized code and tests. Do not read chat history or upload project data.
+
+**Without installing anything**, inspect the [saved run](skills/browsey/examples/profile-save/recorded.json),
+[test](skills/browsey/examples/profile-save/profile.suite.json) and
+[failure screenshot](skills/browsey/examples/profile-save/reopened-profile.png).
+Paths in the saved run are relative to the recording. Report it as recorded
+evidence. If the user requested a live run and it is blocked, state the blocker.
+
+**To run it locally**, use a disposable checkout of
+`https://github.com/ProximaStudioHQ/browsey.git` on macOS or Linux with
+Node 20.9+ and npm. Run these commands inside that checkout. If dependencies
+and Chromium are already present, only the final command is needed.
 
 ```sh
 npm ci
@@ -25,7 +34,7 @@ If needed, install Chromium using `./node_modules/.bin/agent-browser install`
 in that copy. The example uses a loopback server, a real browser and synthetic
 data. It requires no project credentials or model API.
 
-**Inspect the evidence before recommending anything.** Read the returned
+**For either path**, read the returned
 `suite`. For each case, compare the save response and visible confirmation
 with the fresh profile's `observed` value and the independent `server_digest`.
 Open the local `screenshot_path` for the failed check if your tools allow it.
@@ -60,7 +69,9 @@ For an installed standalone build, run `~/.local/bin/browsey setup --json` from 
 
 ### npm projects
 
-If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. Use a reviewed archive. From a separate Browsey checkout, `npm pack` creates the archive. Put it in the app’s `vendor/` directory and run this command from the application root on macOS or Linux with Node 20.9+ and npm.
+If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. If the application already pins Browsey in a lockfile, reuse it. For a new npm dependency, use the reviewed GitHub revision from the [project setup instructions](README.md#set-up-a-project) with `setup --json`, or install from a reviewed archive.
+
+From a separate Browsey checkout, `npm pack` creates the archive. Put it in the app’s `vendor/` directory and run this command from the application root on macOS or Linux with Node 20.9+ and npm.
 
 <!-- x-release-please-start-version -->
 ```sh
@@ -69,7 +80,6 @@ npm install -D ./vendor/browsey-1.9.0.tgz && ./node_modules/.bin/browsey setup -
 <!-- x-release-please-end -->
 
 In a fresh worktree with a pinned lockfile and archive run `npm ci && ./node_modules/.bin/browsey setup --json`. Never use `npx browsey`. It can fetch an unrelated package. Do not substitute a global installation.
-
 
 Require exit 0 and `ok: true`. Setup initializes the project marker, checks the local dependencies and browser, and proves a form save, screenshot and cleanup on a loopback fixture. The marker alone proves nothing about readiness. Use `--no-download` to forbid downloading missing Chromium. If setup fails, inspect `phase` and `error`, correct the problem and rerun. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` must work. On minimal Linux systems ask the environment owner for the browser libraries or use hosted verification.
 
@@ -95,7 +105,7 @@ Before editing the application, identify a flow that matters, a seeded starting 
 
 Run `./node_modules/.bin/browsey verify verify/smoke.suite.json --require-outcome --brief`. Validate the expected failure with a controlled fault, reset test data, then rerun unchanged. For an older release check `verify --help` and use the flags supported by that version. Require evidence of monitoring and cleanup before claiming success. If coverage is unavailable, record the gap.
 
-## 5. Bake it into the loop
+## 5. Rerun the test after future edits
 
 - Follow the project’s conventions for agent instructions. With permission, add a short line to this project's `CLAUDE.md`/`AGENTS.md`: after changing
   frontend code, run `./node_modules/.bin/browsey verify <suite> --require-outcome --brief` or inspect the hosted check on the current revision before

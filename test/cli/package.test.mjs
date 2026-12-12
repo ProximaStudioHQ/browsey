@@ -1,6 +1,7 @@
 import { readdir as listEntries } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,8 +55,17 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     await access(path.join(packed, "skills/browsey/scripts/unpack.sh"));
     await access(path.join(packed, "AGENTS-SETUP.md"));
     await access(path.join(packed, "src/cli/benchmark.mjs"));
-    await access(path.join(packed, "skills/browsey/examples/profile-save/profile.suite.json"));
-    await access(path.join(packed, "skills/browsey/examples/profile-save/server.mjs"));
+    const sample = path.join(packed, "skills/browsey/examples/profile-save");
+    await access(path.join(sample, "server.mjs"));
+    const recorded = JSON.parse(await readFile(path.join(sample, "recorded.json"), "utf8"));
+    assert.equal(recorded.suite, "profile.suite.json");
+    const suite = await readFile(path.join(sample, recorded.suite));
+    assert.equal(createHash("sha256").update(suite).digest("hex"), recorded.suite_sha256);
+    assert.deepEqual(recorded.cases.map(c => c.suite_passed), [true, false, true]);
+    assert.ok(recorded.cases.every(c => c.confirmation_only_passed && c.cleanup_ok));
+    const failure = recorded.cases[1];
+    assert.equal(failure.screenshot_path, "reopened-profile.png");
+    await access(path.join(sample, failure.screenshot_path));
     await access(path.join(packed, "src/screenshots/transform.mjs"));
     await access(path.join(packed, "scripts/install-local.sh"));
     await access(path.join(packed, "scripts/migrate-legacy-runtime.mjs"));

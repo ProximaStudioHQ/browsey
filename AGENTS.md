@@ -1,6 +1,20 @@
 # Working on Browsey
 
-For setup in another project, see [AGENTS-SETUP.md](AGENTS-SETUP.md).
+Start with the user's goal. Only install tools or change project instructions when the user requests it.
+
+| Goal | Starting point |
+| --- | --- |
+| Decide whether Browsey would help | [Evaluate first](AGENTS-SETUP.md#evaluate-first). Inspect the [recording](skills/browsey/examples/profile-save/recorded.json) without installation. Stop after the recommendation. |
+| Install in an application | [Project setup](AGENTS-SETUP.md#1-install). Respect the app's existing lockfile. Setup proves browser readiness only. |
+| Test a change in an application | [Browsey skill](skills/browsey/SKILL.md), [authoring](skills/browsey/references/authoring.md) and [assertions](skills/browsey/references/assertions.md). |
+| Change Browsey itself | Follow the [source map](src/AGENTS.md) and the nearest directory instructions. See [the verification runner](src/verify/AGENTS.md) for verdicts and [the action](github-action/AGENTS.md) for CI. |
+
+Use `./bin/browsey` in this checkout and `./node_modules/.bin/browsey` in an
+npm consumer. Never use `npx browsey`. It can resolve an unrelated package.
+Check the independent outcome, exit code and relevant suite results. Report
+any unverified behavior.
+
+## Contributing
 
 For changes to Browsey itself, use Node.js 20.9 or later on macOS or Linux.
 Run `npm ci` and `npm run check` from the repository root. For changes to

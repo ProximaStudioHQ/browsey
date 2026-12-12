@@ -8,6 +8,13 @@ We gave Claude Code ten [ByteDance Web-Bench assignments](https://github.com/byt
 
 **The clearest result was reuse.** When asked to use Browsey, Haiku saved two test suites, grew the set to four, then six. After adding editing and search, it ran all four earlier suites unchanged. The six Browsey suites caught nine of ten planted bugs twice each. The Playwright checks in that same project caught all ten. This was a supplemental run with an explicit instruction to use Browsey.
 
+<picture>
+  <source media="(max-width: 700px)" srcset="../../docs/images/benchmark-mobile.svg">
+  <img width="100%" src="../../docs/images/benchmark.svg" alt="Claude Code alone caught two of eight shared bugs. The requested Browsey suites caught seven. The agent saved two, then four, then six Browsey suites.">
+</picture>
+
+**Why 7/8 in this chart?** We can compare eight bugs across projects. The baseline tests caught two. The requested Browsey suites caught seven. They missed a change in row height. Playwright caught all eight, so the combined command also scored eight. The [case breakdown](../../README.md#what-did-the-tests-catch) and [method](method.md) explain the exclusions.
+
 ## One failure you can inspect
 
 The blog starts with two posts. We froze the header count at two, then ran Haiku's [existing delete test](suites/blog-delete.suite.json). The click worked. Only “Morning” remained. The counter still read **2**. Browsey returned `element_text`, expected `"1"`, observed `"2"`, plus this screenshot. The magenta block masks the search field in the captured evidence.

@@ -1,0 +1,56 @@
+{
+  "recorded_at": "2026-12-12",
+  "revision": "8115fb3a16c6119bd37a8858bb880b6a1bbcd839",
+  "benchmark": "profile-save-v1",
+  "browsey_version": "1.9.0",
+  "ok": true,
+  "suite": "profile.suite.json",
+  "suite_sha256": "0663b3fe7b8f39a4729e3a7ecbd6cadc947b395feb9563af35523d277d47558d",
+  "cases": [
+    {
+      "version": "working",
+      "ok": true,
+      "suite_passed": true,
+      "saved_visible": true,
+      "save_http_status": 200,
+      "save_requests": 1,
+      "profile_reads": 1,
+      "server_digest": "On",
+      "confirmation_only_passed": true,
+      "expected": "Weekly digest: On",
+      "observed": "Weekly digest: On",
+      "screenshot_path": null,
+      "cleanup_ok": true
+    },
+    {
+      "version": "dropped_write",
+      "ok": true,
+      "suite_passed": false,
+      "saved_visible": true,
+      "save_http_status": 200,
+      "save_requests": 1,
+      "profile_reads": 1,
+      "server_digest": "Off",
+      "confirmation_only_passed": true,
+      "expected": "Weekly digest: On",
+      "observed": "Weekly digest: Off",
+      "screenshot_path": "reopened-profile.png",
+      "cleanup_ok": true
+    },
+    {
+      "version": "repaired_redesign",
+      "ok": true,
+      "suite_passed": true,
+      "saved_visible": true,
+      "save_http_status": 200,
+      "save_requests": 1,
+      "profile_reads": 1,
+      "server_digest": "On",
+      "confirmation_only_passed": true,
+      "expected": "Weekly digest: On",
+      "observed": "Weekly digest: On",
+      "screenshot_path": null,
+      "cleanup_ok": true
+    }
+  ]
+}

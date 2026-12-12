@@ -1,54 +1,120 @@
-# Browsey Agent Toolkit
+<img src="docs/images/browsey.png" width="100%" alt="Browsey Agent Toolkit — Let your agent check its work. A pink desktop computer shows a check mark.">
 
-Browsey lets a coding agent check a change in a real browser and save the test
-in your project. You can run that test again after the next change without
-calling a model. A failed check gives you the relevant action, the result
-and, when available, a screenshot.
+**Browsey lets your coding agent test a change in a real browser and save the test in your project.** The next time someone edits that page, you can run the same check locally or on a pull request without calling a model.
 
-For example, an app can say “Saved” after a request succeeds and still lose a
-setting. Browsey can reopen the profile and check the value the user will see.
+[Try the sample](#try-it-on-a-sample-app) · [Set up Browsey](#set-up-a-project) · [Benchmark](#what-did-the-tests-catch) · [Agent guide](AGENTS-SETUP.md) · [CLI reference](docs/cli.md)
 
-[Evaluate Browsey](#try-it-on-a-sample-app) · [Set up a project](#set-up-a-project) · [Agent guide](AGENTS-SETUP.md) · [GitHub Actions](skills/browsey/references/github-actions.md) · [Benchmark](benchmarks/web-bench-haiku/README.md)
+## What happens after you click Save?
+
+Say you ask your agent to add a weekly email digest. It turns the switch on, clicks Save and sees a confirmation. Everything looks fine until you come back.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/save-mobile.svg">
+  <img width="100%" src="docs/images/save.svg" alt="Illustration of the broken sample. Weekly digest is on and the app says Saved. When the profile reopens, the setting is off.">
+</picture>
+
+The important part of [this test](skills/browsey/examples/profile-save/profile.suite.json) is the **second visit**. Your agent specifies what should still be true. Browsey runs the steps, compares the page with that expectation and shows [what the browser actually saw](skills/browsey/examples/profile-save/reopened-profile.png) if the check fails.
+
+## What did the tests catch?
+
+We asked Claude Code to build a React blog in three rounds. Then we froze its tests, broke one feature at a time and ran the tests again without the agent.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/images/benchmark-mobile.svg">
+  <img width="100%" src="docs/images/benchmark.svg" alt="On eight comparable bugs, Claude Code’s baseline tests caught two. The requested Browsey suites caught seven. Saved suites grew from two to four to six, with all four earlier suites unchanged.">
+</picture>
+
+The baseline tests caught **2 of 8** comparable bugs. When we asked the agent to write Browsey tests, those suites caught **7 of 8**. By the last round, the agent was still running all four earlier suites unchanged.
+
+This was a small study using Haiku 5.5 at medium effort, with one app per setup. The agent also wrote Playwright checks in the Browsey project. Those caught all eight and are excluded from the Browsey score.
+
+<details>
+<summary><strong>See the eight bugs and how we scored them</strong></summary>
+
+| Change we made | Claude Code alone | Browsey suites |
+| --- | --- | --- |
+| Wrong greeting in the header | Caught | Caught |
+| Wrong post content | Caught | Caught |
+| Close leaves the form open | Missed | Caught |
+| Form counter stops updating | Missed | Caught |
+| Post count stuck after deletion | Missed | Caught |
+| Delete leaves the post in place | Missed | Caught |
+| Typing in search has no effect | Missed | Caught |
+| Rows grow from 40 to 67 pixels | Missed | Missed |
+
+Each key in the chart represents a row above. A solid key means the test caught the change. On the right, pink windows are new suites and outlines are earlier suites that ran unchanged.
+
+We compared only bugs where the reference check passed on both working apps and failed after we introduced the bug. That excluded two cases involving creating and editing posts. A separate Playwright project also caught all eight. This experiment measures the tests the agent left behind on these apps. It cannot predict the effect of installing Browsey on another project.
+
+[Full study](benchmarks/web-bench-haiku/README.md) · [Method](benchmarks/web-bench-haiku/method.md) · [Saved suites](benchmarks/web-bench-haiku/suites) · [Check the results](benchmarks/web-bench-haiku/harness/check_results.py)
+
+</details>
+
+[Inspect a real failure](benchmarks/web-bench-haiku/README.md#one-failure-you-can-inspect) · [Read the full benchmark](benchmarks/web-bench-haiku/README.md)
 
 ## Try it on a sample app
 
-Use a separate checkout on macOS or Linux with Node.js 20.9+ and npm. The
-sample uses synthetic data and a local server. Run these commands from the
-Browsey checkout.
+[View the recorded run](skills/browsey/examples/profile-save/recorded.json) or run it yourself. The same test visits three versions of the settings page. All three show **Saved** and return HTTP 200. Reopening the profile shows **On → Off → On**. Only the middle version should fail.
 
-```sh
-npm ci
-./bin/browsey doctor
-./bin/browsey benchmark --json
-```
+<details>
+<summary><strong>Ask your agent whether Browsey would help</strong></summary>
 
-If Chromium is missing, run `./node_modules/.bin/agent-browser install` and
-retry the benchmark.
-
-One [verification suite](skills/browsey/examples/profile-save/profile.suite.json)
-turns on a weekly digest, clicks Save and opens a fresh profile. Three local
-versions return HTTP 200 and show “Saved”. One discards the change. A
-confirmation-only check would accept all three. The fresh read has to catch
-the lost update and still pass after the form layout changes.
-
-Run without `--json` for a readable comparison. With JSON, compare
-`confirmation_only_passed` with `suite_passed` for each version. Open the
-temporary PNG at `screenshot_path` to see the failed read. The saved test
-explicitly asks for that read. Browsey cannot infer what should persist.
-
-**Copy this for your agent to evaluate Browsey before adopting it**
+Copy this prompt into your coding agent. It can give you a recommendation without adding Browsey to your project.
 
 ```text
-Would Browsey catch a bug our current tests would miss? Evaluate it without
-changing this project, installing anything here or uploading project data.
-Use a disposable Browsey checkout of this revision. Follow only “Evaluate
-first” in AGENTS-SETUP.md. Inspect the actual browser evidence. Then trace
-one real action in this project from a user’s click to the test that checks
-its outcome. Cite files. Tell me whether to try Browsey, extend our current
-tests, or skip it. Stop before setup.
+Would Browsey catch a bug our current tests would miss?
+Read https://github.com/ProximaStudioHQ/browsey/blob/main/AGENTS-SETUP.md
+and follow only “Evaluate first”. Use the recorded example or run the
+sample in a disposable checkout. Tell me which you used.
+
+Find one real flow in our app. If the server reported success but
+discarded the change, which assertion in a test we run would fail?
+Cite the files and explain the impact in plain language. Recommend
+trying Browsey, improving an existing test, or skipping it. If you
+lack evidence, say so. Leave this project unchanged and keep its
+data private. Stop before setup.
 ```
 
+</details>
+
+<details>
+<summary><strong>Run the three versions in a local browser</strong></summary>
+
+Use a separate Browsey checkout on macOS or Linux with Git, npm and Node.js 20.9 or newer. The sample runs on your machine with synthetic data. You don't need an app login or a model API key.
+
+```sh
+git clone https://github.com/ProximaStudioHQ/browsey.git
+cd browsey
+npm ci
+./bin/browsey doctor
+./bin/browsey benchmark
+```
+
+If the diagnostic reports a missing browser, install Chromium with `./node_modules/.bin/agent-browser install` and rerun the sample. Use `./bin/browsey benchmark --json` to compare `confirmation_only_passed` and `suite_passed` from the same session. The sample succeeds when the suite rejects the lost save and passes on the working and redesigned pages.
+
+</details>
+
 ## Set up a project
+
+From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/8115fb3a16c6119bd37a8858bb880b6a1bbcd839).
+
+```sh
+npm install -D github:ProximaStudioHQ/browsey#8115fb3a16c6119bd37a8858bb880b6a1bbcd839 && ./node_modules/.bin/browsey setup
+```
+
+Setup creates or reuses `.browsey/config.json`, looks for a local browser and downloads Chromium only if needed. It saves a form on a disposable page and checks the result. Once that works, give your agent a flow to test in your app.
+
+```text
+Follow node_modules/browsey/AGENTS-SETUP.md from step 2. Pick one
+important flow in this app. Write a test that passes when it works
+and fails for the right reason on a controlled fault. Restore the
+test data, rerun the same test and show me the evidence.
+```
+
+Keep the manifest, lockfile, project marker and tests together in version control. Use the project binary. Never use `npx browsey`. It can fetch an unrelated package.
+
+<details>
+<summary><strong>Install from a checkout, reuse a lockfile or control browser downloads</strong></summary>
 
 Run `npm pack` in the reviewed Browsey checkout. Put the resulting archive
 in the app’s `vendor/` directory. From the root of the app, run this command.
@@ -63,19 +129,12 @@ If the project already has Browsey in its lockfile, run
 `npm ci && ./node_modules/.bin/browsey setup`. Keep the archive available for CI.
 For standalone builds, follow the [download and verification guide](skills/browsey/references/standalone.md).
 
-Setup creates or reuses `.browsey/config.json`. It launches an existing browser first and downloads pinned Chromium only if automatic discovery reports Chrome missing. It fills and saves a form on a disposable local page, checks the result, captures a screenshot and confirms cleanup. **Ready** means the tool works. Your app still needs its own test.
+`setup --json` returns a readiness receipt. `setup --no-download` allows only existing browsers. `doctor` remains a read-only launch diagnostic. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` takes precedence. Minimal Linux images need the Chromium system libraries. Setup never runs sudo. Use the [hosted workflow](skills/browsey/references/github-actions.md) if you only want to run browser tests in CI.
 
-Give your agent this prompt after setup.
+</details>
 
-```text
-Follow node_modules/browsey/AGENTS-SETUP.md from step 2. Pick one important flow in this app. Write a repeatable suite and demonstrate that it passes on working behavior and fails for the right reason on a controlled fault. Restore test data and report the evidence.
-```
-
-- `setup --json` returns a readiness receipt. `setup --no-download` allows only existing browsers. `doctor` remains a read-only launch diagnostic. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` takes precedence. Minimal Linux images need the Chromium system libraries. Setup never runs sudo.
-- Keep the lockfile, manifest, marker and suites together. No global installation or npm script is required. Never use `npx browsey`. It can fetch an unrelated package when the local dependency is absent.
-- Prefer to keep browsers off the developer machine? Use [GitHub Actions](skills/browsey/references/github-actions.md) below and skip local setup.
-
-## Verify pull requests on GitHub Actions
+<details>
+<summary><strong>Run tests on pull requests with GitHub Actions</strong></summary>
 
 Browsey includes a [workflow template](examples/github-actions-verify.yml) and a [setup guide](skills/browsey/references/github-actions.md) for GitHub-hosted Ubuntu. A developer can push a change without installing or running Chromium locally. The job starts the project's disposable app, waits for readiness, runs the suites serially and stops the app. A newer commit cancels stale work for that pull request.
 
@@ -93,7 +152,19 @@ After installing a locked dependency and building the app, the workflow uses the
 
 Here the project expects two suites. Changing that count requires an explicit update. The job summary shows the result, coverage, cleanup and failed checks. Detailed failure uploads are off by default. With synthetic fixtures, set `upload-failure: 'true'` to keep a one-day portable report with masked screenshots and event evidence.
 
-## Run the order example
+</details>
+
+## Inside the toolkit
+
+| If you want to… | Start here |
+| --- | --- |
+| Give an agent the workflow | [Agent setup](AGENTS-SETUP.md) · [Browsey skill](skills/browsey/SKILL.md) |
+| Write a browser test | [Authoring guide](skills/browsey/references/authoring.md) · [Assertions](skills/browsey/references/assertions.md) · [Example suites](skills/browsey/examples) |
+| See how a click becomes a verdict | [Runner walkthrough](src/verify/AGENTS.md) · [Implementation](src/verify/runner.mjs) · [Failure model](docs/failure-model.md) |
+| Drive a browser or replay a workflow | [CLI reference](docs/cli.md) · [Recipes](skills/browsey/references/reuse.md) · [Runtime](docs/cli.md#driving-the-browser-runtime) |
+
+<details>
+<summary><strong>Walk through a rejected order and a cancelled action</strong></summary>
 
 The example opens an order dialog, moves focus with Tab, clicks Approve, checks the POST and rendered state, then reloads. Both API versions display **Approval submitted**. One returns 503 and leaves the order pending. The same suite must accept one and reject the other. A second suite cancels with Escape and checks that no POST occurred.
 
@@ -125,482 +196,10 @@ Use `--brief --require-outcome` for agent loops and `--json` for full receipts. 
 
 Local Chromium is the default. Steel is a hosted browser for reachable sites. The automated verification lane exercises local Chromium. Steel's attachment contract has test doubles, and requires a separate live check with credentials. The library also ships a Firecrawl adapter for non-sessionful workflows.
 
-## Usage
+</details>
 
-The examples use the installed project binary. In the Browsey source checkout substitute `./bin/browsey`. For a shared agent environment, `npm run install-local` from the checkout installs the CLI and skill outside the application.
-
-`browsey init` creates only `.browsey/config.json`, the committed marker for
-the checkout. After that, relative verification suite and storage-state paths
-resolve from that root even when the agent runs Browsey from a nested
-directory. Re-running init is safe; Browsey refuses to overwrite malformed or
-unsupported config.
-
-To diagnose the local installation independently, run the two checks separately.
-
-```sh
-./node_modules/.bin/browsey doctor
-./node_modules/.bin/browsey self-test
-```
-
-Then use a persistent browser session:
-
-```sh
-./node_modules/.bin/browsey session start https://example.com --json
-./node_modules/.bin/browsey page <session-id> --json
-./node_modules/.bin/browsey screenshot <session-id> --json
-./node_modules/.bin/browsey session status <session-id> --json
-./node_modules/.bin/browsey session stop <session-id> --json
-```
-
-An authenticated session can reuse a Browsey-owned named profile or seed a
-provider-supported Playwright storage-state file. Send either option through
-stdin so its reference does not appear in the process list:
-
-```sh
-printf '%s' '{"url":"https://example.com/account","profile_key":"account"}' \
-  | ./node_modules/.bin/browsey session start --input - --json
-
-printf '%s' '{"url":"https://example.com/account","storage_state":"./private/auth.storage.json"}' \
-  | ./node_modules/.bin/browsey session start --input - --json
-```
-
-Use one mechanism per session. `profile_key` refers to state managed under
-Browsey's machine-local store; `storage_state` names an existing file and does
-not place its contents in the command or receipt.
-
-For a known long-running workflow, opt that session into longer bounded leases:
-
-```sh
-./node_modules/.bin/browsey session start https://example.com \
-  --idle-lease-ms 900000 \
-  --hard-lease-ms 3600000 \
-  --json
-```
-
-Screenshots can be kept small for vision models without changing the browser
-viewport or responsive layout:
-
-```sh
-./node_modules/.bin/browsey screenshot <session-id> --detail low --format jpeg --quality 60 --json
-./node_modules/.bin/browsey screenshot <session-id> --target "main" --detail standard --json
-./node_modules/.bin/browsey screenshot <session-id> --full-page --annotate --detail low --json
-```
-
-`low`, `standard`, and `high` are post-capture pixel budgets. The receipt
-returns an opaque `evidence:<id>` reference and image metadata, never a local
-path or base64 blob. An authenticated server consumer retrieves the bytes with
-`GET /evidence/:id`.
-
-Routine mutations use the typed action rail. Read sensitive JSON from stdin so
-values do not appear in the process list:
-
-```sh
-printf '%s' '{"action":{"type":"fill","target":{"role":"textbox","name":"Email"},"value":"person@example.com"}}' \
-  | ./node_modules/.bin/browsey action <session-id> --input - --json
-```
-
-A click must say how Browsey should prove the effect:
-
-```sh
-printf '%s' '{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}' \
-  | ./node_modules/.bin/browsey action <session-id> --input - --json
-```
-
-Other entry points:
-
-```sh
-./node_modules/.bin/browsey verify path/to/x.suite.json  # repeatable frontend verification
-./node_modules/.bin/browsey inspect https://example.com  # one-shot page inspection
-./node_modules/.bin/browsey serve                        # authenticated HTTP API
-./node_modules/.bin/browsey --help
-```
-
-`verify` exit codes: **0** pass · **1** a step/assertion failed · **2** usage,
-file, or parse error.
-
-Flags:
-
-- `verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--expected-sha256 <hex>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]`
-- `inspect <url> [--json] [--screenshot] [--settle <ms>]`
-
-Persistent local runtimes start automatically over an owner-only Unix socket.
-Sessions have idle and maximum-lifetime leases as a crash backstop, but callers
-should still run `session stop` in cleanup. Defaults remain five idle minutes
-and thirty total minutes. Per-session values are bounded to one day idle and
-seven days total; a runtime operator can lower those ceilings with
-`BROWSEY_SESSION_MAX_IDLE_MS` and `BROWSEY_SESSION_MAX_HARD_MS`. A provider may
-still end its browser earlier. After Browsey reaps a lease-expired session, a
-later `session_expired` receipt includes the last safe HTTP(S) URL when one was
-observed, as a cheap restart hint—not a claim that destroyed state is resumable.
-
-## Capture once, replay without a model
-
-For stable read-only acquisition work, an agent can capture one successful
-browser run and promote the safe parts into an immutable Recipe. Healthy
-Recipe replay uses ordinary Browsey actions and page maps, makes zero
-Browsey-side model calls, and returns a proved Acquisition Receipt.
-
-```sh
-# Start an empty journal.
-./node_modules/.bin/browsey capture start --json
-
-# Join one complete browser session to it.
-./node_modules/.bin/browsey session start --capture <capture-id> --json
-./node_modules/.bin/browsey action <session-id> --capture <capture-id> --input - --json
-./node_modules/.bin/browsey page <session-id> --capture <capture-id> --json
-./node_modules/.bin/browsey session stop <session-id> --capture <capture-id> --json
-
-# Finalize and compile it using an explicit extraction/output declaration.
-./node_modules/.bin/browsey capture finish <capture-id> --json
-./node_modules/.bin/browsey recipe promote <capture-id> --input promotion.json
-
-# Optional: turn selected safe URL values into named typed inputs.
-./node_modules/.bin/browsey recipe inspect <recipe-id> --version 1 --eligible-inputs
-./node_modules/.bin/browsey recipe derive <recipe-id> 1 --input derive.json
-./node_modules/.bin/browsey recipe tool <recipe-id> --version 2
-
-# A candidate must prove itself before it can become active. V3 specifically
-# requires an alternate parameter input.
-./node_modules/.bin/browsey recipe validate <recipe-id> <version> --provider local
-./node_modules/.bin/browsey recipe activate <recipe-id> <version> --input activation.json
-./node_modules/.bin/browsey recipe replay <recipe-id> --provider local
-```
-
-Recipe v1 is intentionally narrow: literal navigation, exact semantic link
-following with URL proof, and bounded extraction from a complete page map.
-Fills, buttons, arbitrary commands, redacted URLs, incomplete observations,
-and failed operations make the whole capture `not_compilable`; Browsey never
-writes a partial Recipe. If a page later drifts, replay returns
-`repair_required` with null output and diagnostic evidence. The caller can
-run a fresh discovery, validate a new candidate, and atomically activate it.
-
-Library consumers can import capture and Recipe APIs from `browsey/capture`
-and `browsey/recipes`. The authenticated HTTP service exposes the same
-capture, lifecycle, validation, and replay nouns.
-
-Recipe schema v2 adds only optional entry guards. A guard checks current state
-after the session starts and before node zero—for example, that the expected
-account UI is visible—and returns `auth_required` or `page_drifted` before
-replay can do work. Selector guards use a fixed direct-DOM check; an
-accessibility snapshot is never treated as proof that a selector is absent.
-Recipe v1 remains valid and immutable.
-
-Recipe schema v3 adds explicit parameterized replay without turning Recipes
-into string templates. Browsey can list eligible whole path segments, query
-values, and structured fragment-query values from a literal v1/v2 Recipe. A
-human or agent selects those slots once and supplies each input's stable name,
-plain-English title and description, closed JSON Schema, and one built-in
-codec. The origin, route structure, parameter names, actions, proofs,
-extraction, and output schema stay immutable.
-
-Every v3 replay validates and binds all inputs before browser acquisition,
-installs the Recipe's exact host allowlist for Local or Steel, proves the
-assembled final URL, and keeps bound values out of public Recipes, receipts,
-traces, and generated tool definitions. Activation requires a successful
-validation with canonical values different from the captured baseline; the
-private store compares keyed HMAC commitments and never persists the raw
-values. Derivation can explicitly add fixed CDN/API resource hosts that the
-page requires, but replay inputs can never change them. Private-network
-destinations are denied by default. An explicit Local development Recipe may
-opt in; Steel may not.
-
-Recipe schema v4 adds one narrower fallback for filters that cannot be reduced
-to a stable URL: exact native GET forms. It can set exact text/search/date/
-month/week/time/number fields, native selects, and checkboxes; prove their
-private state; submit one inspected GET form; wait for closed stable result
-proofs; and extract through the existing page-map contract. It has no generic
-click node, POST, script hook, branch, loop, or repair brain.
-
-The v4 and v5 guard connects through CDP before target navigation. It checks the
-host, method, body and override policy, including redirects in the guarded tab.
-It blocks WebSockets and requests service-worker bypass. The Local tests use
-loopback servers and check that a redirect to an undeclared host never arrives.
-Host checks cannot pin the browser's DNS resolution. Use network isolation for
-untrusted sites. Live hosted behavior needs separate confirmation. A seeded profile is read without writeback. Replay returns output
-only when control proofs, GET-form inspection, stable result proofs, extraction,
-output schema, cleanup, and final protocol attestation all pass. Lost
-attestation after submit is `effect_uncertain` with null output and no automatic
-retry.
-
-To capture a possible v4 flow from the CLI, pass the guarded start settings on
-stdin so the profile reference does not enter the process list:
-
-```sh
-printf '%s' '{"url":"https://golf.example/search","profile_writeback":false,"network_policy":{"mode":"protocol_read_only_v1","allowed_hosts":["golf.example"],"allow_private_networks":false}}' \
-  | ./node_modules/.bin/browsey session start --input - --capture <capture-id> --json
-```
-
-Promotion remains explicit: its v4 declaration maps every captured control
-and GET submit to a typed node. The capture must have used the same guard and
-must end with a complete, unviolated cleanup attestation. Calendar-grid
-clicks, login POSTs, GraphQL POSTs, file inputs, and WebSockets remain
-unsupported instead of being mislabeled safe.
-
-Recipe schema v5 adds proved read-only semantic button clicks behind the same
-guard: exactly one button identified by role and accessible name — no
-selectors, coordinates, refs, scripts, or generic links. It covers two closed
-forms. A one-click node must prove a closed observable result (a semantic
-element appearing or disappearing, or a declared URL query value). A bounded
-repeat node covers the generic Show-more shape: re-resolve the exact button
-fresh before every iteration, mark dispatch, click once through the typed
-action transaction, prove strictly monotonic progress (a declared semantic
-element count grows), and stop only when the exact target is gone after at
-least one proved click — under a strict small `max_clicks` bound. A target
-already gone before any click (indistinguishable from a renamed button), a
-still-present button at the bound, missing progress, drift, or ambiguity
-fails closed with null output. A fixed
-pre-dispatch inspection refuses any form-submitting control, so form dispatch
-stays exclusively in v4's inspected GET-form vocabulary; v4 additionally
-refuses submit buttons whose present `formmethod`/`formaction`/`formenctype`
-attributes would override the proved GET before dispatch is ever marked.
-Promotion to v5 stays explicit: captured exact proved button clicks are
-evidence, and the declaration must supply the closed repeat and proof
-semantics; repeated captured clicks are covered only by a declared bounded
-repeat of the same exact button, and only between its mapped click and the
-next explicitly mapped interaction.
-
-## Repeat a bounded action safely
-
-For a visible list where the same proved click must happen once per item,
-`run_batch` avoids making an agent rediscover and reason through every click.
-Browsey discovers a bounded collection, derives opaque item IDs, checkpoints
-each item before dispatch, proves the declared result, and records the outcome
-in a durable ledger under `~/.browsey/batches/`.
-
-```json
-{
-  "schema_version": 1,
-  "batch_id": "confirm-visible-items",
-  "run_key": "job-2026-07-29-001",
-  "entry_guards": [
-    {
-      "id": "expected-page",
-      "proof": { "kind": "url_contains", "text": "/items" },
-      "failure_label": "page_drifted"
-    }
-  ],
-  "collection": {
-    "container_selector": ".item",
-    "key": {
-      "selector": "[data-item-id]",
-      "source": "attribute",
-      "attribute": "data-item-id"
-    }
-  },
-  "steps": [
-    {
-      "id": "confirm",
-      "action": "click",
-      "target": { "scope": "item", "selector": "button.confirm" },
-      "proof": {
-        "kind": "visible",
-        "target": { "scope": "item", "selector": ".confirmed" }
-      }
-    }
-  ],
-  "policy": {
-    "max_items": 50,
-    "max_failures": 2,
-    "between_items_ms": { "min": 250, "max": 750 },
-    "settle_ms": 100,
-    "click_strategy": "direct"
-  }
-}
-```
-
-```sh
-./node_modules/.bin/browsey batch run <session-id> --input batch-plan.json --json
-./node_modules/.bin/browsey batch status <ledger-id> --json
-```
-
-Repeating the same `batch_id` and `run_key` with the same plan skips confirmed
-items. Reusing the key with changed behavior fails closed. A transport failure
-after dispatch begins marks the item `uncertain` and stops the batch; Browsey
-will not blindly repeat it. One deadline covers queueing, ledger-lock waits,
-browser work, and pacing, and any post-ledger failure returns the recovery
-ledger ID. V1.2 is deliberately limited to low-risk,
-click-only work on one current visible collection. It does not support
-purchases, offers, deletion, pagination, a general DAG, automatic repair, or
-automatic demonstration-to-Batch-Plan compilation.
-
-The optional `paced_pointer` click strategy adds bounded inter-item timing and
-curved pointer movement beneath the same click/proof contract. It is an
-operating style, not a bot-detection guarantee. Library consumers can validate
-Batch Plans and ledger receipts through `browsey/batches`. Local and Steel
-advertise this capability; Firecrawl reports it unsupported until its trusted
-fixed-helper path has equivalent proof.
-
-### Remote provider (Steel)
-
-```sh
-STEEL_API_KEY=... ./node_modules/.bin/browsey verify path/to/x.suite.json --provider steel
-```
-
-The same direct session loop works remotely:
-
-```sh
-STEEL_API_KEY=... ./node_modules/.bin/browsey session start https://example.com --provider steel --json
-./node_modules/.bin/browsey page <session-id> --json
-./node_modules/.bin/browsey screenshot <session-id> --json
-./node_modules/.bin/browsey session stop <session-id> --json
-```
-
-Optional: `STEEL_USE_PROXY=1`, `STEEL_SOLVE_CAPTCHA=1`. Steel is a **remote**
-browser — it can only reach **public sites**, not `localhost`.
-
-## Suite format
-
-A suite has one `target` URL and a non-empty array of `steps`. Browsey opens the target before the first step. A step can inspect the current page, issue a command or perform a typed action. A typed click requires a postcondition. Top-level expectations inspect the final page or the session's event stream.
-
-```json
-{
-  "suite": "Order review",
-  "target": "${ORDER_URL}",
-  "viewport": { "width": 390, "height": 844 },
-  "steps": [
-    { "expect": { "element_text": { "selector": "#state", "equals": "Pending" } } },
-    {
-      "action": { "type": "click", "target": { "role": "button", "name": "Review order" } },
-      "postcondition": { "kind": "text_visible", "text": "Confirm approval" },
-      "expect": [
-        { "accessible_role": { "role": "dialog", "name": "Confirm approval" } },
-        { "focused": { "selector": "#cancel" } }
-      ],
-      "checkpoint": "dialog"
-    }
-  ],
-  "expect": ["no_console_errors", "no_failed_requests"]
-}
-```
-
-`viewport` is independent of auth/session reuse and takes integer `width` and
-`height` values from 1 through 10000. If the configured provider cannot apply
-the requested viewport, session startup fails instead of silently using its
-default size.
-
-- **Suite-level `expect`** can check the final DOM, slowest action or session-wide request and console evidence. The observer covers a single page's browser-reported HTTP(S) traffic. Popups, service workers, lost events, overflow and unfinished requests can invalidate coverage. WebSocket messages and future timers are outside the window.
-- **Step `expect`** takes one assertion or an array. `text_visible`,
-  `url_contains`, `visible`, `gone`, `checked`, and others map a bare value
-  to their primary arg (`{ "text_visible": "Welcome" }`).
-- **Typed action steps** use the same action and proof contract as
-  `browsey action`. A click therefore cannot pass merely because the browser
-  driver accepted it; its declared outcome must be observed.
-- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost, truncated or unfinished observation fails the suite.
-- **Command steps** remain the explicit low-level rail. When they declare a
-  state assertion, Browsey reads fresh page state before deciding the step.
-- Verification stops after the first failed step. Later dependent steps are
-  returned as `skipped` instead of running against an unknown page state.
-
-`page_map` separates visible `content` from actionable `elements`. Display-only
-headings, paragraphs, summaries, totals, and status text are available to
-`text_visible`, `visible` and `gone`. For suite assertions `text_visible` matches
-substrings in the public map. Prefer `element_text` for an exact status and
-`element_value` for an exact input comparison. Field comparisons report lengths
-and equality. Typed `fill` and `select` actions prove the value privately.
-
-Dense pages can be read progressively instead of placing the whole map in an
-agent's context. First request a compact semantic structure:
-
-```bash
-./node_modules/.bin/browsey page <session-id> --input '{"detail":"structure"}' --json
-```
-
-Then drill into one returned container by role, accessible name, and occurrence:
-
-```bash
-./node_modules/.bin/browsey page <session-id> --input '{
-  "within": {
-    "role": "region",
-    "name": "Available tee times",
-    "occurrence": 1
-  }
-}' --json
-```
-
-Selective maps return an explicit semantic `scope`, match count, and
-completeness/truncation fields. They never present one subtree as the whole
-page. Active accessible dialogs are placed first within bounded maps so modal
-controls are not crowded out by the inactive background.
-
-### Multi-argument commands
-
-For any command that takes more than one argument (`fill`, `click`, `press`,
-`wait-for-text`, …), use the explicit `command` array form — the array is the
-whole argv, verb included:
-
-```json
-{ "command": ["fill", "#email", "user@example.com"] }
-```
-
-Named verbs also accept positional arrays such as `{ "fill": ["#email", "user@example.com"] }`. Older full-argv arrays remain supported.
-
-### Environment variables
-
-Any string value anywhere in a suite may reference an environment variable
-with `${VAR}` — handy for keeping credentials and per-environment config out
-of the committed JSON:
-
-```json
-{ "command": ["fill", "#password-field", "${APP_TEST_PASSWORD}"] }
-```
-
-`${VAR}` is replaced with `process.env.VAR` at parse time; a suite referencing
-a variable that isn't set **fails fast** (exit 2) naming the missing
-variable(s), rather than silently running with a blank value. Write `$${VAR}`
-to emit a literal `${VAR}` without interpolating it.
-
-## Driving the browser (runtime)
-
-Suites verify; the typed **action rail** drives routine mutations and proves
-their outcome. The lower-level command rail remains available for explicit
-escape-hatch work. Beyond `verify`, Browsey exposes both rails so a product can
-use it as a runtime browser-automation tool (in place of a hosted browser
-tool). Three ways in:
-
-- **CLI** — `session`, `page`, `action`, `command`, `screenshot`, and `batch`
-  commands
-  provide the complete direct-agent loop without a separately managed service.
-- **Library** — `import { BrowseyClient } from "browsey"`: `start_session`,
-  `run_action`, `run_command`, `screenshot`, `run_batch`, `batch_status`,
-  `page_map`, `run_prompt`, `stop_session`.
-- **HTTP service** — `browsey serve` exposes those same primitives over HTTP for
-  non-Node consumers, behind Bearer auth (`BROWSEY_API_KEY`).
-
-For the managed Railway HTTP service, the repository `Dockerfile` pins the
-Playwright image to the same version as `package-lock.json`. Attach a volume at
-`/data`, set `BROWSEY_ARTIFACT_ROOT=/data` and `RAILWAY_RUN_UID=0`, and keep the
-service on Railway's private network. The startup script initializes the
-root-owned volume and then runs Browsey and Chromium as `pwuser`. Every HTTP
-route, including `/health`, requires the bearer key, so verify it with an
-authenticated smoke rather than an unauthenticated platform health check.
-
-The consuming agent drives the command rail directly. Optionally, `run_prompt`
-adds a **bring-your-own-model brain** (goal in, receipt out) that loops
-`page_map → decide → run_command` for you — the model is injected, so you point
-it at OpenRouter or any OpenAI-compatible endpoint; Browsey ships no model of
-its own.
-
-Read `task_succeeded` in the context of the operation that returned it. For `run_prompt` it means the model chose `done`. For a command without a postcondition it means the driver reported success. Legacy command targets can match a substring. For a delivery decision, use `verify` with exact expectations and test the failure case. An exact check for a confirmation message establishes that it appeared. A claim that a save persisted also needs a fresh read.
-
-When `browsey serve` hosts that optional brain,
-`BROWSEY_BRAIN_MAX_TOKENS` sets its validated completion-token limit. A model
-response stopped for length returns `brain_reply_truncated` with retry guidance
-instead of being mislabeled as invalid JSON.
-
-See [`skills/browsey/references/driving.md`](skills/browsey/references/driving.md)
-for the full rail, the HTTP routes, the `run_prompt` brain contract, and a
-Python example.
-
-## What did the agent’s tests catch?
-
-In a small [React blog study](benchmarks/web-bench-haiku/README.md) with Claude
-Code and Haiku 5.5, the baseline tests caught 2 of 8 comparable bugs. When we
-explicitly asked for Browsey, its saved suites caught 7 of 8. The agent also
-used Playwright in that project. Its Playwright tests caught all eight.
-[Read the method and exclusions](benchmarks/web-bench-haiku/method.md) and
-[check the recorded results](benchmarks/web-bench-haiku/harness/check_results.py).
-
-## Development history
+<details>
+<summary><strong>Development history and contributing</strong></summary>
 
 This repository preserves the development sequence from the private project.
 Before publication we folded adjacent documentation updates, clarified some
@@ -609,14 +208,14 @@ tooling. Changes limited to those files have no public commit. Author dates
 refer to the original work. The rewritten commits have new IDs. Historical
 versions in the [changelog](CHANGELOG.md) refer to the earlier repository.
 
-## Contributing
-
 Run `npm ci` and `npm run check` for the deterministic suite. The separate
 `npm run test:browser` command requires local Chromium. Use synthetic records
-for examples and inspect evidence for sensitive data before sharing it.
+for examples and inspect evidence for sensitive data before sharing it. See [the contributor guide](AGENTS.md) for project conventions.
 
-## License
+</details>
 
-Browsey is a Proxima Studio project created by Yusuf Khan. The toolkit is
-available under the [MIT License](LICENSE). Third-party software retains
-its own licenses.
+---
+
+<img src="docs/images/mark.svg" width="18" alt=""> **Browsey Agent Toolkit** was created by Yusuf Khan at [Proxima Studio](https://github.com/ProximaStudioHQ). [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
+
+Third-party software retains its own licenses.
