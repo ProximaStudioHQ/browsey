@@ -1,24 +1,29 @@
-# Browsey
+# Browsey Agent Toolkit
 
-Browsey helps coding agents check frontend changes in a real browser. An
-agent can turn a user flow into a JSON suite, rerun it without a model and
-inspect the evidence when a check fails. The same browser controls support
-exploring a page while writing the suite.
+Browsey lets a coding agent check a change in a real browser and save the test
+in your project. You can run that test again after the next change without
+calling a model. A failed check gives you the relevant action, the result
+and, when available, a screenshot.
 
-A project records the expected behavior in a JSON suite. Browsey performs each action once and checks the result. A coding agent can use the evidence to decide whether to proceed, investigate or stop.
+For example, an app can say “Saved” after a request succeeds and still lose a
+setting. Browsey can reopen the profile and check the value the user will see.
 
-| Task | Interface | What counts as success |
-| --- | --- | --- |
-| Discover how the UI behaves | `session`, `page`, `action` and `screenshot` | An observed browser state or a typed action's declared result |
-| Guard a feature after a code change | `verify` | The declared checks pass, monitoring covers the run and cleanup succeeds |
-| Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
+[Evaluate Browsey](#try-it-on-a-sample-app) · [Set up a project](#set-up-a-project) · [Agent guide](AGENTS-SETUP.md) · [GitHub Actions](skills/browsey/references/github-actions.md) · [Benchmark](benchmarks/web-bench-haiku/README.md)
 
-## Try it without changing your project
+## Try it on a sample app
 
-## Would your tests catch a save that disappears?
+Use a separate checkout on macOS or Linux with Node.js 20.9+ and npm. The
+sample uses synthetic data and a local server. Run these commands from the
+Browsey checkout.
 
-**Release candidate.** From this checkout with dependencies and Chromium installed, run
-`./bin/browsey benchmark --json`. The earlier v1.8.0 tag predates this command.
+```sh
+npm ci
+./bin/browsey doctor
+./bin/browsey benchmark --json
+```
+
+If Chromium is missing, run `./node_modules/.bin/agent-browser install` and
+retry the benchmark.
 
 One [verification suite](skills/browsey/examples/profile-save/profile.suite.json)
 turns on a weekly digest, clicks Save and opens a fresh profile. Three local
@@ -43,28 +48,20 @@ its outcome. Cite files. Tell me whether to try Browsey, extend our current
 tests, or skip it. Stop before setup.
 ```
 
-## Standalone trial
+## Set up a project
 
-The standalone preview includes the CLI, Node, its dependencies and a headless browser. You can try it without Git, npm or an application checkout. Start with the [agent prompt and download check](skills/browsey/references/standalone.md). Verify the archive against the approved build before extraction. If the source is uncertain or macOS blocks launch, stop and keep protections enabled.
+Run `npm pack` in the reviewed Browsey checkout. Put the resulting archive
+in the app’s `vendor/` directory. From the root of the app, run this command.
 
-| From the extracted folder | Try the sample | Keep the CLI for your account |
-| --- | --- | --- |
-| macOS | Open **Try Browsey.command** | Open **Install Browsey.command** |
-| Linux | `./browsey demo` | `./browsey install` |
-
-The sample submits the same order twice against separate disposable apps. Both show “Approval submitted”. Browsey confirms the successful save survives reload. It catches the HTTP 503 on the other app and records a screenshot of the order still pending. The installer runs this test on its copy before activating it. To use it in an app, run `~/.local/bin/browsey setup` in the app folder. No shell edits or global npm packages are needed.
-
-Once verified, agents can use `./browsey demo --json` or `./browsey install --json`. See [standalone setup](skills/browsey/references/standalone.md) for Linux requirements, cloud workspaces and removal. These are internal builds. macOS signing and notarization are pending. Existing WSL users can try a Linux build inside WSL. Native Windows is unsupported.
-
-## Set up a local project with npm
-
-Use macOS or Linux, Node.js 20.9+ and npm. In the application root, install the reviewed candidate and run setup in one paste. This preview needs repository access. Replace `COMMIT_SHA` with the full approved commit ID.
-
+<!-- x-release-please-start-version -->
 ```sh
-npm install -D github:yusuf-jkhan1/browsey#COMMIT_SHA && ./node_modules/.bin/browsey setup
+npm install -D ./vendor/browsey-1.9.0.tgz && ./node_modules/.bin/browsey setup
 ```
+<!-- x-release-please-end -->
 
-Already have the dependency in your lockfile? Run `npm ci && ./node_modules/.bin/browsey setup`. If you received a reviewed archive instead, use `npm install -D ./vendor/browsey-1.8.0.tgz && ./node_modules/.bin/browsey setup`. Keep private archives in authorized projects.
+If the project already has Browsey in its lockfile, run
+`npm ci && ./node_modules/.bin/browsey setup`. Keep the archive available for CI.
+For standalone builds, follow the [download and verification guide](skills/browsey/references/standalone.md).
 
 Setup creates or reuses `.browsey/config.json`. It launches an existing browser first and downloads pinned Chromium only if automatic discovery reports Chrome missing. It fills and saves a form on a disposable local page, checks the result, captures a screenshot and confirms cleanup. **Ready** means the tool works. Your app still needs its own test.
 
@@ -78,15 +75,11 @@ Follow node_modules/browsey/AGENTS-SETUP.md from step 2. Pick one important flow
 - Keep the lockfile, manifest, marker and suites together. No global installation or npm script is required. Never use `npx browsey`. It can fetch an unrelated package when the local dependency is absent.
 - Prefer to keep browsers off the developer machine? Use [GitHub Actions](skills/browsey/references/github-actions.md) below and skip local setup.
 
-<!-- x-release-please-start-version -->
-The [v1.8.0 release](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGENTS-SETUP.md) predates setup and the candidate verification features. The preview still shares its version number. Use the commit or archive digest to identify the build.
-<!-- x-release-please-end -->
-
 ## Verify pull requests on GitHub Actions
 
-The candidate includes a [workflow template](examples/github-actions-verify.yml) and a [setup guide](skills/browsey/references/github-actions.md) for GitHub-hosted Ubuntu. A developer can push a change without installing or running Chromium locally. The job starts the project's disposable app, waits for readiness, runs the suites serially and stops the app. A newer commit cancels stale work for that pull request.
+Browsey includes a [workflow template](examples/github-actions-verify.yml) and a [setup guide](skills/browsey/references/github-actions.md) for GitHub-hosted Ubuntu. A developer can push a change without installing or running Chromium locally. The job starts the project's disposable app, waits for readiness, runs the suites serially and stops the app. A newer commit cancels stale work for that pull request.
 
-After installing a locked candidate dependency and building the app, the workflow uses the action packed with that dependency.
+After installing a locked dependency and building the app, the workflow uses the action packed with that dependency.
 
 ```yaml
 - uses: ./node_modules/browsey/github-action
@@ -100,7 +93,7 @@ After installing a locked candidate dependency and building the app, the workflo
 
 Here the project expects two suites. Changing that count requires an explicit update. The job summary shows the result, coverage, cleanup and failed checks. Detailed failure uploads are off by default. With synthetic fixtures, set `upload-failure: 'true'` to keep a one-day portable report with masked screenshots and event evidence.
 
-## Try the frontend verification candidate
+## Run the order example
 
 The example opens an order dialog, moves focus with Tab, clicks Approve, checks the POST and rendered state, then reloads. Both API versions display **Approval submitted**. One returns 503 and leaves the order pending. The same suite must accept one and reject the other. A second suite cancels with Escape and checks that no POST occurred.
 
@@ -598,14 +591,32 @@ See [`skills/browsey/references/driving.md`](skills/browsey/references/driving.m
 for the full rail, the HTTP routes, the `run_prompt` brain contract, and a
 Python example.
 
-## Release policy
+## What did the agent’s tests catch?
 
-Browsey is a private package released from `main` by Release Please. Use
-Conventional Commit titles: `feat:` proposes a minor release, `fix:` proposes a
-patch, and `!` or a `BREAKING CHANGE:` footer proposes a major release.
+In a small [React blog study](benchmarks/web-bench-haiku/README.md) with Claude
+Code and Haiku 5.5, the baseline tests caught 2 of 8 comparable bugs. When we
+explicitly asked for Browsey, its saved suites caught 7 of 8. The agent also
+used Playwright in that project. Its Playwright tests caught all eight.
+[Read the method and exclusions](benchmarks/web-bench-haiku/method.md) and
+[check the recorded results](benchmarks/web-bench-haiku/harness/check_results.py).
 
-Release Please keeps one release PR current. That PR updates `CHANGELOG.md` and
-the version in `package.json` and `package-lock.json`; its manifest records the
-last released version. Merging the release PR creates the immutable `vX.Y.Z`
-tag and GitHub release. The workflow never publishes to npm or installs
-packages.
+## Development history
+
+This repository preserves the development sequence from the private project.
+Before publication we folded adjacent documentation updates, clarified some
+commit titles and removed internal notes, local configuration and retired host
+tooling. Changes limited to those files have no public commit. Author dates
+refer to the original work. The rewritten commits have new IDs. Historical
+versions in the [changelog](CHANGELOG.md) refer to the earlier repository.
+
+## Contributing
+
+Run `npm ci` and `npm run check` for the deterministic suite. The separate
+`npm run test:browser` command requires local Chromium. Use synthetic records
+for examples and inspect evidence for sensitive data before sharing it.
+
+## License
+
+Browsey is a Proxima Studio project created by Yusuf Khan. The toolkit is
+available under the [MIT License](LICENSE). Third-party software retains
+its own licenses.

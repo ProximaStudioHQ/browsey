@@ -37,9 +37,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Check the published benchmark records
+        if: matrix.node-version == 22
+        run: python3 benchmarks/web-bench-haiku/harness/check_results.py
 
   standalone:
-    if: github.event_name == 'workflow_dispatch' && inputs.standalone
+    if: github.event.repository.private && github.event_name == 'workflow_dispatch' && inputs.standalone
     strategy:
       fail-fast: false
       matrix:

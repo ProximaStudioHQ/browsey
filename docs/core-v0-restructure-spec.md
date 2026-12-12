@@ -2,8 +2,7 @@
 
 > Superseded for Firecrawl v0: this local/Steel-first restructure spec is
 > historical context only. Do not use it as the implementation source for
-> Browsey Firecrawl v0. Use `ARCHITECTURE_NORTH_STAR.md` and
-> `.ystack/specs/browsey-firecrawl-v0-*.md` instead. Legacy labels in this file
+> Browsey Firecrawl v0. See the [toolkit guide](../README.md). Legacy labels in this file
 > are frontend/local-adapter context, not Firecrawl core labels.
 
 Date: 2026-05-12

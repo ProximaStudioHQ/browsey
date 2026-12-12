@@ -4,16 +4,18 @@ Use this path when the team wants pull requests checked in the cloud without run
 
 ## Install once
 
-Use a reviewed Browsey build that includes `github-action/action.yml`. The older v1.8.0 tag predates this feature. Pin an accessible immutable dependency in the application lockfile. For the private candidate, a project authorized to hold the package can vendor its tarball. From the Browsey checkout, `npm pack` produces the archive. Place it in the application's `vendor/` directory. Record the reviewed commit (`git rev-parse HEAD` in Browsey) and archive digest alongside the dependency. The candidate still reports 1.8.0, so check its contents as well as its version. In the application root run the following commands.
+Use the same Browsey version for the command and the action. From a reviewed checkout, run `npm pack`. Copy the archive into the application’s `vendor/` directory and verify the digest against your build record. Commit the archive and lockfile together if CI uses a local file. From the application root, run the following commands.
 
+<!-- x-release-please-start-version -->
 ```sh
-shasum -a 256 ./vendor/browsey-1.8.0.tgz
-npm install --save-dev ./vendor/browsey-1.8.0.tgz
+shasum -a 256 ./vendor/browsey-1.9.0.tgz
+npm install --save-dev ./vendor/browsey-1.9.0.tgz
 test -f node_modules/browsey/github-action/action.yml
 ./node_modules/.bin/browsey init --json
 mkdir -p .github/workflows
 cp node_modules/browsey/examples/github-actions-verify.yml .github/workflows/frontend-verification.yml
 ```
+<!-- x-release-please-end -->
 
 Check that `package.json` references a relative `file:vendor/...` path. Commit the package manifest, lockfile, authorized tarball, marker, workflow, fixtures and suites together. If access to the Browsey repo is private, another repository's default token may not be able to fetch a git dependency. Avoid putting a personal access token in a PR job. Do not redistribute private code to a public repository.
 

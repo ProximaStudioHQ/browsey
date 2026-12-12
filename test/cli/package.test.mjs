@@ -1,3 +1,4 @@
+import { readdir as listEntries } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -34,6 +35,14 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     const packed = path.join(stage, "package");
 
     await access(path.join(packed, "bin/browsey"));
+    assert.equal(
+      await readFile(path.join(packed, "LICENSE"), "utf8"),
+      await readFile(path.join(projectRoot, "LICENSE"), "utf8"),
+    );
+    assert.equal(JSON.parse(await readFile(path.join(packed, "package.json"), "utf8")).license, "MIT");
+    assert.deepEqual((await listEntries(packed)).filter(name => name.startsWith(".")), []);
+    await assert.rejects(access(path.join(packed, "projects.json")));
+    await assert.rejects(access(path.join(packed, "benchmarks")));
     for (const file of ["github-action/action.yml", "github-action/run.sh", "github-action/report.mjs", "examples/github-actions-verify.yml"]) {
       await access(path.join(packed, file));
     }
@@ -161,7 +170,7 @@ test("consumer setup is pinned and cannot fall through to the public npm package
   const packageJson = JSON.parse(
     await readFile(path.join(projectRoot, "package.json"), "utf8"),
   );
-  const releaseTag = `v${packageJson.version}`;
+  const archive = `./vendor/browsey-${packageJson.version}.tgz`;
   const files = [
     "README.md",
     "AGENTS-SETUP.md",
@@ -187,14 +196,9 @@ test("consumer setup is pinned and cannot fall through to the public npm package
     assert.doesNotMatch(content, /\|\s*browsey(?:[ \t]|$)/, files[index]);
   }
   for (const content of contents.slice(0, 2)) {
-    const pinnedTags = [
-      ...content.matchAll(
-        /(?:github:yusuf-jkhan1\/browsey#|github\.com\/yusuf-jkhan1\/browsey\/blob\/)(v\d+\.\d+\.\d+)/g,
-      ),
-    ].map((match) => match[1]);
-    assert.ok(pinnedTags.length > 0);
-    assert.deepEqual([...new Set(pinnedTags)], [releaseTag]);
-    assert.match(content, /npm install -D github:yusuf-jkhan1\/browsey#COMMIT_SHA && \.\/node_modules\/\.bin\/browsey setup/);
+    const install = `npm install -D ${archive} && ./node_modules/.bin/browsey setup`;
+    assert.ok(content.includes(install), 'use the versioned archive and project-local setup');
+    assert.doesNotMatch(content, /COMMIT_SHA|github:(?!ProximaStudioHQ\/browsey\b)[\w.-]+\/browsey\b/);
     assert.match(content, /npm ci && \.\/node_modules\/\.bin\/browsey setup/);
     assert.doesNotMatch(content, /npm pkg set scripts\.browsey|npm run --silent browsey --/);
   }

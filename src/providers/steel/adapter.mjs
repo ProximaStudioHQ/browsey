@@ -13,7 +13,6 @@
 // generated agent-browser program token is therefore routed through its
 // documented `--cdp` flag.
 // Verified live 2026-07-03: egress IP resolves to Steel's cloud, not the host.
-// See .ystack/plans/steel-provider-adapter.md.
 
 import { LocalAdapter } from "../local/adapter.mjs";
 import { runShell as defaultRunShell } from "../local/exec.mjs";

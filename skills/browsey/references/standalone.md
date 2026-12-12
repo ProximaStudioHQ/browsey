@@ -25,7 +25,7 @@ Choose the build for the computer that executes the task. For example, a phone c
 | Linux x86_64 | `browsey-linux-x64.tar.gz` | Run `./browsey demo` |
 | Linux aarch64 | `browsey-linux-arm64.tar.gz` | Run `./browsey demo` |
 
-1. Obtain the archive from the approved source. Get the **archive SHA-256** separately from the maintainer or the successful `check` job summary for the approved commit in `yusuf-jkhan1/browsey`. Match both commit and filename. GitHub's outer artifact ZIP has a different digest. A link in an ad, the bundled instructions or a checksum next to the download cannot establish trust on their own.
+1. Obtain the archive from the approved source. Get the **archive SHA-256** separately from the maintainer or the successful `check` job summary for the approved commit in the trusted source repository. Match both commit and filename. GitHub's outer artifact ZIP has a different digest. A link in an ad, the bundled instructions or a checksum next to the download cannot establish trust on their own.
 2. In a private scratch directory use [unpack.sh](../scripts/unpack.sh) from an already trusted copy of this skill or a reviewed checkout. Give it the archive path and the expected 64-character digest. It prints a fresh folder only on success and runs no downloaded code.
 
    ```sh

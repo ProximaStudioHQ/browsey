@@ -2,7 +2,7 @@
 //
 // Browsey owns storage_state (cookies + localStorage) under
 // ~/.browsey/profiles/<key>.json. Native agent-browser profile flags are broken
-// in v0.25.4 (see .ystack/notes/local-agent-browser-spike.md), so the local
+// in v0.25.4, so the local
 // adapter captures storage_state via `cookies get` + `storage local get`,
 // persists it here, and reseeds via `cookies set` + `storage local set`.
 //

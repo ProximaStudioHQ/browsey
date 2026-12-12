@@ -1,7 +1,7 @@
 # Bootstrap Browsey for This Project
 
 You are an agent setting up **Browsey** (real-browser frontend verification)
-for the project you're currently in. Follow these steps in order. By the end,
+for the project you're currently in. For evaluation only, follow **Evaluate first** and stop. For installation, start at **1. Install**. After setup,
 `verify` should be a routine part of the frontend
 edit loop, backed by a small suite library checked into this repo.
 
@@ -10,8 +10,8 @@ For **hosted verification only**, use the [CI setup](skills/browsey/references/g
 ## Evaluate first
 
 For a trial, stop at the end of this section. Leave the user's project,
-settings and dependencies untouched. Use a disposable copy of this candidate
-on macOS or Linux with Node 20.9 or newer. The v1.8.0 tag predates the demo.
+settings and dependencies untouched. Use a disposable copy of this source tree
+on macOS or Linux with Node 20.9 or newer.
 Run these commands there. If dependencies and Chromium are already present,
 only the final command is needed.
 
@@ -60,17 +60,16 @@ For an installed standalone build, run `~/.local/bin/browsey setup --json` from 
 
 ### npm projects
 
-If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. Use an authorized immutable source. For npm on macOS or Linux with Node 20.9+, replace `COMMIT_SHA` with the reviewed candidate commit before running this line in the application root.
-
-```sh
-npm install -D github:yusuf-jkhan1/browsey#COMMIT_SHA && ./node_modules/.bin/browsey setup --json
-```
-
-For a reviewed archive use `./vendor/browsey-1.8.0.tgz` in place of the Git spec. In a fresh worktree with a pinned lockfile run `npm ci && ./node_modules/.bin/browsey setup --json`. Never use `npx browsey`. It can fetch an unrelated public package. Do not substitute a global installation.
+If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. Use a reviewed archive. From a separate Browsey checkout, `npm pack` creates the archive. Put it in the app’s `vendor/` directory and run this command from the application root on macOS or Linux with Node 20.9+ and npm.
 
 <!-- x-release-please-start-version -->
-The [v1.8.0 setup guide](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGENTS-SETUP.md) covers the earlier release. That tag lacks `setup`. Use `--help` to check installed commands since the candidate still shares the version number.
+```sh
+npm install -D ./vendor/browsey-1.9.0.tgz && ./node_modules/.bin/browsey setup --json
+```
 <!-- x-release-please-end -->
+
+In a fresh worktree with a pinned lockfile and archive run `npm ci && ./node_modules/.bin/browsey setup --json`. Never use `npx browsey`. It can fetch an unrelated package. Do not substitute a global installation.
+
 
 Require exit 0 and `ok: true`. Setup initializes the project marker, checks the local dependencies and browser, and proves a form save, screenshot and cleanup on a loopback fixture. The marker alone proves nothing about readiness. Use `--no-download` to forbid downloading missing Chromium. If setup fails, inspect `phase` and `error`, correct the problem and rerun. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` must work. On minimal Linux systems ask the environment owner for the browser libraries or use hosted verification.
 
@@ -118,12 +117,12 @@ Run `./node_modules/.bin/browsey verify verify/smoke.suite.json --require-outcom
 
 ## 6. Optional GitHub-hosted Ubuntu checks
 
-Follow [the CI setup](skills/browsey/references/github-actions.md) and copy [the candidate workflow](examples/github-actions-verify.yml) into the app. Adapt the startup script, readiness URL, suite count and fixture lifecycle. Keep test data disposable. Keep credentials out of jobs running untrusted changes. Require the current revision's passing check before claiming success.
+Follow [the CI setup](skills/browsey/references/github-actions.md) and copy [the workflow example](examples/github-actions-verify.yml) into the app. Adapt the startup script, readiness URL, suite count and fixture lifecycle. Keep test data disposable. Keep credentials out of jobs running untrusted changes. Require the current revision's passing check before claiming success.
 
 ## Operating details
 
 - `target` navigates before step one. An expectation-only step inspects the initial page. A second `open` would send another request.
 - Use `127.0.0.1` for a loopback server bound to IPv4. Hosted browsers need a reachable test URL.
-- `{"command":["fill","#name","Ada"]}` carries full argv. The candidate also accepts `{"fill":["#name","Ada"]}`.
+- `{"command":["fill","#name","Ada"]}` carries full argv. Browsey also accepts `{"fill":["#name","Ada"]}`.
 - Use `within_ms` to sample a delayed outcome and `timeout_ms` to bound a typed action. Repeated dispatch can create duplicate writes.
 - Read the installed `skills/browsey/references/assertions.md` for the current vocabulary, observation limits and evidence paths.

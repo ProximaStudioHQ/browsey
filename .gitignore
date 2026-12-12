@@ -17,3 +17,8 @@ logs/
 
 # OS/editor noise
 .DS_Store
+
+# Local project records, runtimes and package archives
+.browsey/
+projects.json
+*.tgz

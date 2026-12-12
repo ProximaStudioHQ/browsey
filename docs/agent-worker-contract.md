@@ -3,9 +3,7 @@
 Use this adapter-specific contract when delegating frontend runtime verification
 to another agent.
 
-For Browsey's broader product direction, read
-`../.ystack/architecture/ARCHITECTURE_NORTH_STAR.md`.
-This file is not the generic remote browser automation contract.
+For setup and the browser controls, see the [toolkit guide](../README.md).
 
 ## Hard Rules
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "bootstrap-sha": "66551e3a7de7083b2273a9bcfb868db89bdeda41",
+  "bootstrap-sha": "fc4dbcce65142098ee1109fde064300855314c40",
   "release-type": "node",
   "versioning": "default",
   "include-component-in-tag": false,
@@ -19,7 +19,7 @@
         },
         {
           "type": "generic",
-          "path": "examples/github-actions-verify.yml"
+          "path": "skills/browsey/references/github-actions.md"
         }
       ]
     }
