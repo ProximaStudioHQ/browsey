@@ -2,12 +2,18 @@
 
 You are an agent setting up **Browsey** (real-browser frontend verification)
 for the project you're currently in. Follow these steps in order. By the end,
-`./node_modules/.bin/browsey verify` should be a routine part of the frontend
+`verify` should be a routine part of the frontend
 edit loop, backed by a small suite library checked into this repo.
 
 For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of the local browser installation below. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
 
 ## 1. Install
+
+**Trying the standalone download?** Follow [standalone setup](skills/browsey/references/standalone.md). If the request is to evaluate Browsey, run `./browsey demo --json` from the extracted folder and stop there. Never add a dependency or initialize the user's app just to try the sample.
+
+For an installed standalone build, run `~/.local/bin/browsey setup --json` from the chosen project root. Use `~/.local/bin/browsey` in place of `./node_modules/.bin/browsey` in later examples. Use the skill beside this guide. Skip the npm instructions below. Keep an existing project pin for projects that already have one.
+
+### npm projects
 
 If this project already ran `setup` successfully, continue at step 2. Otherwise inspect the application manifest, lockfile and existing Browsey dependency first. Preserve the project's package manager and scripts. Use an authorized immutable source. For npm on macOS or Linux with Node 20.9+, replace `COMMIT_SHA` with the reviewed candidate commit before running this line in the application root.
 

@@ -10,7 +10,20 @@ A project records the expected behavior in a JSON suite. Browsey performs each a
 | Guard a feature after a code change | `verify` | The declared checks pass, monitoring covers the run and cleanup succeeds |
 | Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
 
-## Set up a local project
+## Try it without changing your project
+
+The standalone preview includes the CLI, Node, its dependencies and a headless browser. Choose the archive for your OS and processor. Extract the entire folder. You can try it without Git, npm or an application checkout.
+
+| From the extracted folder | Try the sample | Keep the CLI for your account |
+| --- | --- | --- |
+| macOS | Open **Try Browsey.command** | Open **Install Browsey.command** |
+| Linux | `./browsey demo` | `./browsey install` |
+
+The sample submits the same order twice against separate disposable apps. Both show “Approval submitted”. One keeps the change. One returns 503. Browsey checks what survived reload and saves the failure screenshot. The installer runs this test on its copy before activating it. To use it in an app, run `~/.local/bin/browsey setup` in the app folder. No shell edits or global npm packages are needed.
+
+For agents use `./browsey demo --json` or `./browsey install --json`. See [standalone setup](skills/browsey/references/standalone.md) for the copyable agent prompt, checksums, Linux requirements, cloud workspaces and removal. These are internal builds. macOS signing and notarization are pending. Existing WSL users can try a Linux build inside WSL. Native Windows is unsupported.
+
+## Set up a local project with npm
 
 Use macOS or Linux, Node.js 20.9+ and npm. In the application root, install the reviewed candidate and run setup in one paste. This preview needs repository access. Replace `COMMIT_SHA` with the full approved commit ID.
 

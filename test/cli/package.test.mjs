@@ -40,6 +40,8 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     await access(path.join(packed, "src/cli/runtime-daemon.mjs"));
     await access(path.join(packed, "src/cli/self-test.mjs"));
     await access(path.join(packed, "src/cli/setup.mjs"));
+    await access(path.join(packed, "src/cli/demo.mjs"));
+    await access(path.join(packed, "skills/browsey/references/standalone.md"));
     await access(path.join(packed, "AGENTS-SETUP.md"));
     await access(path.join(packed, "src/screenshots/transform.mjs"));
     await access(path.join(packed, "scripts/install-local.sh"));

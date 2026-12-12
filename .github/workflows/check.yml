@@ -3,6 +3,11 @@ name: check
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      standalone:
+        description: Build and test private standalone archives
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -32,6 +37,47 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+
+  standalone:
+    if: github.event_name == 'workflow_dispatch' && inputs.standalone
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.2'
+      - name: Pack an isolated runtime from the lockfile
+        run: npm run pack:standalone -- "$RUNNER_TEMP/dist"
+      - name: Test the exact extracted archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/unpack"
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c *.sha256)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ditto -x -k "$RUNNER_TEMP"/dist/*.zip "$RUNNER_TEMP/unpack"
+            bash test/ci/standalone.sh "$RUNNER_TEMP/unpack/Browsey"
+          else
+            tar -xzf "$RUNNER_TEMP"/dist/*.tar.gz -C "$RUNNER_TEMP/unpack"
+            cp test/ci/standalone.sh "$RUNNER_TEMP/unpack/smoke.sh"
+            docker build -f test/ci/standalone.Dockerfile -t browsey-test "$RUNNER_TEMP/unpack"
+            docker run --rm --network=none browsey-test
+          fi
+      - name: Keep only tested private builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browsey-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
   # Hosted runners already have Chrome. Use a disposable Debian image to
   # prove the download path on demand without changing the runner's browsers.

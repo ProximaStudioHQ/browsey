@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+
+# The same launcher works in an unpacked folder and through the installed
+# symlink. Never change the caller's directory or search for a global Node.
+source_file="${BASH_SOURCE[0]}"
+while [[ -L "$source_file" ]]; do
+  parent="$(cd -P "$(dirname "$source_file")" && pwd)"
+  source_file="$(readlink "$source_file")"
+  [[ "$source_file" = /* ]] || source_file="$parent/$source_file"
+done
+root="$(cd -P "$(dirname "$source_file")" && pwd)"
+runtime="$root/runtime"
+if [[ ! -x "$runtime/bin/node" || ! -x "$runtime/browser/chrome-headless-shell" ]]; then
+  echo "Incomplete Browsey download. Extract the entire archive and keep the runtime folder beside browsey." >&2
+  exit 1
+fi
+if [[ "$(uname -s)-$(uname -m)" != "$(cat "$runtime/platform")" ]]; then
+  echo "This archive targets $(cat "$runtime/platform"). Download the build for $(uname -s)-$(uname -m)." >&2
+  exit 1
+fi
+export PATH="$runtime/bin:$PATH"
+if [[ $# == 0 || "${1:-}" == --help || "${1:-}" == -h ]]; then
+  printf 'Standalone Browsey\n  ./browsey demo       Try the sample without installing\n  ./browsey install    Install for this user and verify a working and broken save\n\n'
+fi
+if [[ "${1:-}" == install ]]; then
+  shift
+  exec "$runtime/bin/node" "$runtime/install.mjs" "$@"
+fi
+if [[ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ]]; then
+  export AGENT_BROWSER_EXECUTABLE_PATH="$runtime/browser/chrome-headless-shell"
+  if [[ "${1:-}" == verify ]]; then
+    for arg in "$@"; do
+      if [[ "$arg" == --headed ]]; then
+        echo "The included browser is headless. Set AGENT_BROWSER_EXECUTABLE_PATH to a full Chrome or Chromium executable for --headed." >&2
+        exit 2
+      fi
+    done
+  fi
+fi
+exec "$runtime/node_modules/browsey/bin/browsey" "$@"

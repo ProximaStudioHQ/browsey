@@ -40,6 +40,7 @@
   },
   "scripts": {
     "check": "bash scripts/check.sh",
+    "pack:standalone": "bash scripts/standalone/build.sh",
     "test:browser": "bash scripts/check-browser.sh",
     "test": "node --test --test-concurrency=1 test/*.test.mjs test/actions/*.test.mjs test/batches/*.test.mjs test/brain/*.test.mjs test/capture/*.test.mjs test/cli/*.test.mjs test/core/*.test.mjs test/http/*.test.mjs test/providers/*.test.mjs test/providers/firecrawl/*.test.mjs test/providers/local/*.test.mjs test/providers/steel/*.test.mjs test/recipes/*.test.mjs test/screenshots/*.test.mjs test/verify/*.test.mjs",
     "install-local": "bash scripts/install-local.sh"

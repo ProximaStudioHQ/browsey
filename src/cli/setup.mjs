@@ -44,7 +44,7 @@ export async function runSetupCli(argv = [], deps = {}) {
   else {
     stdout("Browsey is ready. Verified a form save, screenshot and cleanup on a local test page.\n");
     stdout(`Project marker: ${result.project.config_path}\n`);
-    stdout(`For your first app check, ask your agent to follow ${fileURLToPath(new URL("../../AGENTS-SETUP.md", import.meta.url))} from step 2.\n`);
+    stdout(`For your first app check, ask your agent to follow ${result.guide} from step 2.\n`);
   }
   return result.ok ? 0 : 1;
 }
@@ -81,6 +81,7 @@ async function setup({ progress, allowDownload, initialize, probe, install, self
     }
     result.ok = true;
     result.phase = "ready";
+    result.guide = fileURLToPath(new URL("../../AGENTS-SETUP.md", import.meta.url));
   } catch (error) {
     result.error = { code: error.code ?? result.phase, message: redactEvidenceString(error.message ?? String(error)) };
   }
