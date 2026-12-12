@@ -23,7 +23,7 @@ The [v1.8.0 setup guide](https://github.com/yusuf-jkhan1/browsey/blob/v1.8.0/AGE
 
 Require exit 0 and `ok: true`. Setup initializes the project marker, checks the local dependencies and browser, and proves a form save, screenshot and cleanup on a loopback fixture. The marker alone proves nothing about readiness. Use `--no-download` to forbid downloading missing Chromium. If setup fails, inspect `phase` and `error`, correct the problem and rerun. An explicit `AGENT_BROWSER_EXECUTABLE_PATH` must work. On minimal Linux systems ask the environment owner for the browser libraries or use hosted verification.
 
-Keep the project manifest, lockfile, `.browsey/config.json`, suites and any agreed agent instructions together. Keep credentials, browser profiles, evidence and `node_modules` out of commits. Relative suite and storage-state paths resolve from the marker.
+Keep the project manifest, lockfile, `.browsey/config.json`, suites and any agreed agent instructions together. Keep credentials, browser profiles, evidence and `node_modules` out of commits. In a monorepo, setup prefers the enclosing Git root over a nested package directory. Read `project.config_path` from the receipt. Relative suite and storage-state paths resolve from the marker.
 
 ## 2. Learn the app
 

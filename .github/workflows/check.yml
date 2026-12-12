@@ -49,6 +49,9 @@ jobs:
           mkdir first-app
           npm pack --ignore-scripts --silent --pack-destination first-app
           cd first-app
+          # A real app owns its Git root. Without this the marker belongs
+          # to the enclosing Browsey checkout, just as in a monorepo.
+          git init -q
           echo '{"name":"first-app","private":true,"scripts":{"browsey":"exit 42"}}' > package.json
           npm install --save-dev --ignore-scripts ./browsey-*.tgz
           node node_modules/playwright-core/cli.js install-deps chromium
