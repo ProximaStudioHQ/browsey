@@ -1,0 +1,20 @@
+{
+  "suite": "Saving a preference survives a fresh read",
+  "target": "${PROFILE_URL}/edit",
+  "steps": [
+    {
+      "action": { "type": "check", "target": { "role": "checkbox", "name": "Weekly digest" } }
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Save" } },
+      "postcondition": { "kind": "text_visible", "text": "Saved" }
+    },
+    {
+      "open": "${PROFILE_URL}/profile",
+      "expect": [
+        { "text_visible": "Weekly digest:" },
+        { "text_visible": "Weekly digest: On" }
+      ]
+    }
+  ]
+}

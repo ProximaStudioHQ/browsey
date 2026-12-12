@@ -7,6 +7,51 @@ edit loop, backed by a small suite library checked into this repo.
 
 For **hosted verification only**, use the [CI setup](skills/browsey/references/github-actions.md) in place of the local browser installation below. Pin the action and CLI together with the app lockfile. Keep the acceptance cases and proof of failure from steps 4 and 5. Browser checks run on the GitHub runner.
 
+## Evaluate first
+
+For a trial, stop at the end of this section. Leave the user's project,
+settings and dependencies untouched. Use a disposable copy of this candidate
+on macOS or Linux with Node 20.9 or newer. The v1.8.0 tag predates the demo.
+Run these commands there. If dependencies and Chromium are already present,
+only the final command is needed.
+
+```sh
+npm ci
+./bin/browsey doctor
+./bin/browsey benchmark --json
+```
+
+If needed, install Chromium using `./node_modules/.bin/agent-browser install`
+in that copy. The example uses a loopback server, a real browser and synthetic
+data. It requires no project credentials or model API.
+
+**Inspect the evidence before recommending anything.** Read the returned
+`suite`. For each case, compare the save response and visible confirmation
+with the fresh profile's `observed` value and the independent `server_digest`.
+Open the local `screenshot_path` for the failed check if your tools allow it.
+The two verdicts describe the same browser session. `confirmation_only_passed`
+stops at the acknowledgement. `suite_passed` includes the fresh read.
+Top-level `ok` means the demo behaved as designed. A failed command, missing
+observations or incomplete cleanup make the trial inconclusive. Distinguish
+recorded evidence from anything you actually ran.
+
+**Now try to disprove the need for another tool.** From the user's code,
+choose one important action. Follow the success message to the underlying
+write, a separate view or reload that reads it back, and any test that runs
+on related changes. Cite the implementation and test or CI paths. If the
+write silently did nothing, which exact assertion would fail? A mock,
+a toast or a request alone may leave a gap. If you cannot find a check,
+say where you looked. Never submit real data or run against production.
+
+**Answer in three short lines.**
+
+1. What the sample proved, including any missing evidence.
+2. What this project's existing tests would catch, with a file reference.
+3. Try Browsey, extend an existing test, skip, or reserve judgment. Give one
+   concrete reason. For a trial, name the assertion, what change should rerun
+   it and a harmless edit it should tolerate. Prefer existing coverage when
+   it does the job with less upkeep. Stop before setup.
+
 ## 1. Install
 
 **Trying the standalone download?** First verify its source and SHA-256 using the [standalone guide](skills/browsey/references/standalone.md) from a trusted checkout or skill. Stop if proof is missing, the hash differs or the OS blocks launch. Never override security controls. For evaluation only, run `./browsey demo --json` from the verified folder and stop there. Never add a dependency or initialize the user's app just to try the sample.

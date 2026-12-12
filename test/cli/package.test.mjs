@@ -44,6 +44,9 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
     await access(path.join(packed, "skills/browsey/references/standalone.md"));
     await access(path.join(packed, "skills/browsey/scripts/unpack.sh"));
     await access(path.join(packed, "AGENTS-SETUP.md"));
+    await access(path.join(packed, "src/cli/benchmark.mjs"));
+    await access(path.join(packed, "skills/browsey/examples/profile-save/profile.suite.json"));
+    await access(path.join(packed, "skills/browsey/examples/profile-save/server.mjs"));
     await access(path.join(packed, "src/screenshots/transform.mjs"));
     await access(path.join(packed, "scripts/install-local.sh"));
     await access(path.join(packed, "scripts/migrate-legacy-runtime.mjs"));

@@ -1,6 +1,9 @@
 # Browsey
 
-Browsey lets you define observable frontend outcomes, execute them against a real browser, and obtain machine-checkable evidence of whether they occurred.
+Browsey helps coding agents check frontend changes in a real browser. An
+agent can turn a user flow into a JSON suite, rerun it without a model and
+inspect the evidence when a check fails. The same browser controls support
+exploring a page while writing the suite.
 
 A project records the expected behavior in a JSON suite. Browsey performs each action once and checks the result. A coding agent can use the evidence to decide whether to proceed, investigate or stop.
 
@@ -11,6 +14,36 @@ A project records the expected behavior in a JSON suite. Browsey performs each a
 | Repeat supported read-only data collection | `recipe` | A validated procedure produces its declared output within the Recipe policy |
 
 ## Try it without changing your project
+
+## Would your tests catch a save that disappears?
+
+**Release candidate.** From this checkout with dependencies and Chromium installed, run
+`./bin/browsey benchmark --json`. The earlier v1.8.0 tag predates this command.
+
+One [verification suite](skills/browsey/examples/profile-save/profile.suite.json)
+turns on a weekly digest, clicks Save and opens a fresh profile. Three local
+versions return HTTP 200 and show “Saved”. One discards the change. A
+confirmation-only check would accept all three. The fresh read has to catch
+the lost update and still pass after the form layout changes.
+
+Run without `--json` for a readable comparison. With JSON, compare
+`confirmation_only_passed` with `suite_passed` for each version. Open the
+temporary PNG at `screenshot_path` to see the failed read. The saved test
+explicitly asks for that read. Browsey cannot infer what should persist.
+
+**Copy this for your agent to evaluate Browsey before adopting it**
+
+```text
+Would Browsey catch a bug our current tests would miss? Evaluate it without
+changing this project, installing anything here or uploading project data.
+Use a disposable Browsey checkout of this revision. Follow only “Evaluate
+first” in AGENTS-SETUP.md. Inspect the actual browser evidence. Then trace
+one real action in this project from a user’s click to the test that checks
+its outcome. Cite files. Tell me whether to try Browsey, extend our current
+tests, or skip it. Stop before setup.
+```
+
+## Standalone trial
 
 The standalone preview includes the CLI, Node, its dependencies and a headless browser. You can try it without Git, npm or an application checkout. Start with the [agent prompt and download check](skills/browsey/references/standalone.md). Verify the archive against the approved build before extraction. If the source is uncertain or macOS blocks launch, stop and keep protections enabled.
 

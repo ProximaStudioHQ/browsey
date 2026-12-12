@@ -51,6 +51,7 @@ Usage:
   browsey batch status <ledger-id> [--json]
   browsey capture start|show|finish|delete
   browsey recipe promote|list|inspect|validate|activate|replay|rollback|retire
+  browsey benchmark [--json]
   browsey self-test [--json]
   browsey serve [--provider <name>] [--port <n>] [--host <addr>] [--insecure]
   browsey doctor
@@ -71,6 +72,7 @@ Commands:
   batch     Run a bounded batch plan or inspect its durable ledger.
   capture   Manage explicit compile-safe browser captures.
   recipe    Promote, validate, activate, and replay deterministic Recipes.
+  benchmark Test a profile save across a regression and a redesign in local Chromium.
   self-test Prove Browsey's session, action, evidence, and cleanup path.
   serve     Start the Browsey HTTP service (needs BROWSEY_API_KEY, or --insecure).
   doctor    Check the CLI and prove that a browser can launch.
@@ -114,6 +116,9 @@ case "$command" in
     ;;
   recipe)
     exec node "$STACK_ROOT/src/cli/recipe.mjs" "$@"
+    ;;
+  benchmark)
+    exec node "$STACK_ROOT/src/cli/benchmark.mjs" "$@"
     ;;
   self-test)
     exec node "$STACK_ROOT/src/cli/self-test.mjs" "$@"
