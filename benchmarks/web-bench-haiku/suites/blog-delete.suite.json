@@ -1,0 +1,30 @@
+{
+  "suite": "Delete removes the selected blog and selects the first blog",
+  "target": "${BASE_URL}",
+  "viewport": { "width": 1280, "height": 720 },
+  "steps": [
+    {
+      "action": { "type": "click", "target": { "role": "option", "name": "Travel" } },
+      "postcondition": { "kind": "text_visible", "text": "I love traveling!" },
+      "expect": [
+        { "element_text": { "selector": ".list-item.selected", "equals": "Travel" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Delete" } },
+      "postcondition": { "kind": "text_visible", "text": "Morning My Friends" },
+      "within_ms": 2000,
+      "expect": [
+        { "element_count": { "selector": ".list-item", "equals": 1 } },
+        { "element_text": { "selector": ".list-item.selected", "equals": "Morning" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Morning" } },
+        { "element_text": { "selector": ".blog-list-len", "equals": "1" } }
+      ]
+    }
+  ],
+  "expect": [
+    "viewport_fit",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

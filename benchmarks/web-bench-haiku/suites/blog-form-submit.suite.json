@@ -1,0 +1,76 @@
+{
+  "suite": "Create Blog form validates, appends and selects the new blog",
+  "target": "${BASE_URL}",
+  "viewport": { "width": 1280, "height": 720 },
+  "steps": [
+    {
+      "expect": [
+        { "element_text": { "selector": ".blog-list-len", "equals": "2" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Add Blog" } },
+      "postcondition": { "kind": "text_visible", "text": "Create Blog" },
+      "expect": [
+        { "accessible_role": { "role": "dialog", "name": "Create Blog" } },
+        { "accessible_label": { "label": "Title" } },
+        { "accessible_label": { "label": "Detail" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Publish" } },
+      "postcondition": { "kind": "text_visible", "text": "Title is required." },
+      "expect": [
+        { "element_text": { "selector": ".form-error-title", "equals": "Title is required." } },
+        { "element_text": { "selector": ".form-error-detail", "equals": "Detail is required." } },
+        { "element_count": { "selector": ".list-item", "equals": 2 } }
+      ]
+    },
+    {
+      "fill": ["input[name=\"title\"]", "morning"],
+      "expect": [
+        { "element_value": { "selector": "input[name=\"title\"]", "equals": "morning" } }
+      ]
+    },
+    {
+      "fill": ["textarea[name=\"detail\"]", "Duplicate check"],
+      "expect": [
+        { "element_value": { "selector": "textarea[name=\"detail\"]", "equals": "Duplicate check" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Publish" } },
+      "postcondition": { "kind": "text_visible", "text": "already exists" },
+      "expect": [
+        { "element_text": { "selector": ".form-error-title", "equals": "A blog with this title already exists." } },
+        { "element_count": { "selector": ".form-error-detail", "equals": 0 } },
+        { "element_count": { "selector": ".list-item", "equals": 2 } },
+        { "element_text": { "selector": ".blog-list-len", "equals": "2" } }
+      ]
+    },
+    {
+      "fill": ["input[name=\"title\"]", "Sunset"],
+      "expect": [
+        { "element_value": { "selector": "input[name=\"title\"]", "equals": "Sunset" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Publish" } },
+      "postcondition": { "kind": "text_visible", "text": "Sunset" },
+      "within_ms": 2000,
+      "expect": [
+        { "element_count": { "selector": ".modal-overlay:not([hidden])", "equals": 0 } },
+        { "element_count": { "selector": ".list-item", "equals": 3 } },
+        { "element_text": { "selector": ".list-item.selected", "equals": "Sunset" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Sunset" } },
+        { "element_text": { "selector": ".blog-detail", "equals": "Duplicate check" } },
+        { "element_text": { "selector": ".blog-list-len", "equals": "3" } }
+      ]
+    }
+  ],
+  "expect": [
+    "viewport_fit",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

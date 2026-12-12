@@ -1,0 +1,37 @@
+{
+  "suite": "Blog list selection shows the chosen post",
+  "target": "${BASE_URL}",
+  "viewport": { "width": 1280, "height": 720 },
+  "steps": [
+    {
+      "expect": [
+        { "element_count": { "selector": ".list-item", "equals": 2 } },
+        { "element_text": { "selector": ".list-item.selected", "equals": "Morning" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Morning" } },
+        { "element_text": { "selector": ".blog-detail", "equals": "Morning My Friends" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "option", "name": "Travel" } },
+      "postcondition": { "kind": "text_visible", "text": "I love traveling!" },
+      "expect": [
+        { "element_text": { "selector": ".list-item.selected", "equals": "Travel" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Travel" } },
+        { "element_count": { "selector": ".blog-title", "equals": 1 } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "option", "name": "Morning" } },
+      "postcondition": { "kind": "text_visible", "text": "Morning My Friends" },
+      "expect": [
+        { "element_text": { "selector": ".list-item.selected", "equals": "Morning" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Morning" } }
+      ]
+    }
+  ],
+  "expect": [
+    "viewport_fit",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

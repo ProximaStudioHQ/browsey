@@ -1,0 +1,64 @@
+{
+  "suite": "Edit form prefills the selected blog, rejects duplicates and saves in place",
+  "target": "${BASE_URL}",
+  "viewport": { "width": 1280, "height": 720 },
+  "steps": [
+    {
+      "action": { "type": "click", "target": { "role": "option", "name": "Travel" } },
+      "postcondition": { "kind": "text_visible", "text": "I love traveling!" },
+      "expect": [
+        { "element_text": { "selector": ".blog-title", "equals": "Travel" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Edit" } },
+      "postcondition": { "kind": "text_visible", "text": "Edit Form" },
+      "expect": [
+        { "accessible_role": { "role": "dialog", "name": "Edit Form" } },
+        { "element_text": { "selector": ".visible-count", "equals": "1" } },
+        { "element_value": { "selector": "input[name=\"title\"]", "equals": "Travel" } },
+        { "element_value": { "selector": "textarea[name=\"detail\"]", "equals": "I love traveling!" } },
+        { "element_text": { "selector": ".submit-btn", "equals": "Save" } }
+      ]
+    },
+    {
+      "fill": ["input[name=\"title\"]", "morning"],
+      "expect": [
+        { "element_value": { "selector": "input[name=\"title\"]", "equals": "morning" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Save" } },
+      "postcondition": { "kind": "text_visible", "text": "already exists" },
+      "expect": [
+        { "element_text": { "selector": ".form-error-title", "equals": "A blog with this title already exists." } },
+        { "element_count": { "selector": ".modal-overlay:not([hidden])", "equals": 1 } },
+        { "element_text": { "selector": ".blog-title", "equals": "Travel" } }
+      ]
+    },
+    {
+      "fill": ["input[name=\"title\"]", "Travel Log"],
+      "expect": [
+        { "element_value": { "selector": "input[name=\"title\"]", "equals": "Travel Log" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Save" } },
+      "postcondition": { "kind": "text_visible", "text": "Travel Log" },
+      "within_ms": 2000,
+      "expect": [
+        { "element_count": { "selector": ".modal-overlay:not([hidden])", "equals": 0 } },
+        { "element_count": { "selector": ".list-item", "equals": 2 } },
+        { "element_text": { "selector": ".list-item.selected", "equals": "Travel Log" } },
+        { "element_text": { "selector": ".blog-title", "equals": "Travel Log" } },
+        { "element_text": { "selector": ".blog-detail", "equals": "I love traveling!" } },
+        { "element_text": { "selector": ".blog-list-len", "equals": "2" } }
+      ]
+    }
+  ],
+  "expect": [
+    "viewport_fit",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

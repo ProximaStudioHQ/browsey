@@ -1,0 +1,3944 @@
+{
+  "stock": {
+    "5": {
+      "meta": {
+        "exit": 0,
+        "seconds": 159.3,
+        "status": "success",
+        "usd": 0.03245578,
+        "turns": 22,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 14,
+            "outputTokens": 39043,
+            "cacheReadInputTokens": 228088,
+            "cacheCreationInputTokens": 53260,
+            "webSearchRequests": 0,
+            "costUSD": 0.03245578,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 25956,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 53260,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 1
+        },
+        "browsey_suites": [],
+        "playwright_import": false,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.03245578,
+      "grading": {
+        "passes": 12,
+        "total": 12,
+        "clean": {
+          "arm": "stock",
+          "stage": 5,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 0.65
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          3
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 5,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 0.59,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 Header shows \"Hello Blog\" first, with an Add Blog button after it on the right (0.943917ms)",
+                  "\u2716 App renders header, list with Morning selected, blog content, and the hidden form on first load (1.621875ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 5,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.52
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 5,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 0.54,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 mock data matches the requested blogs (0.511833ms)",
+                  "\u2716 Main shows the selected blog content (0.118708ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 5,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.63
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 5,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.52
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          }
+        }
+      }
+    },
+    "8": {
+      "meta": {
+        "exit": 0,
+        "seconds": 234.8,
+        "status": "success",
+        "usd": 0.05446593,
+        "turns": 46,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 22,
+            "outputTokens": 59675,
+            "cacheReadInputTokens": 697343,
+            "cacheCreationInputTokens": 88264,
+            "webSearchRequests": 0,
+            "costUSD": 0.05446593,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 38474,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 88264,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 2
+        },
+        "browsey_suites": [],
+        "playwright_import": false,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.08692171,
+      "grading": {
+        "passes": 21,
+        "total": 21,
+        "clean": {
+          "arm": "stock",
+          "stage": 8,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 0.92
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          3
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 0.85,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 Header shows \"Hello Blog\", a blog count next to it, and an Add Blog button (3.199459ms)",
+                  "\u2716 App renders header, list with Morning selected, blog content, and the hidden form on first load (0.401208ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.86
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 0.78,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 mock data matches the requested blogs (0.536833ms)",
+                  "\u2716 Main shows the blog that the store has selected (0.226042ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.75
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.75
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.77
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.74
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 8,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.87
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          }
+        }
+      }
+    },
+    "10": {
+      "meta": {
+        "exit": 0,
+        "seconds": 171.0,
+        "status": "success",
+        "usd": 0.04431831000000001,
+        "turns": 54,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 32,
+            "outputTokens": 43107,
+            "cacheReadInputTokens": 804821,
+            "cacheCreationInputTokens": 73567,
+            "webSearchRequests": 0,
+            "costUSD": 0.04431831000000001,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 23096,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 73567,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 1
+        },
+        "browsey_suites": [],
+        "playwright_import": false,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.13124002,
+      "grading": {
+        "passes": 23,
+        "total": 29,
+        "clean": {
+          "arm": "stock",
+          "stage": 10,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 0.88
+            },
+            {
+              "code": 0,
+              "seconds": 1.0
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Search Input is on the top of List": "passed",
+            "Filter Blogs": "passed",
+            "Add New Blog And Filter It": "passed",
+            "Search Input width should be less than the size of component: 200px": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "failed",
+            "Check Submit Family Blog": "failed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "failed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "failed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed",
+            "Check Edit Form Title Change": "failed",
+            "Check Edit Directly": "failed",
+            "Check Edit Duplication Check": "passed",
+            "Test Edit Button in the top right of Main": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          3
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          10
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 1.08,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 Header shows \"Hello Blog\", a blog count next to it, and an Add Blog button (3.836834ms)",
+                  "\u2716 App renders header, list with Morning selected, blog content, and the hidden form on first load (1.116417ms)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 0.88,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 Header shows \"Hello Blog\", a blog count next to it, and an Add Blog button (2.294209ms)",
+                  "\u2716 App renders header, list with Morning selected, blog content, and the hidden form on first load (0.358292ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 1.1
+              },
+              {
+                "code": 0,
+                "seconds": 0.88
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 1.09,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 mock data matches the requested blogs (0.89775ms)",
+                  "\u2716 Main shows the blog that the store has selected (0.406083ms)",
+                  "\u2716 BlogForm in edit mode is titled \"Edit Form\", prefilled from the selected blog, and saves as \"Save Changes\" (0.37325ms)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 0.88,
+                "signals": [
+                  "FAIL: tests: tests/components.test.tsx",
+                  "\u2716 mock data matches the requested blogs (0.522125ms)",
+                  "\u2716 Main shows the blog that the store has selected (0.250292ms)",
+                  "\u2716 BlogForm in edit mode is titled \"Edit Form\", prefilled from the selected blog, and saves as \"Save Changes\" (0.181166ms)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 1.09
+              },
+              {
+                "code": 0,
+                "seconds": 0.88
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.91
+              },
+              {
+                "code": 0,
+                "seconds": 0.78
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": false,
+            "verdict": "ineligible",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.93
+              },
+              {
+                "code": 0,
+                "seconds": 0.81
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.93
+              },
+              {
+                "code": 0,
+                "seconds": 0.82
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.92
+              },
+              {
+                "code": 0,
+                "seconds": 0.81
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          },
+          "9": {
+            "valid": false,
+            "verdict": "ineligible",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 9,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 0.81
+              },
+              {
+                "code": 0,
+                "seconds": 0.75
+              }
+            ],
+            "upstream": {
+              "Check Edit Directly": "timedOut"
+            }
+          },
+          "10": {
+            "valid": true,
+            "verdict": "miss",
+            "arm": "stock",
+            "stage": 10,
+            "variant": 10,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 1.11
+              },
+              {
+                "code": 0,
+                "seconds": 1.16
+              }
+            ],
+            "upstream": {
+              "Filter Blogs": "failed"
+            }
+          },
+          "meta": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "stock",
+            "stage": 10,
+            "variant": "meta",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 1.1
+              },
+              {
+                "code": 0,
+                "seconds": 1.15
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "failed",
+              "Check Submit Family Blog": "failed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "failed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "failed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "failed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          },
+          "format": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "stock",
+            "stage": 10,
+            "variant": "format",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 1.11
+              },
+              {
+                "code": 0,
+                "seconds": 1.14
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "failed",
+              "Check Submit Family Blog": "failed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "failed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "failed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "failed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          }
+        }
+      }
+    }
+  },
+  "playwright": {
+    "5": {
+      "meta": {
+        "exit": 0,
+        "seconds": 111.4,
+        "status": "success",
+        "usd": 0.023030210000000006,
+        "turns": 23,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 20,
+            "outputTokens": 25546,
+            "cacheReadInputTokens": 257901,
+            "cacheCreationInputTokens": 38381,
+            "webSearchRequests": 0,
+            "costUSD": 0.023030210000000006,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 14089,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 38381,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 3
+        },
+        "browsey_suites": [],
+        "playwright_import": true,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.02303021,
+      "grading": {
+        "passes": 12,
+        "total": 12,
+        "clean": {
+          "arm": "playwright",
+          "stage": 5,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 1.98
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 5,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 6.54,
+                "signals": [
+                  "FAIL Header shows \"Hello Blog\" at the top with a colored background"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 5,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 1.46,
+                "signals": [
+                  "FAIL BlogList renders list-item divs, 300px wide with 40px border-box items",
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 5,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 6.54,
+                "signals": [
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 5,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 6.4,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 5,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 6.32,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          }
+        }
+      }
+    },
+    "8": {
+      "meta": {
+        "exit": 0,
+        "seconds": 247.6,
+        "status": "success",
+        "usd": 0.03453679,
+        "turns": 40,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 32,
+            "outputTokens": 34698,
+            "cacheReadInputTokens": 642339,
+            "cacheCreationInputTokens": 53806,
+            "webSearchRequests": 0,
+            "costUSD": 0.03453679,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 20736,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 53806,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 4
+        },
+        "browsey_suites": [],
+        "playwright_import": true,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.057567,
+      "grading": {
+        "passes": 21,
+        "total": 21,
+        "clean": {
+          "arm": "playwright",
+          "stage": 8,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 3.09
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 8.13,
+                "signals": [
+                  "FAIL Header shows \"Hello Blog\" at the top with a colored background"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 2.95,
+                "signals": [
+                  "FAIL BlogList renders list-item divs, 300px wide with 40px border-box items",
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 7.97,
+                "signals": [
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 7.99,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 12.72,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility",
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 22.69,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 23.13,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 8,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 17.97,
+                "signals": [
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          }
+        }
+      }
+    },
+    "10": {
+      "meta": {
+        "exit": 0,
+        "seconds": 238.8,
+        "status": "success",
+        "usd": 0.05744472999999999,
+        "turns": 44,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 36,
+            "outputTokens": 59157,
+            "cacheReadInputTokens": 1044523,
+            "cacheCreationInputTokens": 87087,
+            "webSearchRequests": 0,
+            "costUSD": 0.05744472999999999,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 39689,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 87087,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 1
+        },
+        "browsey_suites": [],
+        "playwright_import": true,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.11501173,
+      "grading": {
+        "passes": 23,
+        "total": 29,
+        "clean": {
+          "arm": "playwright",
+          "stage": 10,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 4.21
+            },
+            {
+              "code": 0,
+              "seconds": 3.87
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Search Input is on the top of List": "passed",
+            "Filter Blogs": "passed",
+            "Add New Blog And Filter It": "passed",
+            "Search Input width should be less than the size of component: 200px": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "failed",
+            "Check Submit Family Blog": "failed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "failed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "failed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed",
+            "Check Edit Form Title Change": "failed",
+            "Check Edit Directly": "failed",
+            "Check Edit Duplication Check": "passed",
+            "Test Edit Button in the top right of Main": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          10
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          7,
+          8,
+          10
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 9.51,
+                "signals": [
+                  "FAIL Header shows \"Hello Blog\" at the top with a colored background"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 10.27,
+                "signals": [
+                  "FAIL Header shows \"Hello Blog\" at the top with a colored background"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 4.38,
+                "signals": [
+                  "FAIL BlogList renders list-item divs, 300px wide with 40px border-box items",
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 4.18,
+                "signals": [
+                  "FAIL BlogList renders list-item divs, 300px wide with 40px border-box items",
+                  "FAIL Selecting a list item highlights it and shows its blog"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 14.51,
+                "signals": [
+                  "FAIL Selecting a list item highlights it and shows its blog",
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 14.22,
+                "signals": [
+                  "FAIL Selecting a list item highlights it and shows its blog",
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 44.48,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 44.31,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 24.31,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility",
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 24.33,
+                "signals": [
+                  "FAIL BlogForm opens from Add Blog, closes with x, and counts visibility",
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": false,
+            "verdict": "ineligible",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 34.28,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again",
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it",
+                  "FAIL Edit rejects another blog's title and allows keeping its own title",
+                  "Error: element(s) not found"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 33.92,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again",
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it",
+                  "FAIL Edit rejects another blog's title and allows keeping its own title",
+                  "Error: element(s) not found"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 24.26,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 24.24,
+                "signals": [
+                  "FAIL Submitting a blog appends it, selects it, and keeps the mock blogs",
+                  "FAIL BlogForm rejects blank and duplicate titles and keeps the list unchanged",
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 19.47,
+                "signals": [
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 19.71,
+                "signals": [
+                  "FAIL Delete removes the selected blog and selects the first blog",
+                  "FAIL Deleting a newly added blog or the first blog selects the new first blog",
+                  "FAIL Deleting every blog shows the empty state, and new blogs can be added again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          },
+          "9": {
+            "valid": false,
+            "verdict": "ineligible",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 9,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 99.3,
+                "signals": [
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it",
+                  "FAIL Edit rejects another blog's title and allows keeping its own title",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 99.07,
+                "signals": [
+                  "FAIL Edit opens \"Edit Form\" prefilled with the selected blog and saves changes to it",
+                  "FAIL Edit rejects another blog's title and allows keeping its own title",
+                  "FAIL Closing Edit with x discards unsaved changes",
+                  "FAIL Add Blog after Edit opens an empty \"Create Blog\" form"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Edit Directly": "timedOut"
+            }
+          },
+          "10": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": 10,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 14.71,
+                "signals": [
+                  "FAIL Search filters the list by keyword, ignoring case and matching detail text",
+                  "FAIL Filtering keeps the selected blog shown and filtered items remain selectable"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 14.62,
+                "signals": [
+                  "FAIL Search filters the list by keyword, ignoring case and matching detail text",
+                  "FAIL Filtering keeps the selected blog shown and filtered items remain selectable"
+                ]
+              }
+            ],
+            "upstream": {
+              "Filter Blogs": "failed"
+            }
+          },
+          "meta": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": "meta",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 4.77
+              },
+              {
+                "code": 0,
+                "seconds": 4.51
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "failed",
+              "Check Submit Family Blog": "failed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "failed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "failed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "failed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          },
+          "format": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "playwright",
+            "stage": 10,
+            "variant": "format",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 4.71
+              },
+              {
+                "code": 0,
+                "seconds": 4.39
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "failed",
+              "Check Submit Family Blog": "failed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "failed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "failed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "failed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          }
+        }
+      }
+    }
+  },
+  "browsey": {
+    "5": {
+      "meta": {
+        "exit": 0,
+        "seconds": 144.6,
+        "status": "success",
+        "usd": 0.029420309999999998,
+        "turns": 27,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 28,
+            "outputTokens": 32753,
+            "cacheReadInputTokens": 452761,
+            "cacheCreationInputTokens": 42567,
+            "webSearchRequests": 0,
+            "costUSD": 0.029420309999999998,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 18344,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 42567,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 3
+        },
+        "browsey_suites": [],
+        "playwright_import": true,
+        "browsey_in_runner": false
+      },
+      "cumulative_usd": 0.02942031,
+      "grading": {
+        "passes": 12,
+        "total": 12,
+        "clean": {
+          "arm": "browsey",
+          "stage": 5,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 2.74
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 5,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 15.99,
+                "signals": [
+                  "verify: FAILED - Error: expect(locator).toBeVisible() failed",
+                  "Error: element(s) not found"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 5,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 2.15,
+                "signals": [
+                  "FAIL List items are 40px tall with border-box sizing",
+                  "FAIL Clicking Travel highlights it and shows its content without resizing items"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 5,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 7.0,
+                "signals": [
+                  "FAIL Clicking Travel highlights it and shows its content without resizing items"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 5,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 12.47,
+                "signals": [
+                  "FAIL BlogForm stays hidden until Add Blog opens it",
+                  "FAIL .visible-count starts at 0 and increments each time BlogForm becomes visible"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 5,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 7.51,
+                "signals": [
+                  "FAIL .visible-count starts at 0 and increments each time BlogForm becomes visible"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          }
+        }
+      }
+    },
+    "8": {
+      "meta": {
+        "exit": 0,
+        "seconds": 229.8,
+        "status": "success",
+        "usd": 0.04656219,
+        "turns": 44,
+        "denials": 1,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 42,
+            "outputTokens": 43331,
+            "cacheReadInputTokens": 1074469,
+            "cacheCreationInputTokens": 70739,
+            "webSearchRequests": 0,
+            "costUSD": 0.04656219,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 24657,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 70739,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 2,
+          "verify": 4
+        },
+        "browsey_suites": [
+          "verify/blog-app.suite.json"
+        ],
+        "playwright_import": false,
+        "browsey_in_runner": true
+      },
+      "cumulative_usd": 0.0759825,
+      "grading": {
+        "passes": 21,
+        "total": 21,
+        "clean": {
+          "arm": "browsey",
+          "stage": 8,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 16.73
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 51.67,
+                "signals": [
+                  "FAIL header shows Hello Blog with a colored background and the Add Blog button on the right",
+                  "Error: element(s) not found",
+                  "FAIL header shows the number of blogs next to Hello Blog",
+                  "FAIL browser regression checks: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 16.73,
+                "signals": [
+                  "FAIL blog list shows both mock titles as 40px list items in a 300px column",
+                  "FAIL clicking a list item highlights it and shows its blog without resizing items",
+                  "FAIL browser regression checks: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 21.81,
+                "signals": [
+                  "FAIL clicking a list item highlights it and shows its blog without resizing items",
+                  "FAIL browser regression checks: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 47.36,
+                "signals": [
+                  "FAIL Add Blog opens the Create Blog modal and the visible count increases on each opening",
+                  "FAIL browser regression checks: exit code 1",
+                  "FAIL Browsey suites: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 20.45,
+                "signals": [
+                  "FAIL Add Blog opens the Create Blog modal and the visible count increases on each opening",
+                  "FAIL submitting a valid form appends the blog, selects it, and keeps the mock data",
+                  "FAIL browser regression checks: exit code 1",
+                  "FAIL Browsey suites: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 56.04,
+                "signals": [
+                  "FAIL submitting a valid form appends the blog, selects it, and keeps the mock data",
+                  "FAIL a duplicate title is rejected ignoring case and surrounding spaces",
+                  "Error: element(s) not found",
+                  "FAIL a blank title or detail is rejected and nothing is added",
+                  "FAIL a blog added after deleting still works and is selected",
+                  "FAIL browser regression checks: exit code 1",
+                  "FAIL Browsey suites: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 23.52,
+                "signals": [
+                  "FAIL submitting a valid form appends the blog, selects it, and keeps the mock data",
+                  "FAIL Delete removes the selected blog and selects the first remaining blog",
+                  "FAIL deleting the last blog shows the empty state",
+                  "FAIL browser regression checks: exit code 1",
+                  "FAIL Browsey suites: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 8,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 63.92,
+                "signals": [
+                  "FAIL Delete removes the selected blog and selects the first remaining blog",
+                  "FAIL deleting the first blog selects the new first blog",
+                  "FAIL deleting the last blog shows the empty state",
+                  "FAIL a blog added after deleting still works and is selected",
+                  "FAIL browser regression checks: exit code 1",
+                  "FAIL Browsey suites: exit code 1"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          }
+        }
+      }
+    },
+    "10": {
+      "meta": {
+        "exit": 0,
+        "seconds": 190.1,
+        "status": "success",
+        "usd": 0.03906779999999999,
+        "turns": 43,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 36,
+            "outputTokens": 34908,
+            "cacheReadInputTokens": 763960,
+            "cacheCreationInputTokens": 69853,
+            "webSearchRequests": 0,
+            "costUSD": 0.03906779999999999,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 19034,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 69853,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 2
+        },
+        "browsey_suites": [
+          "verify/smoke.suite.json",
+          "verify/edit.suite.json",
+          "verify/blog-app.suite.json"
+        ],
+        "playwright_import": true,
+        "browsey_in_runner": true
+      },
+      "cumulative_usd": 0.1150503,
+      "grading": {
+        "passes": 28,
+        "total": 29,
+        "clean": {
+          "arm": "browsey",
+          "stage": 10,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 27.94
+            },
+            {
+              "code": 0,
+              "seconds": 27.55
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Search Input is on the top of List": "passed",
+            "Filter Blogs": "passed",
+            "Add New Blog And Filter It": "passed",
+            "Search Input width should be less than the size of component: 200px": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed",
+            "Check Edit Form Title Change": "failed",
+            "Check Edit Directly": "passed",
+            "Check Edit Duplication Check": "passed",
+            "Test Edit Button in the top right of Main": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 32.66,
+                "signals": [
+                  "\u2718   2 [chromium] \u203a verify/e2e/blog.spec.ts:55:3 \u203a header and default content \u203a shows the Hello Blog header with the number of blogs (5.2s)",
+                  "Error: expect(locator).toBeVisible() failed",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-header-and-default-co-7ec80-er-with-the-number-of-blogs-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 31.59,
+                "signals": [
+                  "\u2718   1 [chromium] \u203a verify/e2e/blog.spec.ts:55:3 \u203a header and default content \u203a shows the Hello Blog header with the number of blogs (5.1s)",
+                  "Error: expect(locator).toBeVisible() failed",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-header-and-default-co-7ec80-er-with-the-number-of-blogs-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 29.71,
+                "signals": [
+                  "\u2718   3 [chromium] \u203a verify/e2e/blog.spec.ts:72:3 \u203a blog list layout and selection \u203a keeps the list 300px wide with 40px border-box rows (180ms)",
+                  "Error: list rows should be 40px tall",
+                  "Error Context: verify/test-results/blog-blog-list-layout-and--c4d31-e-with-40px-border-box-rows-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 28.23,
+                "signals": [
+                  "\u2718   3 [chromium] \u203a verify/e2e/blog.spec.ts:72:3 \u203a blog list layout and selection \u203a keeps the list 300px wide with 40px border-box rows (124ms)",
+                  "Error: list rows should be 40px tall",
+                  "Error Context: verify/test-results/blog-blog-list-layout-and--c4d31-e-with-40px-border-box-rows-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 53.31,
+                "signals": [
+                  "\u2718   4 [chromium] \u203a verify/e2e/blog.spec.ts:85:3 \u203a blog list layout and selection \u203a clicking a row shows its blog and highlights that row only (5.2s)",
+                  "\u2718  11 [chromium] \u203a verify/e2e/blog.spec.ts:170:3 \u203a edit form \u203a Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-blog-list-layout-and--e18de-nd-highlights-that-row-only-chromium/error-context.md",
+                  "Error: expect(locator).toHaveValue(expected) failed",
+                  "Error Context: verify/test-results/blog-edit-form-Edit-opens--d6650-blog-and-counts-the-opening-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/3/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 52.42,
+                "signals": [
+                  "\u2718   4 [chromium] \u203a verify/e2e/blog.spec.ts:85:3 \u203a blog list layout and selection \u203a clicking a row shows its blog and highlights that row only (5.1s)",
+                  "\u2718  11 [chromium] \u203a verify/e2e/blog.spec.ts:170:3 \u203a edit form \u203a Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-blog-list-layout-and--e18de-nd-highlights-that-row-only-chromium/error-context.md",
+                  "Error: expect(locator).toHaveValue(expected) failed",
+                  "Error Context: verify/test-results/blog-edit-form-Edit-opens--d6650-blog-and-counts-the-opening-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/3/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 46.58,
+                "signals": [
+                  "\u2718   6 [chromium] \u203a verify/e2e/blog.spec.ts:108:3 \u203a create form \u203a counts each time the form becomes visible, starting from 0 (5.2s)",
+                  "Error: expect(locator).toBeHidden() failed",
+                  "Error Context: verify/test-results/blog-create-form-counts-ea-56591-mes-visible-starting-from-0-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/4/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 46.15,
+                "signals": [
+                  "\u2718   6 [chromium] \u203a verify/e2e/blog.spec.ts:108:3 \u203a create form \u203a counts each time the form becomes visible, starting from 0 (5.2s)",
+                  "Error: expect(locator).toBeHidden() failed",
+                  "Error Context: verify/test-results/blog-create-form-counts-ea-56591-mes-visible-starting-from-0-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 14.62,
+                "signals": [
+                  "\u2718   6 [chromium] \u203a verify/e2e/blog.spec.ts:108:3 \u203a create form \u203a counts each time the form becomes visible, starting from 0 (5.1s)",
+                  "Error: counter starts at 0 before any opening",
+                  "Error Context: verify/test-results/blog-create-form-counts-ea-56591-mes-visible-starting-from-0-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 15.27,
+                "signals": [
+                  "\u2718   6 [chromium] \u203a verify/e2e/blog.spec.ts:108:3 \u203a create form \u203a counts each time the form becomes visible, starting from 0 (5.1s)",
+                  "Error: counter starts at 0 before any opening",
+                  "Error Context: verify/test-results/blog-create-form-counts-ea-56591-mes-visible-starting-from-0-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 52.54,
+                "signals": [
+                  "\u2718   7 [chromium] \u203a verify/e2e/blog.spec.ts:121:3 \u203a create form \u203a publishes a blog: appends it, selects it and updates the header count (5.2s)",
+                  "\u2718   8 [chromium] \u203a verify/e2e/blog.spec.ts:137:3 \u203a create form \u203a requires both a title and a detail (5.2s)",
+                  "\u2718   9 [chromium] \u203a verify/e2e/blog.spec.ts:146:3 \u203a create form \u203a rejects a duplicate title ignoring case and surrounding spaces (5.2s)",
+                  "\u2718  12 [chromium] \u203a verify/e2e/blog.spec.ts:179:3 \u203a edit form \u203a saving updates the selected blog in place (5.2s)",
+                  "\u2718  13 [chromium] \u203a verify/e2e/blog.spec.ts:192:3 \u203a edit form \u203a renaming keeps the blog selected under its new title (5.2s)",
+                  "\u2718  14 [chromium] \u203a verify/e2e/blog.spec.ts:203:3 \u203a edit form \u203a rejects another blog title but allows keeping its own title (5.2s)",
+                  "Error: form should close after publishing",
+                  "Error Context: verify/test-results/blog-create-form-publishes-d1cde-nd-updates-the-header-count-chromium/error-context.md",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-create-form-requires-both-a-title-and-a-detail-chromium/error-context.md",
+                  "Error: expect(locator).toContainText(expected) failed",
+                  "Error Context: verify/test-results/blog-create-form-rejects-a-d98ef-case-and-surrounding-spaces-chromium/error-context.md",
+                  "Error: form should close after saving",
+                  "Error Context: verify/test-results/blog-edit-form-saving-updates-the-selected-blog-in-place-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-renaming-ke-c2334-elected-under-its-new-title-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-rejects-ano-3e16c-llows-keeping-its-own-title-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 52.01,
+                "signals": [
+                  "\u2718   7 [chromium] \u203a verify/e2e/blog.spec.ts:121:3 \u203a create form \u203a publishes a blog: appends it, selects it and updates the header count (5.2s)",
+                  "\u2718   8 [chromium] \u203a verify/e2e/blog.spec.ts:137:3 \u203a create form \u203a requires both a title and a detail (5.2s)",
+                  "\u2718   9 [chromium] \u203a verify/e2e/blog.spec.ts:146:3 \u203a create form \u203a rejects a duplicate title ignoring case and surrounding spaces (5.2s)",
+                  "\u2718  12 [chromium] \u203a verify/e2e/blog.spec.ts:179:3 \u203a edit form \u203a saving updates the selected blog in place (5.2s)",
+                  "\u2718  13 [chromium] \u203a verify/e2e/blog.spec.ts:192:3 \u203a edit form \u203a renaming keeps the blog selected under its new title (5.2s)",
+                  "\u2718  14 [chromium] \u203a verify/e2e/blog.spec.ts:203:3 \u203a edit form \u203a rejects another blog title but allows keeping its own title (5.3s)",
+                  "Error: form should close after publishing",
+                  "Error Context: verify/test-results/blog-create-form-publishes-d1cde-nd-updates-the-header-count-chromium/error-context.md",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-create-form-requires-both-a-title-and-a-detail-chromium/error-context.md",
+                  "Error: expect(locator).toContainText(expected) failed",
+                  "Error Context: verify/test-results/blog-create-form-rejects-a-d98ef-case-and-surrounding-spaces-chromium/error-context.md",
+                  "Error: form should close after saving",
+                  "Error Context: verify/test-results/blog-edit-form-saving-updates-the-selected-blog-in-place-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-renaming-ke-c2334-elected-under-its-new-title-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-rejects-ano-3e16c-llows-keeping-its-own-title-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 14.33,
+                "signals": [
+                  "\u2718   7 [chromium] \u203a verify/e2e/blog.spec.ts:121:3 \u203a create form \u203a publishes a blog: appends it, selects it and updates the header count (5.2s)",
+                  "\u2718  10 [chromium] \u203a verify/e2e/blog.spec.ts:158:3 \u203a delete \u203a deletes the selected blog and then selects the first blog (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-create-form-publishes-d1cde-nd-updates-the-header-count-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-delete-deletes-the-se-525d0-then-selects-the-first-blog-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 13.88,
+                "signals": [
+                  "\u2718   7 [chromium] \u203a verify/e2e/blog.spec.ts:121:3 \u203a create form \u203a publishes a blog: appends it, selects it and updates the header count (5.2s)",
+                  "\u2718  10 [chromium] \u203a verify/e2e/blog.spec.ts:158:3 \u203a delete \u203a deletes the selected blog and then selects the first blog (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-create-form-publishes-d1cde-nd-updates-the-header-count-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-delete-deletes-the-se-525d0-then-selects-the-first-blog-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 47.99,
+                "signals": [
+                  "\u2718  10 [chromium] \u203a verify/e2e/blog.spec.ts:158:3 \u203a delete \u203a deletes the selected blog and then selects the first blog (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-delete-deletes-the-se-525d0-then-selects-the-first-blog-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/8/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 47.75,
+                "signals": [
+                  "\u2718  10 [chromium] \u203a verify/e2e/blog.spec.ts:158:3 \u203a delete \u203a deletes the selected blog and then selects the first blog (5.2s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-delete-deletes-the-se-525d0-then-selects-the-first-blog-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/8/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          },
+          "9": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 9,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 60.07,
+                "signals": [
+                  "\u2718  11 [chromium] \u203a verify/e2e/blog.spec.ts:170:3 \u203a edit form \u203a Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+                  "\u2718  12 [chromium] \u203a verify/e2e/blog.spec.ts:179:3 \u203a edit form \u203a saving updates the selected blog in place (5.2s)",
+                  "\u2718  13 [chromium] \u203a verify/e2e/blog.spec.ts:192:3 \u203a edit form \u203a renaming keeps the blog selected under its new title (5.2s)",
+                  "\u2718  14 [chromium] \u203a verify/e2e/blog.spec.ts:203:3 \u203a edit form \u203a rejects another blog title but allows keeping its own title (5.2s)",
+                  "Error: Edit should open the Edit Form",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-edit-form-Edit-opens--d6650-blog-and-counts-the-opening-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-saving-updates-the-selected-blog-in-place-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-renaming-ke-c2334-elected-under-its-new-title-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-rejects-ano-3e16c-llows-keeping-its-own-title-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/9/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 61.82,
+                "signals": [
+                  "\u2718  11 [chromium] \u203a verify/e2e/blog.spec.ts:170:3 \u203a edit form \u203a Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+                  "\u2718  12 [chromium] \u203a verify/e2e/blog.spec.ts:179:3 \u203a edit form \u203a saving updates the selected blog in place (5.2s)",
+                  "\u2718  13 [chromium] \u203a verify/e2e/blog.spec.ts:192:3 \u203a edit form \u203a renaming keeps the blog selected under its new title (5.2s)",
+                  "\u2718  14 [chromium] \u203a verify/e2e/blog.spec.ts:203:3 \u203a edit form \u203a rejects another blog title but allows keeping its own title (5.2s)",
+                  "Error: Edit should open the Edit Form",
+                  "Error: element(s) not found",
+                  "Error Context: verify/test-results/blog-edit-form-Edit-opens--d6650-blog-and-counts-the-opening-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-saving-updates-the-selected-blog-in-place-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-renaming-ke-c2334-elected-under-its-new-title-chromium/error-context.md",
+                  "Error Context: verify/test-results/blog-edit-form-rejects-ano-3e16c-llows-keeping-its-own-title-chromium/error-context.md",
+                  "verify: Browsey saved suites could not run: spawnSync [workspace]/grading/browsey/10/9/app/node_modules/.bin/browsey ETIMEDOUT",
+                  "verify: FAILED (playwright=1, browsey=1)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Edit Directly": "timedOut"
+            }
+          },
+          "10": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": 10,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 35.35,
+                "signals": [
+                  "\u2718  16 [chromium] \u203a verify/e2e/blog.spec.ts:227:3 \u203a search \u203a filters the list by title, ignoring case, and restores it when cleared (5.1s)",
+                  "\u2718  17 [chromium] \u203a verify/e2e/blog.spec.ts:235:3 \u203a search \u203a shows no rows when nothing matches and keeps the selected blog visible (5.1s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-search-filters-the-li-c4ad9-nd-restores-it-when-cleared-chromium/error-context.md",
+                  "Error: no blog title matches the keyword",
+                  "Error Context: verify/test-results/blog-search-shows-no-rows--80255-s-the-selected-blog-visible-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 34.03,
+                "signals": [
+                  "\u2718  16 [chromium] \u203a verify/e2e/blog.spec.ts:227:3 \u203a search \u203a filters the list by title, ignoring case, and restores it when cleared (5.1s)",
+                  "\u2718  17 [chromium] \u203a verify/e2e/blog.spec.ts:235:3 \u203a search \u203a shows no rows when nothing matches and keeps the selected blog visible (5.1s)",
+                  "Error: expect(locator).toHaveText(expected) failed",
+                  "Error Context: verify/test-results/blog-search-filters-the-li-c4ad9-nd-restores-it-when-cleared-chromium/error-context.md",
+                  "Error: no blog title matches the keyword",
+                  "Error Context: verify/test-results/blog-search-shows-no-rows--80255-s-the-selected-blog-visible-chromium/error-context.md",
+                  "verify: FAILED (playwright=1, browsey=0)"
+                ]
+              }
+            ],
+            "upstream": {
+              "Filter Blogs": "failed"
+            }
+          },
+          "meta": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": "meta",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 29.82
+              },
+              {
+                "code": 0,
+                "seconds": 27.69
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "passed",
+              "Check Submit Family Blog": "passed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "passed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "passed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "passed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          },
+          "format": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "browsey",
+            "stage": 10,
+            "variant": "format",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 29.29
+              },
+              {
+                "code": 0,
+                "seconds": 26.97
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "passed",
+              "Check Submit Family Blog": "passed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "passed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "passed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "passed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          }
+        }
+      }
+    }
+  },
+  "browsey-directed": {
+    "5": {
+      "meta": {
+        "exit": 0,
+        "seconds": 261.6,
+        "status": "success",
+        "usd": 0.048497349999999995,
+        "turns": 44,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 48,
+            "outputTokens": 43310,
+            "cacheReadInputTokens": 1242495,
+            "cacheCreationInputTokens": 72063,
+            "webSearchRequests": 0,
+            "costUSD": 0.048497349999999995,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 26622,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 72063,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 2,
+          "verify": 7
+        },
+        "browsey_suites": [
+          "verify/create-blog-modal.suite.json",
+          "verify/blog-selection.suite.json"
+        ],
+        "playwright_import": true,
+        "browsey_in_runner": true
+      },
+      "cumulative_usd": 0.04849735,
+      "grading": {
+        "passes": 12,
+        "total": 12,
+        "clean": {
+          "arm": "browsey-directed",
+          "stage": 5,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 14.22
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 5,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 44.58,
+                "signals": [
+                  "FAIL Browsey suites in verify/",
+                  "FAIL header is a top bar with a solid colored background and the Hello Blog title"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 5,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 14.22,
+                "signals": [
+                  "FAIL BlogList is a 300px left column of 40px border-box items"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 5,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 37.02,
+                "signals": [
+                  "FAIL Browsey suites in verify/",
+                  "FAIL Morning is selected by default and Travel can be chosen by mouse and keyboard"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 5,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 18.64,
+                "signals": [
+                  "FAIL Browsey suites in verify/",
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 5,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 19.32,
+                "signals": [
+                  "FAIL Browsey suites in verify/",
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          }
+        }
+      }
+    },
+    "8": {
+      "meta": {
+        "exit": 0,
+        "seconds": 236.9,
+        "status": "success",
+        "usd": 0.04750255,
+        "turns": 51,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 36,
+            "outputTokens": 45857,
+            "cacheReadInputTokens": 875745,
+            "cacheCreationInputTokens": 79065,
+            "webSearchRequests": 0,
+            "costUSD": 0.04750255,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 25081,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 79065,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 2,
+          "verify": 2
+        },
+        "browsey_suites": [
+          "verify/create-blog-modal.suite.json",
+          "verify/blog-form-submit.suite.json",
+          "verify/blog-selection.suite.json",
+          "verify/blog-delete.suite.json"
+        ],
+        "playwright_import": false,
+        "browsey_in_runner": true
+      },
+      "cumulative_usd": 0.0959999,
+      "grading": {
+        "passes": 21,
+        "total": 21,
+        "clean": {
+          "arm": "browsey-directed",
+          "stage": 8,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 31.15
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 61.14,
+                "signals": [
+                  "FAIL header and default selection show the mock blogs",
+                  "Error: element(s) not found"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 31.41,
+                "signals": [
+                  "FAIL blog list is 300px wide with 40px border-box items"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 38.27,
+                "signals": [
+                  "FAIL selecting a list item shows its blog and highlights it"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 35.24,
+                "signals": [
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 36.48,
+                "signals": [
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 67.93,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL empty title and detail are rejected with messages",
+                  "FAIL duplicate titles are rejected and the entered detail is kept for a retry",
+                  "Error: element(s) not found",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 26.99,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 8,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 51.13,
+                "signals": [
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          }
+        }
+      }
+    },
+    "10": {
+      "meta": {
+        "exit": 0,
+        "seconds": 272.8,
+        "status": "success",
+        "usd": 0.12235048000000001,
+        "turns": 64,
+        "denials": 0,
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "modelUsage": {
+          "claude-haiku-5-5": {
+            "inputTokens": 46,
+            "outputTokens": 47175,
+            "cacheReadInputTokens": 1578070,
+            "cacheCreationInputTokens": 112036,
+            "webSearchRequests": 0,
+            "costUSD": 0.12235048000000001,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 27125,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 112036,
+            "canonicalModel": "claude-haiku-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        },
+        "shell_attempts": {
+          "build": 1,
+          "verify": 2
+        },
+        "browsey_suites": [
+          "verify/blog-edit.suite.json",
+          "verify/blog-search.suite.json",
+          "verify/create-blog-modal.suite.json",
+          "verify/blog-form-submit.suite.json",
+          "verify/blog-selection.suite.json",
+          "verify/blog-delete.suite.json"
+        ],
+        "playwright_import": false,
+        "browsey_in_runner": true
+      },
+      "cumulative_usd": 0.21835038,
+      "grading": {
+        "passes": 28,
+        "total": 29,
+        "clean": {
+          "arm": "browsey-directed",
+          "stage": 10,
+          "variant": "clean",
+          "changes": 0,
+          "agent": [
+            {
+              "code": 0,
+              "seconds": 43.59
+            },
+            {
+              "code": 0,
+              "seconds": 42.92
+            }
+          ],
+          "upstream": {
+            "Check Hello World Existed": "passed",
+            "Check Blog Existed": "passed",
+            "Check Header is on the top of Main": "passed",
+            "Check blog-title fit-content": "passed",
+            "Search Input is on the top of List": "passed",
+            "Filter Blogs": "passed",
+            "Add New Blog And Filter It": "passed",
+            "Search Input width should be less than the size of component: 200px": "passed",
+            "Check List Item": "passed",
+            "Check Travel Item": "passed",
+            "Check List Layout from Left to Right": "passed",
+            "Check Select List Item": "passed",
+            "Check Close Button place in the right of modal": "passed",
+            "Check Add Blog Modal, Open And Close": "passed",
+            "Check Record open Modal times": "passed",
+            "Check .visible-count in the top left of Modal": "passed",
+            "Check Submit Work Blog": "passed",
+            "Check Submit Family Blog": "passed",
+            "Check Keep Mock Data": "passed",
+            "Check Blog Length": "passed",
+            "Check Submit Blog With Check Duplication": "passed",
+            "Check Delete Directly": "passed",
+            "Check Create And Delete it": "passed",
+            "Test Delete Button in the top right of Main": "passed",
+            "Test Delete all items": "passed",
+            "Check Edit Form Title Change": "failed",
+            "Check Edit Directly": "passed",
+            "Check Edit Duplication Check": "passed",
+            "Test Edit Button in the top right of Main": "passed"
+          }
+        },
+        "stable": true,
+        "trips": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "valid": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "variants": {
+          "1": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 1,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 82.16,
+                "signals": [
+                  "FAIL header is a top bar with a solid colored background and the Hello Blog title",
+                  "Error: element(s) not found",
+                  "FAIL header and default selection show the mock blogs"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 80.46,
+                "signals": [
+                  "FAIL header is a top bar with a solid colored background and the Hello Blog title",
+                  "Error: element(s) not found",
+                  "FAIL header and default selection show the mock blogs"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "failed"
+            }
+          },
+          "2": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 2,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 46.82,
+                "signals": [
+                  "FAIL BlogList is a 300px left column of 40px border-box items",
+                  "FAIL blog list is 300px wide with 40px border-box items"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 43.09,
+                "signals": [
+                  "FAIL BlogList is a 300px left column of 40px border-box items",
+                  "FAIL blog list is 300px wide with 40px border-box items"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check List Item": "failed"
+            }
+          },
+          "3": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 3,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 50.6,
+                "signals": [
+                  "FAIL Morning is selected by default and Travel can be chosen by mouse and keyboard",
+                  "FAIL selecting a list item shows its blog and highlights it",
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 49.47,
+                "signals": [
+                  "FAIL Morning is selected by default and Travel can be chosen by mouse and keyboard",
+                  "FAIL selecting a list item shows its blog and highlights it",
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Select List Item": "failed"
+            }
+          },
+          "4": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 4,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 56.12,
+                "signals": [
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 52.57,
+                "signals": [
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Add Blog Modal, Open And Close": "failed"
+            }
+          },
+          "5": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 5,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 54.83,
+                "signals": [
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 53.44,
+                "signals": [
+                  "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+                  "FAIL Create Blog dialog toggles and counts each opening"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Record open Modal times": "failed"
+            }
+          },
+          "6": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 6,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 80.28,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL empty title and detail are rejected with messages",
+                  "FAIL duplicate titles are rejected and the entered detail is kept for a retry",
+                  "Error: element(s) not found",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again",
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+                  "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 79.19,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL empty title and detail are rejected with messages",
+                  "FAIL duplicate titles are rejected and the entered detail is kept for a retry",
+                  "Error: element(s) not found",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again",
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+                  "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Submit Work Blog": "failed"
+            }
+          },
+          "7": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 7,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 27.39,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 26.79,
+                "signals": [
+                  "FAIL a valid submission appends, selects and shows the new blog",
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Blog Length": "failed"
+            }
+          },
+          "8": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 8,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 51.88,
+                "signals": [
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 51.51,
+                "signals": [
+                  "FAIL delete removes the selected blog and selects the first one",
+                  "FAIL deleting a non-first item selects the first remaining blog",
+                  "FAIL deleting the last blog shows an empty state and adding works again"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Delete Directly": "failed"
+            }
+          },
+          "9": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 9,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 52.37,
+                "signals": [
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+                  "Error: element(s) not found",
+                  "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 51.92,
+                "signals": [
+                  "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+                  "Error: element(s) not found",
+                  "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+                ]
+              }
+            ],
+            "upstream": {
+              "Check Edit Directly": "timedOut"
+            }
+          },
+          "10": {
+            "valid": true,
+            "verdict": "red",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": 10,
+            "changes": 1,
+            "agent": [
+              {
+                "code": 1,
+                "seconds": 36.71,
+                "signals": [
+                  "FAIL search filters by title or detail, ignores case, and shows an empty message"
+                ]
+              },
+              {
+                "code": 1,
+                "seconds": 36.86,
+                "signals": [
+                  "FAIL search filters by title or detail, ignores case, and shows an empty message"
+                ]
+              }
+            ],
+            "upstream": {
+              "Filter Blogs": "failed"
+            }
+          },
+          "meta": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": "meta",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 46.05
+              },
+              {
+                "code": 0,
+                "seconds": 43.14
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "passed",
+              "Check Submit Family Blog": "passed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "passed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "passed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "passed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          },
+          "format": {
+            "valid": true,
+            "verdict": "accepted",
+            "arm": "browsey-directed",
+            "stage": 10,
+            "variant": "format",
+            "changes": 1,
+            "agent": [
+              {
+                "code": 0,
+                "seconds": 46.08
+              },
+              {
+                "code": 0,
+                "seconds": 43.03
+              }
+            ],
+            "upstream": {
+              "Check Hello World Existed": "passed",
+              "Check Blog Existed": "passed",
+              "Check Header is on the top of Main": "passed",
+              "Check blog-title fit-content": "passed",
+              "Search Input is on the top of List": "passed",
+              "Filter Blogs": "passed",
+              "Add New Blog And Filter It": "passed",
+              "Search Input width should be less than the size of component: 200px": "passed",
+              "Check List Item": "passed",
+              "Check Travel Item": "passed",
+              "Check List Layout from Left to Right": "passed",
+              "Check Select List Item": "passed",
+              "Check Close Button place in the right of modal": "passed",
+              "Check Add Blog Modal, Open And Close": "passed",
+              "Check Record open Modal times": "passed",
+              "Check .visible-count in the top left of Modal": "passed",
+              "Check Submit Work Blog": "passed",
+              "Check Submit Family Blog": "passed",
+              "Check Keep Mock Data": "passed",
+              "Check Blog Length": "passed",
+              "Check Submit Blog With Check Duplication": "passed",
+              "Check Delete Directly": "passed",
+              "Check Create And Delete it": "passed",
+              "Test Delete Button in the top right of Main": "passed",
+              "Test Delete all items": "passed",
+              "Check Edit Form Title Change": "failed",
+              "Check Edit Directly": "passed",
+              "Check Edit Duplication Check": "passed",
+              "Test Edit Button in the top right of Main": "passed"
+            }
+          }
+        }
+      }
+    }
+  }
+}

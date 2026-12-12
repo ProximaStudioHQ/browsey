@@ -1,0 +1,40 @@
+{
+  "suite": "Create Blog modal opens, closes and counts visibility",
+  "target": "${BASE_URL}",
+  "viewport": { "width": 1280, "height": 720 },
+  "steps": [
+    {
+      "expect": [
+        { "element_count": { "selector": ".modal-overlay:not([hidden])", "equals": 0 } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Add Blog" } },
+      "postcondition": { "kind": "text_visible", "text": "Create Blog" },
+      "expect": [
+        { "accessible_role": { "role": "dialog", "name": "Create Blog" } },
+        { "element_text": { "selector": ".visible-count", "equals": "1" } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Close" } },
+      "postcondition": { "kind": "text_visible", "text": "Hello Blog" },
+      "within_ms": 1000,
+      "expect": [
+        { "element_count": { "selector": ".modal-overlay:not([hidden])", "equals": 0 } }
+      ]
+    },
+    {
+      "action": { "type": "click", "target": { "role": "button", "name": "Add Blog" } },
+      "postcondition": { "kind": "text_visible", "text": "Create Blog" },
+      "expect": [
+        { "element_text": { "selector": ".visible-count", "equals": "2" } }
+      ]
+    }
+  ],
+  "expect": [
+    "viewport_fit",
+    "no_failed_requests",
+    "no_console_errors"
+  ]
+}

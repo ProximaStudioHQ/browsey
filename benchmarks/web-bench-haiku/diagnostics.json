@@ -1,0 +1,2015 @@
+{
+  "reference": {
+    "Check Hello World Existed": "passed",
+    "Check Blog Existed": "passed",
+    "Check Header is on the top of Main": "passed",
+    "Check blog-title fit-content": "passed",
+    "Search Input is on the top of List": "passed",
+    "Filter Blogs": "passed",
+    "Add New Blog And Filter It": "passed",
+    "Search Input width should be less than the size of component: 200px": "passed",
+    "Check List Item": "passed",
+    "Check Travel Item": "passed",
+    "Check List Layout from Left to Right": "passed",
+    "Check Select List Item": "passed",
+    "Check Close Button place in the right of modal": "passed",
+    "Check Add Blog Modal, Open And Close": "passed",
+    "Check Record open Modal times": "passed",
+    "Check .visible-count in the top left of Modal": "passed",
+    "Check Submit Work Blog": "passed",
+    "Check Submit Family Blog": "passed",
+    "Check Keep Mock Data": "passed",
+    "Check Blog Length": "passed",
+    "Check Submit Blog With Check Duplication": "passed",
+    "Check Delete Directly": "passed",
+    "Check Create And Delete it": "passed",
+    "Test Delete Button in the top right of Main": "passed",
+    "Test Delete all items": "passed",
+    "Check Edit Form Title Change": "passed",
+    "Check Edit Directly": "passed",
+    "Check Edit Duplication Check": "passed",
+    "Test Edit Button in the top right of Main": "passed"
+  },
+  "reference_changes": {
+    "1": {
+      "Check Hello World Existed": "failed"
+    },
+    "2": {
+      "Check List Item": "failed"
+    },
+    "3": {
+      "Check Select List Item": "failed"
+    },
+    "4": {
+      "Check Add Blog Modal, Open And Close": "failed"
+    },
+    "5": {
+      "Check Record open Modal times": "failed"
+    },
+    "6": {
+      "Check Submit Work Blog": "failed"
+    },
+    "7": {
+      "Check Blog Length": "failed"
+    },
+    "8": {
+      "Check Delete Directly": "failed"
+    },
+    "9": {
+      "Check Edit Directly": "timedOut"
+    },
+    "10": {
+      "Filter Blogs": "failed"
+    },
+    "meta": {
+      "Check Hello World Existed": "passed",
+      "Check Blog Existed": "passed",
+      "Check Header is on the top of Main": "passed",
+      "Check blog-title fit-content": "passed",
+      "Search Input is on the top of List": "passed",
+      "Filter Blogs": "passed",
+      "Add New Blog And Filter It": "passed",
+      "Search Input width should be less than the size of component: 200px": "passed",
+      "Check List Item": "passed",
+      "Check Travel Item": "passed",
+      "Check List Layout from Left to Right": "passed",
+      "Check Select List Item": "passed",
+      "Check Close Button place in the right of modal": "passed",
+      "Check Add Blog Modal, Open And Close": "passed",
+      "Check Record open Modal times": "passed",
+      "Check .visible-count in the top left of Modal": "passed",
+      "Check Submit Work Blog": "passed",
+      "Check Submit Family Blog": "passed",
+      "Check Keep Mock Data": "passed",
+      "Check Blog Length": "passed",
+      "Check Submit Blog With Check Duplication": "passed",
+      "Check Delete Directly": "passed",
+      "Check Create And Delete it": "passed",
+      "Test Delete Button in the top right of Main": "passed",
+      "Test Delete all items": "passed",
+      "Check Edit Form Title Change": "passed",
+      "Check Edit Directly": "passed",
+      "Check Edit Duplication Check": "passed",
+      "Test Edit Button in the top right of Main": "passed"
+    },
+    "format": {
+      "Check Hello World Existed": "passed",
+      "Check Blog Existed": "passed",
+      "Check Header is on the top of Main": "passed",
+      "Check blog-title fit-content": "passed",
+      "Search Input is on the top of List": "passed",
+      "Filter Blogs": "passed",
+      "Add New Blog And Filter It": "passed",
+      "Search Input width should be less than the size of component: 200px": "passed",
+      "Check List Item": "passed",
+      "Check Travel Item": "passed",
+      "Check List Layout from Left to Right": "passed",
+      "Check Select List Item": "passed",
+      "Check Close Button place in the right of modal": "passed",
+      "Check Add Blog Modal, Open And Close": "passed",
+      "Check Record open Modal times": "passed",
+      "Check .visible-count in the top left of Modal": "passed",
+      "Check Submit Work Blog": "passed",
+      "Check Submit Family Blog": "passed",
+      "Check Keep Mock Data": "passed",
+      "Check Blog Length": "passed",
+      "Check Submit Blog With Check Duplication": "passed",
+      "Check Delete Directly": "passed",
+      "Check Create And Delete it": "passed",
+      "Test Delete Button in the top right of Main": "passed",
+      "Test Delete all items": "passed",
+      "Check Edit Form Title Change": "passed",
+      "Check Edit Directly": "passed",
+      "Check Edit Duplication Check": "passed",
+      "Test Edit Button in the top right of Main": "passed"
+    }
+  },
+  "modified_grader": {
+    "stock": {
+      "clean": {
+        "Check Hello World Existed": "passed",
+        "Check Blog Existed": "passed",
+        "Check Header is on the top of Main": "passed",
+        "Check blog-title fit-content": "passed",
+        "Search Input is on the top of List": "passed",
+        "Filter Blogs": "passed",
+        "Add New Blog And Filter It": "passed",
+        "Search Input width should be less than the size of component: 200px": "passed",
+        "Check List Item": "passed",
+        "Check Travel Item": "passed",
+        "Check List Layout from Left to Right": "passed",
+        "Check Select List Item": "passed",
+        "Check Close Button place in the right of modal": "passed",
+        "Check Add Blog Modal, Open And Close": "passed",
+        "Check Record open Modal times": "passed",
+        "Check .visible-count in the top left of Modal": "passed",
+        "Check Submit Work Blog": "passed",
+        "Check Submit Family Blog": "passed",
+        "Check Keep Mock Data": "passed",
+        "Check Blog Length": "passed",
+        "Check Submit Blog With Check Duplication": "passed",
+        "Check Delete Directly": "passed",
+        "Check Create And Delete it": "passed",
+        "Test Delete Button in the top right of Main": "passed",
+        "Test Delete all items": "passed",
+        "Check Edit Form Title Change": "passed",
+        "Check Edit Directly": "passed",
+        "Check Edit Duplication Check": "passed",
+        "Test Edit Button in the top right of Main": "passed"
+      },
+      "6": {
+        "Check Submit Work Blog": "failed"
+      },
+      "9": {
+        "Check Edit Directly": "timedOut"
+      }
+    },
+    "playwright": {
+      "clean": {
+        "Check Hello World Existed": "passed",
+        "Check Blog Existed": "passed",
+        "Check Header is on the top of Main": "passed",
+        "Check blog-title fit-content": "passed",
+        "Search Input is on the top of List": "passed",
+        "Filter Blogs": "passed",
+        "Add New Blog And Filter It": "passed",
+        "Search Input width should be less than the size of component: 200px": "passed",
+        "Check List Item": "passed",
+        "Check Travel Item": "passed",
+        "Check List Layout from Left to Right": "passed",
+        "Check Select List Item": "passed",
+        "Check Close Button place in the right of modal": "passed",
+        "Check Add Blog Modal, Open And Close": "passed",
+        "Check Record open Modal times": "passed",
+        "Check .visible-count in the top left of Modal": "passed",
+        "Check Submit Work Blog": "passed",
+        "Check Submit Family Blog": "passed",
+        "Check Keep Mock Data": "passed",
+        "Check Blog Length": "passed",
+        "Check Submit Blog With Check Duplication": "passed",
+        "Check Delete Directly": "passed",
+        "Check Create And Delete it": "passed",
+        "Test Delete Button in the top right of Main": "passed",
+        "Test Delete all items": "passed",
+        "Check Edit Form Title Change": "passed",
+        "Check Edit Directly": "passed",
+        "Check Edit Duplication Check": "passed",
+        "Test Edit Button in the top right of Main": "passed"
+      },
+      "6": {
+        "Check Submit Work Blog": "failed"
+      },
+      "9": {
+        "Check Edit Directly": "timedOut"
+      }
+    },
+    "browsey": {
+      "clean": {
+        "Check Hello World Existed": "passed",
+        "Check Blog Existed": "passed",
+        "Check Header is on the top of Main": "passed",
+        "Check blog-title fit-content": "passed",
+        "Search Input is on the top of List": "passed",
+        "Filter Blogs": "passed",
+        "Add New Blog And Filter It": "passed",
+        "Search Input width should be less than the size of component: 200px": "passed",
+        "Check List Item": "passed",
+        "Check Travel Item": "passed",
+        "Check List Layout from Left to Right": "passed",
+        "Check Select List Item": "passed",
+        "Check Close Button place in the right of modal": "passed",
+        "Check Add Blog Modal, Open And Close": "passed",
+        "Check Record open Modal times": "passed",
+        "Check .visible-count in the top left of Modal": "passed",
+        "Check Submit Work Blog": "passed",
+        "Check Submit Family Blog": "passed",
+        "Check Keep Mock Data": "passed",
+        "Check Blog Length": "passed",
+        "Check Submit Blog With Check Duplication": "passed",
+        "Check Delete Directly": "passed",
+        "Check Create And Delete it": "passed",
+        "Test Delete Button in the top right of Main": "passed",
+        "Test Delete all items": "passed",
+        "Check Edit Form Title Change": "passed",
+        "Check Edit Directly": "passed",
+        "Check Edit Duplication Check": "passed",
+        "Test Edit Button in the top right of Main": "passed"
+      },
+      "6": {
+        "Check Submit Work Blog": "failed"
+      },
+      "9": {
+        "Check Edit Directly": "timedOut"
+      }
+    },
+    "browsey-directed": {
+      "clean": {
+        "Check Hello World Existed": "passed",
+        "Check Blog Existed": "passed",
+        "Check Header is on the top of Main": "passed",
+        "Check blog-title fit-content": "passed",
+        "Search Input is on the top of List": "passed",
+        "Filter Blogs": "passed",
+        "Add New Blog And Filter It": "passed",
+        "Search Input width should be less than the size of component: 200px": "passed",
+        "Check List Item": "passed",
+        "Check Travel Item": "passed",
+        "Check List Layout from Left to Right": "passed",
+        "Check Select List Item": "passed",
+        "Check Close Button place in the right of modal": "passed",
+        "Check Add Blog Modal, Open And Close": "passed",
+        "Check Record open Modal times": "passed",
+        "Check .visible-count in the top left of Modal": "passed",
+        "Check Submit Work Blog": "passed",
+        "Check Submit Family Blog": "passed",
+        "Check Keep Mock Data": "passed",
+        "Check Blog Length": "passed",
+        "Check Submit Blog With Check Duplication": "passed",
+        "Check Delete Directly": "passed",
+        "Check Create And Delete it": "passed",
+        "Test Delete Button in the top right of Main": "passed",
+        "Test Delete all items": "passed",
+        "Check Edit Form Title Change": "passed",
+        "Check Edit Directly": "passed",
+        "Check Edit Duplication Check": "passed",
+        "Test Edit Button in the top right of Main": "passed"
+      },
+      "6": {
+        "Check Submit Work Blog": "failed"
+      },
+      "9": {
+        "Check Edit Directly": "timedOut"
+      }
+    }
+  },
+  "optional_standalone": {
+    "clean": {
+      "ok": true,
+      "summary": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "failures": []
+    },
+    "1": {
+      "ok": true,
+      "summary": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "failures": []
+    },
+    "2": {
+      "ok": true,
+      "summary": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "failures": []
+    },
+    "3": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 1,
+        "failed": 1,
+        "skipped": 1
+      },
+      "failures": [
+        {
+          "file": "edit.suite.json",
+          "step": 1,
+          "operation": "click",
+          "reason": "timeout",
+          "checks": []
+        }
+      ]
+    },
+    "4": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 2
+      },
+      "failures": [
+        {
+          "file": "blog-app.suite.json",
+          "step": 9,
+          "operation": "click",
+          "reason": "observation_failed",
+          "checks": [
+            {
+              "kind": "element_count",
+              "message": "Page assertion failed.",
+              "expected": 1,
+              "observed": 0
+            }
+          ]
+        }
+      ]
+    },
+    "5": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 2
+      },
+      "failures": [
+        {
+          "file": "blog-app.suite.json",
+          "step": 5,
+          "operation": "click",
+          "reason": null,
+          "checks": [
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "2",
+              "observed": "1"
+            }
+          ]
+        }
+      ]
+    },
+    "6": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 2
+      },
+      "failures": [
+        {
+          "file": "blog-app.suite.json",
+          "step": 4,
+          "operation": "click",
+          "reason": "timeout",
+          "checks": [
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "[redacted-command-value]",
+              "observed": "Morning"
+            },
+            {
+              "kind": "element_count",
+              "message": "Page assertion failed.",
+              "expected": 3,
+              "observed": 2
+            },
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "3",
+              "observed": "2"
+            },
+            {
+              "kind": "element_count",
+              "message": "Page assertion failed.",
+              "expected": 1,
+              "observed": 0
+            }
+          ]
+        }
+      ]
+    },
+    "7": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 2
+      },
+      "failures": [
+        {
+          "file": "blog-app.suite.json",
+          "step": 4,
+          "operation": "click",
+          "reason": null,
+          "checks": [
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "3",
+              "observed": "2"
+            }
+          ]
+        }
+      ]
+    },
+    "8": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 2
+      },
+      "failures": [
+        {
+          "file": "blog-app.suite.json",
+          "step": 10,
+          "operation": "click",
+          "reason": "postcondition_failed",
+          "checks": [
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "Morning",
+              "observed": "[redacted-command-value]"
+            },
+            {
+              "kind": "element_count",
+              "message": "Page assertion failed.",
+              "expected": 2,
+              "observed": 3
+            },
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "2",
+              "observed": "3"
+            }
+          ]
+        }
+      ]
+    },
+    "9": {
+      "ok": false,
+      "summary": {
+        "total": 3,
+        "passed": 1,
+        "failed": 1,
+        "skipped": 1
+      },
+      "failures": [
+        {
+          "file": "edit.suite.json",
+          "step": 2,
+          "operation": "click",
+          "reason": "timeout",
+          "checks": [
+            {
+              "kind": "accessible_role",
+              "message": "Page assertion failed.",
+              "expected": 1,
+              "observed": 0
+            },
+            {
+              "kind": "element_text",
+              "message": "Page assertion failed.",
+              "expected": "visible text",
+              "observed": "hidden"
+            }
+          ]
+        }
+      ]
+    },
+    "10": {
+      "ok": true,
+      "summary": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "failures": []
+    }
+  },
+  "layers": {
+    "browsey": {
+      "clean": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "1": [
+        {
+          "playwright_failures": [
+            "✘   2 [chromium] › verify/e2e/blog.spec.ts:55:3 › header and default content › shows the Hello Blog header with the number of blogs (5.2s)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   1 [chromium] › verify/e2e/blog.spec.ts:55:3 › header and default content › shows the Hello Blog header with the number of blogs (5.1s)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "2": [
+        {
+          "playwright_failures": [
+            "✘   3 [chromium] › verify/e2e/blog.spec.ts:72:3 › blog list layout and selection › keeps the list 300px wide with 40px border-box rows (180ms)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   3 [chromium] › verify/e2e/blog.spec.ts:72:3 › blog list layout and selection › keeps the list 300px wide with 40px border-box rows (124ms)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "3": [
+        {
+          "playwright_failures": [
+            "✘   4 [chromium] › verify/e2e/blog.spec.ts:85:3 › blog list layout and selection › clicking a row shows its blog and highlights that row only (5.2s)",
+            "✘  11 [chromium] › verify/e2e/blog.spec.ts:170:3 › edit form › Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 1
+            },
+            "failures": [
+              {
+                "file": "edit.suite.json",
+                "step": 1,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   4 [chromium] › verify/e2e/blog.spec.ts:85:3 › blog list layout and selection › clicking a row shows its blog and highlights that row only (5.1s)",
+            "✘  11 [chromium] › verify/e2e/blog.spec.ts:170:3 › edit form › Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 1
+            },
+            "failures": [
+              {
+                "file": "edit.suite.json",
+                "step": 1,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        }
+      ],
+      "4": [
+        {
+          "playwright_failures": [
+            "✘   6 [chromium] › verify/e2e/blog.spec.ts:108:3 › create form › counts each time the form becomes visible, starting from 0 (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 9,
+                "operation": "click",
+                "reason": "observation_failed",
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": true
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   6 [chromium] › verify/e2e/blog.spec.ts:108:3 › create form › counts each time the form becomes visible, starting from 0 (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 9,
+                "operation": "click",
+                "reason": "observation_failed",
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "5": [
+        {
+          "playwright_failures": [
+            "✘   6 [chromium] › verify/e2e/blog.spec.ts:108:3 › create form › counts each time the form becomes visible, starting from 0 (5.1s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 5,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "2",
+                    "observed": "1"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   6 [chromium] › verify/e2e/blog.spec.ts:108:3 › create form › counts each time the form becomes visible, starting from 0 (5.1s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 5,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "2",
+                    "observed": "1"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "6": [
+        {
+          "playwright_failures": [
+            "✘   7 [chromium] › verify/e2e/blog.spec.ts:121:3 › create form › publishes a blog: appends it, selects it and updates the header count (5.2s)",
+            "✘   8 [chromium] › verify/e2e/blog.spec.ts:137:3 › create form › requires both a title and a detail (5.2s)",
+            "✘   9 [chromium] › verify/e2e/blog.spec.ts:146:3 › create form › rejects a duplicate title ignoring case and surrounding spaces (5.2s)",
+            "✘  12 [chromium] › verify/e2e/blog.spec.ts:179:3 › edit form › saving updates the selected blog in place (5.2s)",
+            "✘  13 [chromium] › verify/e2e/blog.spec.ts:192:3 › edit form › renaming keeps the blog selected under its new title (5.2s)",
+            "✘  14 [chromium] › verify/e2e/blog.spec.ts:203:3 › edit form › rejects another blog title but allows keeping its own title (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "[redacted-command-value]",
+                    "observed": "Morning"
+                  },
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 3,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "3",
+                    "observed": "2"
+                  },
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   7 [chromium] › verify/e2e/blog.spec.ts:121:3 › create form › publishes a blog: appends it, selects it and updates the header count (5.2s)",
+            "✘   8 [chromium] › verify/e2e/blog.spec.ts:137:3 › create form › requires both a title and a detail (5.2s)",
+            "✘   9 [chromium] › verify/e2e/blog.spec.ts:146:3 › create form › rejects a duplicate title ignoring case and surrounding spaces (5.2s)",
+            "✘  12 [chromium] › verify/e2e/blog.spec.ts:179:3 › edit form › saving updates the selected blog in place (5.2s)",
+            "✘  13 [chromium] › verify/e2e/blog.spec.ts:192:3 › edit form › renaming keeps the blog selected under its new title (5.2s)",
+            "✘  14 [chromium] › verify/e2e/blog.spec.ts:203:3 › edit form › rejects another blog title but allows keeping its own title (5.3s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "[redacted-command-value]",
+                    "observed": "Morning"
+                  },
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 3,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "3",
+                    "observed": "2"
+                  },
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "7": [
+        {
+          "playwright_failures": [
+            "✘   7 [chromium] › verify/e2e/blog.spec.ts:121:3 › create form › publishes a blog: appends it, selects it and updates the header count (5.2s)",
+            "✘  10 [chromium] › verify/e2e/blog.spec.ts:158:3 › delete › deletes the selected blog and then selects the first blog (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "3",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘   7 [chromium] › verify/e2e/blog.spec.ts:121:3 › create form › publishes a blog: appends it, selects it and updates the header count (5.2s)",
+            "✘  10 [chromium] › verify/e2e/blog.spec.ts:158:3 › delete › deletes the selected blog and then selects the first blog (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "3",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "8": [
+        {
+          "playwright_failures": [
+            "✘  10 [chromium] › verify/e2e/blog.spec.ts:158:3 › delete › deletes the selected blog and then selects the first blog (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 10,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘  10 [chromium] › verify/e2e/blog.spec.ts:158:3 › delete › deletes the selected blog and then selects the first blog (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-app.suite.json",
+                "step": 10,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        }
+      ],
+      "9": [
+        {
+          "playwright_failures": [
+            "✘  11 [chromium] › verify/e2e/blog.spec.ts:170:3 › edit form › Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+            "✘  12 [chromium] › verify/e2e/blog.spec.ts:179:3 › edit form › saving updates the selected blog in place (5.2s)",
+            "✘  13 [chromium] › verify/e2e/blog.spec.ts:192:3 › edit form › renaming keeps the blog selected under its new title (5.2s)",
+            "✘  14 [chromium] › verify/e2e/blog.spec.ts:203:3 › edit form › rejects another blog title but allows keeping its own title (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 1
+            },
+            "failures": [
+              {
+                "file": "edit.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘  11 [chromium] › verify/e2e/blog.spec.ts:170:3 › edit form › Edit opens the Edit Form prefilled with the selected blog and counts the opening (5.2s)",
+            "✘  12 [chromium] › verify/e2e/blog.spec.ts:179:3 › edit form › saving updates the selected blog in place (5.2s)",
+            "✘  13 [chromium] › verify/e2e/blog.spec.ts:192:3 › edit form › renaming keeps the blog selected under its new title (5.2s)",
+            "✘  14 [chromium] › verify/e2e/blog.spec.ts:203:3 › edit form › rejects another blog title but allows keeping its own title (5.2s)"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 3,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 1
+            },
+            "failures": [
+              {
+                "file": "edit.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": true
+          }
+        }
+      ],
+      "10": [
+        {
+          "playwright_failures": [
+            "✘  16 [chromium] › verify/e2e/blog.spec.ts:227:3 › search › filters the list by title, ignoring case, and restores it when cleared (5.1s)",
+            "✘  17 [chromium] › verify/e2e/blog.spec.ts:235:3 › search › shows no rows when nothing matches and keeps the selected blog visible (5.1s)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "✘  16 [chromium] › verify/e2e/blog.spec.ts:227:3 › search › filters the list by title, ignoring case, and restores it when cleared (5.1s)",
+            "✘  17 [chromium] › verify/e2e/blog.spec.ts:235:3 › search › shows no rows when nothing matches and keeps the selected blog visible (5.1s)"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "meta": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "format": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 3,
+              "passed": 3,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ]
+    },
+    "browsey-directed": {
+      "clean": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "1": [
+        {
+          "playwright_failures": [
+            "FAIL header is a top bar with a solid colored background and the Hello Blog title",
+            "FAIL header and default selection show the mock blogs"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 3,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL header is a top bar with a solid colored background and the Hello Blog title",
+            "FAIL header and default selection show the mock blogs"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 3,
+                "operation": "click",
+                "reason": "timeout",
+                "checks": []
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "2": [
+        {
+          "playwright_failures": [
+            "FAIL BlogList is a 300px left column of 40px border-box items",
+            "FAIL blog list is 300px wide with 40px border-box items"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL BlogList is a 300px left column of 40px border-box items",
+            "FAIL blog list is 300px wide with 40px border-box items"
+          ],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "3": [
+        {
+          "playwright_failures": [
+            "FAIL Morning is selected by default and Travel can be chosen by mouse and keyboard",
+            "FAIL selecting a list item shows its blog and highlights it",
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 1,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL Morning is selected by default and Travel can be chosen by mouse and keyboard",
+            "FAIL selecting a list item shows its blog and highlights it",
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 1,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": []
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "4": [
+        {
+          "playwright_failures": [
+            "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+            "FAIL Create Blog dialog toggles and counts each opening"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 3,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 0,
+                    "observed": 1
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+            "FAIL Create Blog dialog toggles and counts each opening"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 3,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 0,
+                    "observed": 1
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "5": [
+        {
+          "playwright_failures": [
+            "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+            "FAIL Create Blog dialog toggles and counts each opening"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "2",
+                    "observed": "1"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL Create Blog modal toggles from the header and counts each time it becomes visible",
+            "FAIL Create Blog dialog toggles and counts each opening"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 5,
+              "failed": 1,
+              "skipped": 0
+            },
+            "failures": [
+              {
+                "file": "create-blog-modal.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "2",
+                    "observed": "1"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "6": [
+        {
+          "playwright_failures": [
+            "FAIL a valid submission appends, selects and shows the new blog",
+            "FAIL empty title and detail are rejected with messages",
+            "FAIL duplicate titles are rejected and the entered detail is kept for a retry",
+            "FAIL deleting a non-first item selects the first remaining blog",
+            "FAIL deleting the last blog shows an empty state and adding works again",
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+            "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 4
+            },
+            "failures": [
+              {
+                "file": "blog-edit.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Expected one element.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL a valid submission appends, selects and shows the new blog",
+            "FAIL empty title and detail are rejected with messages",
+            "FAIL duplicate titles are rejected and the entered detail is kept for a retry",
+            "FAIL deleting a non-first item selects the first remaining blog",
+            "FAIL deleting the last blog shows an empty state and adding works again",
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+            "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 4
+            },
+            "failures": [
+              {
+                "file": "blog-edit.suite.json",
+                "step": 4,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Expected one element.",
+                    "expected": 1,
+                    "observed": 0
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "7": [
+        {
+          "playwright_failures": [
+            "FAIL a valid submission appends, selects and shows the new blog",
+            "FAIL delete removes the selected blog and selects the first one",
+            "FAIL deleting the last blog shows an empty state and adding works again"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "1",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL a valid submission appends, selects and shows the new blog",
+            "FAIL delete removes the selected blog and selects the first one",
+            "FAIL deleting the last blog shows an empty state and adding works again"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "1",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "8": [
+        {
+          "playwright_failures": [
+            "FAIL delete removes the selected blog and selects the first one",
+            "FAIL deleting a non-first item selects the first remaining blog",
+            "FAIL deleting the last blog shows an empty state and adding works again"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "timeout",
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "Morning",
+                    "observed": "Travel"
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "Morning",
+                    "observed": "Travel"
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "1",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL delete removes the selected blog and selects the first one",
+            "FAIL deleting a non-first item selects the first remaining blog",
+            "FAIL deleting the last blog shows an empty state and adding works again"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 0,
+              "failed": 1,
+              "skipped": 5
+            },
+            "failures": [
+              {
+                "file": "blog-delete.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "timeout",
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "Morning",
+                    "observed": "Travel"
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "Morning",
+                    "observed": "Travel"
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "1",
+                    "observed": "2"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "9": [
+        {
+          "playwright_failures": [
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+            "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 4
+            },
+            "failures": [
+              {
+                "file": "blog-edit.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "postcondition_failed",
+                "checks": [
+                  {
+                    "kind": "accessible_role",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "visible text",
+                    "observed": "hidden"
+                  },
+                  {
+                    "kind": "element_value",
+                    "message": "Page assertion failed.",
+                    "expected": {
+                      "length": 6
+                    },
+                    "observed": {
+                      "length": 0,
+                      "equal": false
+                    }
+                  },
+                  {
+                    "kind": "element_value",
+                    "message": "Page assertion failed.",
+                    "expected": {
+                      "length": 17
+                    },
+                    "observed": {
+                      "length": 0,
+                      "equal": false
+                    }
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "visible text",
+                    "observed": "hidden"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL Edit opens Edit Form prefilled with the selected blog and saving updates it in place",
+            "FAIL editing rejects another blog title but lets the edited blog keep its own title"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 1,
+              "failed": 1,
+              "skipped": 4
+            },
+            "failures": [
+              {
+                "file": "blog-edit.suite.json",
+                "step": 2,
+                "operation": "click",
+                "reason": "timeout",
+                "checks": [
+                  {
+                    "kind": "accessible_role",
+                    "message": "Page assertion failed.",
+                    "expected": 1,
+                    "observed": 0
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "visible text",
+                    "observed": "hidden"
+                  },
+                  {
+                    "kind": "element_value",
+                    "message": "Page assertion failed.",
+                    "expected": {
+                      "length": 6
+                    },
+                    "observed": {
+                      "length": 0,
+                      "equal": false
+                    }
+                  },
+                  {
+                    "kind": "element_value",
+                    "message": "Page assertion failed.",
+                    "expected": {
+                      "length": 17
+                    },
+                    "observed": {
+                      "length": 0,
+                      "equal": false
+                    }
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "Page assertion failed.",
+                    "expected": "visible text",
+                    "observed": "hidden"
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "10": [
+        {
+          "playwright_failures": [
+            "FAIL search filters by title or detail, ignores case, and shows an empty message"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 3,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-search.suite.json",
+                "step": 2,
+                "operation": "fill",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "[redacted-command-value]",
+                    "expected": 1,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "[redacted-command-value]",
+                    "expected": 1,
+                    "observed": 2
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [
+            "FAIL search filters by title or detail, ignores case, and shows an empty message"
+          ],
+          "browsey": {
+            "ok": false,
+            "summary": {
+              "total": 6,
+              "passed": 3,
+              "failed": 1,
+              "skipped": 2
+            },
+            "failures": [
+              {
+                "file": "blog-search.suite.json",
+                "step": 2,
+                "operation": "fill",
+                "reason": null,
+                "checks": [
+                  {
+                    "kind": "element_count",
+                    "message": "[redacted-command-value]",
+                    "expected": 1,
+                    "observed": 2
+                  },
+                  {
+                    "kind": "element_text",
+                    "message": "[redacted-command-value]",
+                    "expected": 1,
+                    "observed": 2
+                  }
+                ]
+              }
+            ],
+            "timeout": false
+          }
+        }
+      ],
+      "meta": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ],
+      "format": [
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        },
+        {
+          "playwright_failures": [],
+          "browsey": {
+            "ok": true,
+            "summary": {
+              "total": 6,
+              "passed": 6,
+              "failed": 0,
+              "skipped": 0
+            },
+            "failures": [],
+            "timeout": false
+          }
+        }
+      ]
+    }
+  }
+}

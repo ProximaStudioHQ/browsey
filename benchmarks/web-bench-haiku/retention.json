@@ -1,0 +1,132 @@
+{
+  "browsey": [
+    {
+      "through": 5,
+      "files": {},
+      "unchanged": [],
+      "clean": true,
+      "returned_sha256": [
+        []
+      ],
+      "hashes_match_all_runs": true
+    },
+    {
+      "through": 8,
+      "files": {
+        "blog-app.suite.json": "6c2d0b39a2aa55dac5fdec890a39fc9c23815dd67c540b03acfda59c44f48265"
+      },
+      "unchanged": [],
+      "clean": true,
+      "returned_sha256": [
+        [
+          "6c2d0b39a2aa55dac5fdec890a39fc9c23815dd67c540b03acfda59c44f48265"
+        ]
+      ],
+      "hashes_match_all_runs": true
+    },
+    {
+      "through": 10,
+      "files": {
+        "blog-app.suite.json": "6c2d0b39a2aa55dac5fdec890a39fc9c23815dd67c540b03acfda59c44f48265",
+        "edit.suite.json": "c8c00ad2f2775326ce4364b457cef9b89dcac9d94ff3cb1bbea5ab93f3d7d848",
+        "smoke.suite.json": "991590f6a6ebddd51bbd372e957af21d1f37fe6231c6b5a9ea4dd154637bf1f7"
+      },
+      "unchanged": [
+        "blog-app.suite.json"
+      ],
+      "clean": true,
+      "returned_sha256": [
+        [
+          "6c2d0b39a2aa55dac5fdec890a39fc9c23815dd67c540b03acfda59c44f48265",
+          "991590f6a6ebddd51bbd372e957af21d1f37fe6231c6b5a9ea4dd154637bf1f7",
+          "c8c00ad2f2775326ce4364b457cef9b89dcac9d94ff3cb1bbea5ab93f3d7d848"
+        ],
+        [
+          "6c2d0b39a2aa55dac5fdec890a39fc9c23815dd67c540b03acfda59c44f48265",
+          "991590f6a6ebddd51bbd372e957af21d1f37fe6231c6b5a9ea4dd154637bf1f7",
+          "c8c00ad2f2775326ce4364b457cef9b89dcac9d94ff3cb1bbea5ab93f3d7d848"
+        ]
+      ],
+      "hashes_match_all_runs": true
+    }
+  ],
+  "browsey-directed": [
+    {
+      "through": 5,
+      "files": {
+        "blog-selection.suite.json": "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+        "create-blog-modal.suite.json": "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+      },
+      "unchanged": [],
+      "clean": true,
+      "returned_sha256": [
+        []
+      ],
+      "hashes_match_all_runs": false,
+      "separate_clean_replay_sha256": [
+        "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+        "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+      ]
+    },
+    {
+      "through": 8,
+      "files": {
+        "blog-delete.suite.json": "9d8b866765be9054e4dbbd32312b59e0bc6573eecfce51191b905fc2177b079d",
+        "blog-form-submit.suite.json": "4946338da2c75c5a8829cc10730f3776d4a53729962431f2b58235187e28f07f",
+        "blog-selection.suite.json": "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+        "create-blog-modal.suite.json": "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+      },
+      "unchanged": [
+        "blog-selection.suite.json",
+        "create-blog-modal.suite.json"
+      ],
+      "clean": true,
+      "returned_sha256": [
+        [
+          "4946338da2c75c5a8829cc10730f3776d4a53729962431f2b58235187e28f07f",
+          "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+          "9d8b866765be9054e4dbbd32312b59e0bc6573eecfce51191b905fc2177b079d",
+          "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+        ]
+      ],
+      "hashes_match_all_runs": true
+    },
+    {
+      "through": 10,
+      "files": {
+        "blog-delete.suite.json": "9d8b866765be9054e4dbbd32312b59e0bc6573eecfce51191b905fc2177b079d",
+        "blog-edit.suite.json": "29d6e1de5509e4d3209a79fe075a62e75322b19afe429fe48800c4c061f99ef4",
+        "blog-form-submit.suite.json": "4946338da2c75c5a8829cc10730f3776d4a53729962431f2b58235187e28f07f",
+        "blog-search.suite.json": "9d6adcb3b8f48386ee9fb6a8a4d6983196cea8cc6a3c7b59e3a7d04d98f1e9cf",
+        "blog-selection.suite.json": "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+        "create-blog-modal.suite.json": "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+      },
+      "unchanged": [
+        "blog-delete.suite.json",
+        "blog-form-submit.suite.json",
+        "blog-selection.suite.json",
+        "create-blog-modal.suite.json"
+      ],
+      "clean": true,
+      "returned_sha256": [
+        [
+          "29d6e1de5509e4d3209a79fe075a62e75322b19afe429fe48800c4c061f99ef4",
+          "4946338da2c75c5a8829cc10730f3776d4a53729962431f2b58235187e28f07f",
+          "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+          "9d6adcb3b8f48386ee9fb6a8a4d6983196cea8cc6a3c7b59e3a7d04d98f1e9cf",
+          "9d8b866765be9054e4dbbd32312b59e0bc6573eecfce51191b905fc2177b079d",
+          "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+        ],
+        [
+          "29d6e1de5509e4d3209a79fe075a62e75322b19afe429fe48800c4c061f99ef4",
+          "4946338da2c75c5a8829cc10730f3776d4a53729962431f2b58235187e28f07f",
+          "4a990d8af76be3ddba4d332b96a4a721fedead04f841b5d074283ec217e36b21",
+          "9d6adcb3b8f48386ee9fb6a8a4d6983196cea8cc6a3c7b59e3a7d04d98f1e9cf",
+          "9d8b866765be9054e4dbbd32312b59e0bc6573eecfce51191b905fc2177b079d",
+          "e8a066ae30f3e448848d85c31cdd390a54e5c71b453adfb3ce19fd6a389f7a5a"
+        ]
+      ],
+      "hashes_match_all_runs": true
+    }
+  ]
+}
