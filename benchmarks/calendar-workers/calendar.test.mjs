@@ -180,3 +180,16 @@ test('the retry delay counts even if cleanup outlasts the entire cooldown', asyn
     row.input.site !== 'birch' || row.input.date !== '2027-01-01')
   assert.throws(() => checkResults({ ...afterSlowClose, cases: missingRetry }))
 })
+
+test('two prices for the same time cannot conceal a missing listing', async () => {
+  const { interpret } = await import('./page.mjs')
+  const input = job('ash', 3)
+  const names = ['Selected ash 2027-01-03', 'Tee time ash 2027-01-03 07:30 $44',
+    'Tee time ash 2027-01-03 09:20 $58', 'Complete ash 2027-01-03 2']
+  assert.equal(interpret(input, names).ok, true)
+  for (const price of [44, 58]) {
+    const broken = [...names]
+    broken[2] = 'Tee time ash 2027-01-03 07:30 $' + price
+    assert.throws(() => interpret(input, broken), { reason: 'duplicate_time' })
+  }
+})

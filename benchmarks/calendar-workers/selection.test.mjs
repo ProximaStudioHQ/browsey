@@ -8,12 +8,12 @@ import { createPage } from "./page.mjs";
 
 // Keep the visible labels and rows correct, then change just the live
 // selection. The original selected HTML attribute still says the right day.
-test("both readers check the live site and date even when all labels match", {
+test("both readers reject stale controls and duplicate times even when labels and counts match", {
   skip: process.env.BROWSEY_RUNTIME_E2E !== "1" && "requires local Chromium",
   timeout: 90_000,
 }, async t => {
   const input = { site: "ash", date: "2027-01-03" };
-  let mismatch = "";
+  let mismatch = "", duplicate = false;
   const server = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
     res.end(`<!doctype html><title>Calendar</title><link rel="icon" href="data:,">
@@ -23,7 +23,8 @@ test("both readers check the live site and date even when all labels match", {
         <a href="#chosen">Selected ash 2027-01-03</a>
         <p id="progress">Finished</p>
         <a href="#time">Tee time ash 2027-01-03 07:30 $44</a>
-        <a href="#done">Complete ash 2027-01-03 1</a>
+        ${duplicate ? '<a href="#second">Tee time ash 2027-01-03 07:30 $44</a>' : '<a href="#second">Tee time ash 2027-01-03 09:20 $58</a>'}
+        <a href="#done">Complete ash 2027-01-03 2</a>
       </main>
       <script>${mismatch ? 'document.querySelector("#' + mismatch + '").selectedIndex = 1' : ''}</script>`);
   });
@@ -48,11 +49,15 @@ test("both readers check the live site and date even when all labels match", {
   process.env.BROWSEY_ARTIFACT_ROOT = home;
   page = createPage(origin);
   const read = () => page.read(input, AbortSignal.timeout(15000));
-  const expected = ["Selected ash 2027-01-03", "Tee time ash 2027-01-03 07:30 $44", "Complete ash 2027-01-03 1"];
+  const expected = ["Selected ash 2027-01-03", "Tee time ash 2027-01-03 07:30 $44", "Tee time ash 2027-01-03 09:20 $58", "Complete ash 2027-01-03 2"];
   assert.deepEqual((await cold(fixture, input)).names, expected);
   assert.deepEqual((await read()).names, expected);
   for (mismatch of ["date", "site"]) {
     await assert.rejects(cold(fixture, input), /Wrong calendar controls/);
     await assert.rejects(read(), { reason: "wrong_selection" });
   }
+  mismatch = "";
+  duplicate = true;
+  await assert.rejects(cold(fixture, input), { reason: "duplicate_time" });
+  await assert.rejects(read(), { reason: "duplicate_time" });
 });

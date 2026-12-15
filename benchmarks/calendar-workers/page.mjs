@@ -11,9 +11,16 @@ export function interpret({ site, date }, names) {
   if (names[0] !== "Selected " + key) throw fault("wrong_selection");
   const rows = names.slice(1, -1);
   if (names.length < 2 || names.at(-1) !== "Complete " + key + " " + rows.length) throw fault("incomplete");
+  // Within this fixture one site and date have at most one price per time.
+  // A repeated time can conceal a missing listing even when the count agrees.
+  const times = new Set();
+  const prefix = "Tee time " + key + " ";
   for (const value of rows) {
-    const prefix = "Tee time " + key + " ";
-    if (!value.startsWith(prefix) || !/^([01]\d|2[0-3]):[0-5]\d \$\d+$/.test(value.slice(prefix.length))) throw fault("wrong_row");
+    if (!value.startsWith(prefix)) throw fault("wrong_row");
+    const match = /^((?:[01]\d|2[0-3]):[0-5]\d) \$(\d+)$/.exec(value.slice(prefix.length));
+    if (!match || !Number.isSafeInteger(Number(match[2]))) throw fault("wrong_row");
+    if (times.has(match[1])) throw fault("duplicate_time");
+    times.add(match[1]);
   }
   return Object.freeze({ ok: true, names: Object.freeze(names), observed_at: new Date().toISOString(), channel_evidence: "disabled" });
 }
