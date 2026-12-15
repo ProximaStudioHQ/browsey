@@ -97,10 +97,20 @@ export function createPage(origin) {
     }
   }
   async function crash() {
+    // Only fault the dedicated local browser while it holds the crash case.
+    const pages = connection.contexts().flatMap(context => context.pages())
+      .filter(tab => !tab.url().startsWith("chrome://"));
+    if (page.url() !== origin + "/calendar?site=cedar&date=2027-01-14" ||
+        pages.length !== 1 || pages[0] !== page) {
+      throw fault("unexpected_crash_target");
+    }
     const cdp = await connection.newBrowserCDPSession();
     const lost = new Promise(resolve => connection.once("disconnected", resolve));
-    await cdp.send("Browser.close").catch(() => {});
-    await lost;
+    // An abrupt termination normally disconnects before CDP can acknowledge it.
+    const request = cdp.send("Browser.crash").catch(error => {
+      if (connection.isConnected() && !/closed|disconnected/i.test(error.message)) throw error;
+    });
+    await Promise.all([request, lost]);
   }
   return { read, close, crash };
 }
