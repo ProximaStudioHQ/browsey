@@ -627,7 +627,7 @@ export class LocalAdapter {
         argv = ["mouse", "down"];
       }
       if (internalAction?.click_target && !session.protocol_guard && this.#provider === PROVIDER) {
-        const obstruction = await clickObstruction(internalAction.click_target, (code, trace) =>
+        const obstruction = await clickObstruction(internalAction.click_target.role, argv[1], (code, trace) =>
           this.#execRaw(session, code, input.timeout_ms, context, trace));
         if (obstruction) return createErrorReceipt("run_command", LABEL.TARGET_NOT_ACTIONABLE,
           "Another element covers the click target.", {

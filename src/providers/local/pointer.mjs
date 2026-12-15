@@ -28,30 +28,35 @@ export async function positionForPress(selector, execute) {
 }
 
 
-// Before a typed click, check an unambiguous native button or link again at
-// its viewport center. The semantic name comes from the fresh enumeration.
-// The browser may return only a fixed tag category, never text or selectors.
-function coveredBy({ role, name }) {
-  if (document.querySelector("iframe")) return null;
-  const normalize = s => s?.trim().replace(/\s+/g, " ");
+// Use the resolved browser ref for geometry. Inferring identity again from
+// visible text can attribute an aria-hidden lookalike's overlay to the target.
+// Only report an obstruction if a single matching box is in the hit stack.
+function coveredBy({ role, x, y, width, height }) {
+  if (document.querySelector("iframe,frame")) return null;
+  const stack = document.elementsFromPoint(Math.floor(x + width / 2), Math.floor(y + height / 2));
+  if (stack.length < 2) return null;
   const selector = role === "button" ? 'button,[role="button"]' : 'a[href],[role="link"]';
-  const targets = Array.from(document.querySelectorAll(selector)).filter(el =>
-    !el.hasAttribute("aria-labelledby") &&
-    normalize(el.getAttribute("aria-label") || el.innerText) === normalize(name));
-  if (targets.length !== 1) return null;
-  const [target] = targets;
-  const r = target.getBoundingClientRect();
-  if (!r.width || !r.height) return null;
-  const x = Math.floor(r.left + r.width / 2), y = Math.floor(r.top + r.height / 2);
-  const hit = document.elementFromPoint(x, y);
-  if (!hit || target.contains(hit)) return null;
-  return ["BUTTON", "A", "P", "SPAN", "SECTION", "DIV", "BODY", "DIALOG", "HEADER", "NAV", "MAIN"].includes(hit.tagName)
-    ? hit.tagName : "OTHER";
+  const matches = stack.filter(node => {
+    if (!node.matches(selector)) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.x === x && rect.y === y && rect.width === width && rect.height === height;
+  });
+  if (matches.length !== 1 || matches[0].contains(stack[0])) return null;
+  const tag = stack[0].tagName;
+  return ["BUTTON", "A", "P", "SPAN", "SECTION", "DIV", "BODY", "DIALOG", "HEADER", "NAV", "MAIN"].includes(tag)
+    ? tag : "OTHER";
 }
 
-export async function clickObstruction(target, execute) {
-  if (!["button", "link"].includes(target?.role) || !target.name || target.name.length > 250) return null;
-  const source = "(" + coveredBy.toString() + ")(" + JSON.stringify({ role: target.role, name: target.name }) + ")";
+export async function clickObstruction(role, ref, execute) {
+  if (!["button", "link"].includes(role) || !/^@e[0-9]+$/.test(ref)) return null;
+  const box = await execute("agent-browser --json get box " + shellQuote(ref), "[read click target box]");
+  if (box.killed || box.exit_code !== 0) return null;
+  let result;
+  try { result = JSON.parse(box.stdout); } catch { return null; }
+  if (result?.success !== true) return null;
+  const { x, y, width, height } = result.data ?? {};
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null;
+  const source = "(" + coveredBy.toString() + ")(" + JSON.stringify({ role, x, y, width, height }) + ")";
   const encoded = Buffer.from(source).toString("base64");
   const output = await execute("agent-browser --json eval -b " + shellQuote(encoded), "[check click center]");
   if (output.killed || output.exit_code !== 0) return null;

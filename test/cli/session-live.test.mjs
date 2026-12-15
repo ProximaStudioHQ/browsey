@@ -36,7 +36,13 @@ test("shared runtime tracks a real mobile session, receipts and idle cleanup", {
       <output id="facts"></output><output id="hits">0</output>
       <input id="composer" aria-label="Message" oninput="document.getElementById('echo').textContent=this.value">
       <div id="reply"><p id="echo"></p><p>Delivery confirmed</p></div>
-      <style>#covered,#over{position:absolute;top:140px;left:10px;width:120px;height:50px}</style>
+      <span id="save-label">Save</span>
+      <button aria-labelledby="save-label" onclick="document.querySelector('#outcome').textContent='Stored'">OK</button>
+      <output id="outcome"></output><button id="decoy" aria-hidden="true">Save</button><div id="cover-decoy"></div>
+      <style>
+        #covered,#over,#decoy,#cover-decoy{position:absolute;top:320px;left:10px;width:120px;height:50px}
+        #decoy,#cover-decoy{left:150px}
+      </style>
       <script>
       document.addEventListener("pointerdown", () => document.querySelector("#hits").textContent++);
       document.querySelector("#facts").textContent = [innerWidth, devicePixelRatio, navigator.maxTouchPoints,
@@ -88,6 +94,9 @@ test("shared runtime tracks a real mobile session, receipts and idle cleanup", {
   assert.equal((await read("text", "#hits")).output.stdout.trim(), "0");
   assert.deepEqual((await click("#covered")).evidence.pointer, { on_target: false, tag: "DIV" });
   assert.deepEqual((await click("#free")).evidence.pointer, { on_target: true, tag: "BUTTON" });
+  // A covered, inaccessible lookalike must never veto the actual Save button.
+  await act({ role: "button", name: "Save" }, { kind: "text_visible", text: "Stored" }, 0);
+  assert.equal((await read("text", "#outcome")).output.stdout.trim(), "Stored");
   const screenshot = await run(["screenshot", id, "--out", root + "/snapshot.png", "--json"]);
   const ref = screenshot.evidence.screenshot;
   assert.ok(ref.width && ref.height);
