@@ -1566,3 +1566,19 @@ test("trace write failures do not hide validation failures", async () => {
   assert.equal(receipt.label, LABEL.VALIDATION_FAILED);
   assert.equal(adapter.calls.length, 0);
 });
+
+test("a late browser success cannot mask an expired command deadline", async () => {
+  const adapter = createReceiptAdapter();
+  let now = 0;
+  const run = adapter.run_command;
+  adapter.run_command = async (...args) => {
+    now = 90_000;
+    return run(...args);
+  };
+  const client = createBrowsey({ adapter, actionClock: () => now });
+  const receipt = await client.run_command({
+    session_id: "bsn_1", command: ["wait", "500"], timeout_ms: 1_000,
+  }, { trace: false });
+  assert.equal(receipt.label, "timeout");
+  assert.match(receipt.retry_hint, /before repeating/);
+});

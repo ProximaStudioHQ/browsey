@@ -431,3 +431,22 @@ test("validates postcondition required fields", () => {
     /requires target/,
   );
 });
+
+test("echoed form values mask matching lines while preserving independent observations", async () => {
+  const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
+  const text = "Order saved\nName: blue berry\nblue%2520berry\nBack";
+  const receipt = {
+    page_map: { text, url: "https://example.test/receipt?q=blue+berry" },
+    output: { stdout: text, stderr: text },
+  };
+  const marker = "[redacted-command-value]";
+  const safe = scrubPublicReceiptKnownValues(receipt, ["blue berry"], { textOutput: true });
+  assert.equal(safe.page_map.text, ["Order saved", marker, marker, "Back"].join("\n"));
+  assert.equal(safe.output.stdout, safe.page_map.text);
+  assert.equal(safe.output.stderr, marker);
+  assert.equal(safe.page_map.url.startsWith("https://example.test/receipt?"), true);
+  assert.doesNotMatch(JSON.stringify(safe), /blue|berry/);
+  assert.equal(scrubPublicReceiptKnownValues(receipt, ["blue berry"]).output.stdout, marker);
+  assert.equal(scrubPublicReceiptKnownValues(receipt, ["Order saved\nName"]).page_map.text, marker);
+  assert.equal(receipt.page_map.text, text);
+});

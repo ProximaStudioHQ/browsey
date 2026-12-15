@@ -386,6 +386,7 @@ export class BrowseyClient {
       const receipt = this.#scrubSessionReceipt(
         scrubPublicCommandReceipt(summarized, validation.input.command),
         validation.input.session_id,
+        { textOutput: validation.input.command[0] === "get" && validation.input.command[1] === "text" },
       );
       await traceFinal(traceContext, TRACE_EVENT.COMMAND_END, "run_command", input, receipt);
       return receipt;
@@ -409,12 +410,17 @@ export class BrowseyClient {
       },
       async () => {
         await traceStart(traceContext, TRACE_EVENT.COMMAND_START, "run_command", input);
-        return finish(await this.#invoke(
-          "run_command",
-          validation.input,
-          traceContext,
-          expectation,
-        ));
+        const result = await this.#invoke("run_command", validation.input, traceContext, expectation);
+        // Keep the session lock until dispatch actually settles. A provider can
+        // report success after the caller’s overall time budget has expired.
+        if (result?.ok && this.#actionClock() > deadlineAt) {
+          return finish(createErrorReceipt("run_command", LABEL.TIMEOUT,
+            "The browser finished after the command deadline.", {
+              session_id: validation.input.session_id, provider: this.#provider,
+              retry_hint: "Check the result before repeating any write. Stop and restart an unresponsive session.",
+            }, traceContext));
+        }
+        return finish(result);
       },
     );
   }
@@ -946,10 +952,10 @@ export class BrowseyClient {
     }
   }
 
-  #scrubSessionReceipt(receipt, sessionId) {
+  #scrubSessionReceipt(receipt, sessionId, options) {
     const remembered = this.#sessionSensitiveValues.get(sessionId);
     const scrubbed = remembered?.size
-      ? scrubPublicReceiptKnownValues(receipt, [...remembered])
+      ? scrubPublicReceiptKnownValues(receipt, [...remembered], options)
       : receipt;
     if (scrubbed?.label === LABEL.SESSION_EXPIRED) {
       this.#sessionSensitiveValues.delete(sessionId);

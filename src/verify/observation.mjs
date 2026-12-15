@@ -1,3 +1,4 @@
+import { applyEmulation } from "../providers/local/emulation.mjs";
 import { chromium } from "playwright-core";
 import { publicCommandSensitiveValues } from "../core/commands.mjs";
 import { observePage } from "./native-observer.mjs";
@@ -90,14 +91,6 @@ export function createVerificationObservation(plan, sensitiveValues) {
 
 // Apply these on the blank tab so the first request and the app's startup
 // code see the chosen environment. Retain the CDP session for the page lifetime.
-async function applyEmulation(page, viewport, settings) {
-  const cdp = await page.context().newCDPSession(page);
-  const { deviceScaleFactor = 1, isMobile = false, hasTouch, userAgent, reducedMotion } = settings;
-  await cdp.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor, mobile: isMobile });
-  if (hasTouch !== undefined) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: hasTouch });
-  if (userAgent) await cdp.send("Emulation.setUserAgentOverride", { userAgent });
-  if (reducedMotion) await page.emulateMedia({ reducedMotion });
-}
 
 export function observationCoverage(report) {
   function channel(block) {

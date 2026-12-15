@@ -269,11 +269,24 @@ export function scrubPublicCommandReceipt(receipt, command) {
   return scrubPublicReceiptKnownValues(receipt, publicCommandSensitiveValues(command));
 }
 
-export function scrubPublicReceiptKnownValues(receipt, sensitiveValues = []) {
+export function scrubPublicReceiptKnownValues(receipt, sensitiveValues = [], { textOutput = false } = {}) {
   if (sensitiveValues.length === 0 || !receipt || typeof receipt !== "object") {
     return receipt;
   }
-  return scrubReceiptGraph(receipt, sensitiveValues);
+  const safe = scrubReceiptGraph(receipt, sensitiveValues);
+  // A form can echo a submitted value alongside unrelated status text.
+  // Keep whole matching lines masked, including encoded copies. For a
+  // multiline submission we cannot safely split the observation at all.
+  if (!sensitiveValues.some(value => /[\r\n]/.test(value))) {
+    const redactLines = text => text.split("\n").map(line => redactKnownValues(line, sensitiveValues)).join("\n");
+    if (safe.page_map?.text === "[redacted-command-value]" && typeof receipt.page_map.text === "string") {
+      safe.page_map.text = redactLines(receipt.page_map.text);
+    }
+    if (textOutput && safe.output?.stdout === "[redacted-command-value]" && typeof receipt.output.stdout === "string") {
+      safe.output.stdout = redactLines(receipt.output.stdout);
+    }
+  }
+  return safe;
 }
 
 const RECEIPT_IDENTITY_KEYS = new Set([

@@ -21,6 +21,7 @@
 // Assertion sugar: a bare string (zero-arg kind) or a single-key map
 //   { kind: {args} }, mirroring the runtime postcondition object.
 
+import { parseEmulation } from "../core/emulation.mjs";
 import process from "node:process";
 
 import { validateRunActionInput } from "../actions/validation.mjs";
@@ -104,7 +105,7 @@ export function parseSuite(obj, { env = process.env } = {}) {
       : null;
   const target = parseTarget(interpolated.target);
   const viewport = parseViewport(interpolated.viewport);
-  const emulation = parseEmulation(interpolated.emulation, viewport);
+  const emulation = parseEmulation(interpolated.emulation, viewport, SuiteError);
   const session = parseSession(interpolated.session);
   const runChecks = parseExpect(interpolated.expect, "suite-level expect");
   const steps = parseSteps(interpolated.steps);
@@ -136,24 +137,6 @@ function parseTarget(target) {
   return target.trim();
 }
 
-function parseEmulation(input, viewport) {
-  if (input === undefined) return null;
-  const rules = {
-    reducedMotion: value => ["reduce", "no-preference"].includes(value),
-    deviceScaleFactor: value => Number.isFinite(value) && value >= 0.5 && value <= 4,
-    isMobile: value => typeof value === "boolean",
-    hasTouch: value => typeof value === "boolean",
-    userAgent: value => typeof value === "string" && /^[ -~]{1,256}$/.test(value) && value.trim(),
-  };
-  if (!viewport || !isPlainObject(input) || !Object.keys(input).length
-    || Object.entries(input).some(([key, value]) => !Object.hasOwn(rules, key) || !rules[key](value))) {
-    throw new SuiteError("emulation needs a viewport and valid reducedMotion, deviceScaleFactor, isMobile, hasTouch or userAgent settings.");
-  }
-  if (viewport.width * viewport.height * (input.deviceScaleFactor ?? 1) ** 2 > 32 * 1024 * 1024) {
-    throw new SuiteError("Emulated device pixel count exceeds the rendering limit.");
-  }
-  return input;
-}
 
 function parseViewport(viewport) {
   if (viewport === undefined) return null;

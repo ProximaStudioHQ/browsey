@@ -156,13 +156,29 @@ export function buildObserverReadbackSource() {
   return `JSON.stringify(globalThis[${JSON.stringify(OBSERVER_GLOBAL_KEY)}] || { network: [] })`;
 }
 
-export function buildObserverResetSource() {
+export function buildObserverResetSource(selector = null) {
   return `
 (() => {
   const state = globalThis[${JSON.stringify(OBSERVER_GLOBAL_KEY)}];
   if (!state) return false;
   state.network = [];
   state.sequence = 0;
+  state.pointer = null;
+  if (state.pointerListener) removeEventListener("pointerdown", state.pointerListener, true);
+  const selector = ${JSON.stringify(selector)};
+  if (selector) {
+    try {
+      const matches = document.querySelectorAll(selector);
+      if (matches.length === 1) {
+        state.pointerListener = event => {
+          if (!event.isTrusted) return;
+          state.pointer = { on_target: matches[0].contains(event.target), tag: event.target?.tagName };
+          removeEventListener("pointerdown", state.pointerListener, true);
+        };
+        addEventListener("pointerdown", state.pointerListener, true);
+      }
+    } catch { /* Non-CSS locators cannot be attributed to a DOM node. */ }
+  }
   state.resetAt = new Date().toISOString();
   return true;
 })();
@@ -185,6 +201,8 @@ export function shapeObserverReport(rawState) {
   );
 
   return {
+    ...(typeof state.pointer?.on_target === "boolean" && typeof state.pointer.tag === "string"
+      ? { pointer: { on_target: state.pointer.on_target, tag: /^(A|BUTTON|DIV|BODY|SPAN|P|HEADER|MAIN|INPUT|DIALOG|NAV|SECTION)$/.test(state.pointer.tag) ? state.pointer.tag : "OTHER" } } : {}),
     network: networkEntries,
     failingNetwork,
     hasFailures: failingNetwork.length > 0,

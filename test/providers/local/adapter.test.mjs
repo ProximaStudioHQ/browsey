@@ -2435,3 +2435,14 @@ test("targeted mouse down rejects a missing center and untrusted nonnumeric resu
     assert.equal(calls, 1);
   }
 });
+
+test("a renderer failure advises checking the outcome and stopping an unresponsive session", async () => {
+  const shell = createShell({ "agent-browser 'get' 'title'": { stderr: "CDP error Internal error", exit_code: 1 } });
+  const adapter = createLocalAdapter({ runShell: shell });
+  const start = await adapter.start_session({}, { idFactory: ids() });
+  const result = await adapter.run_command({
+    session_id: start.session_id, command: ["get", "title"],
+  }, { idFactory: ids() });
+  assert.equal(result.ok, false);
+  assert.match(result.retry_hint, /unresponsive/);
+});

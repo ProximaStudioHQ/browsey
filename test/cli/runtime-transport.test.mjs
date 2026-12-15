@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 import {
   ensureRuntime,
+  psProcessIdentity,
   createRoutePersistenceError,
   listSessionRoutes,
   readSessionRoute,
@@ -980,3 +981,16 @@ for (const [title, healthPatch, pidToken, ownerAlive, staleIdentity] of [
     }
   });
 }
+
+test("unsupported macOS ps flags never report a running owner as missing", async () => {
+  const run = (diagnostic) => (_command, args, _options, callback) => {
+    assert.ok(args.includes("-ww"));
+    callback({ code: 1 }, "", diagnostic);
+  };
+  await assert.rejects(psProcessIdentity(10, run("illegal option -w")), { code: "runtime_identity_unavailable" });
+  assert.equal(await psProcessIdentity(10, run("")), null);
+});
+
+test("an oversized runtime path cannot reach a different socket", async () => {
+  await assert.rejects(ensureRuntime("local", { env: { BROWSEY_HOME: "/" + "é".repeat(60) } }), /socket path is too long/);
+});

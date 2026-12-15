@@ -1250,3 +1250,50 @@ test("second-snapshot actionability failure remains in the actionability phase",
   assert.equal(receipt.action.execution.state, "not_attempted");
   assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 0);
 });
+
+test("a target that matches nothing fails after the 5 s grace window, not at the deadline", async () => {
+  const h = harness(observation({ elements: [] }));
+  const receipt = await run(
+    input({ type: "click", target: target("button", "Save") }, { kind: "text_visible", text: "Saved" }),
+    h,
+    { deadline_at: 30000 },
+  );
+
+  assert.equal(receipt.label, LABEL.TARGET_NOT_FOUND);
+  assert.equal(receipt.action.phase, "resolution");
+  assert.ok(h.now() >= 5000 && h.now() < 5200, `stopped at ${h.now()}`);
+  assert.match(JSON.stringify(receipt), /No element matched role button, name \\"Save\\" within 5\.0 s\./);
+  assert.equal(h.calls.filter(([, argv]) => argv?.[0] === "click").length, 0);
+});
+
+test("a matched target that is not yet actionable keeps polling to the deadline", async () => {
+  const h = harness(observation({ elements: [element({ enabled: false })] }));
+  const receipt = await run(
+    input({ type: "click", target: target("button", "Save") }, { kind: "text_visible", text: "Saved" }),
+    h,
+    { deadline_at: 8000 },
+  );
+
+  assert.equal(receipt.label, LABEL.TARGET_NOT_ACTIONABLE);
+  assert.ok(h.now() >= 6900, `stopped at ${h.now()}`);
+});
+
+test("a target that appears within the grace window still succeeds", async () => {
+  let h;
+  h = harness(observation({ elements: [element()] }), {
+    observe({ state }) {
+      return {
+        ok: true,
+        state: structuredClone({ ...state, elements: h.now() < 2000 ? [] : state.elements }),
+      };
+    },
+  });
+  const receipt = await run(
+    input({ type: "click", target: target("button", "Save") }, { kind: "text_visible", text: "Saved" }),
+    h,
+    { deadline_at: 30000 },
+  );
+
+  assert.equal(receipt.ok, true, JSON.stringify(receipt));
+  assert.ok(h.now() >= 2000, `finished at ${h.now()}`);
+});

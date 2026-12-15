@@ -868,3 +868,39 @@ test("command arguments after the separator do not trigger CLI help", async () =
   assert.equal(code, 0);
   assert.deepEqual(h.requests[0].body, { command: ["get", "--help"] });
 });
+
+test("screenshot exports only locally indexed images, and never overwrites user files", async (t) => {
+  const { persistEvidenceArtifact } = await import("../../src/core/artifacts.mjs");
+  const { readFile } = await import("node:fs/promises");
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-copy-"));
+  const old = process.env.BROWSEY_ARTIFACT_ROOT;
+  process.env.BROWSEY_ARTIFACT_ROOT = root;
+  t.after(async () => {
+    if (old == null) delete process.env.BROWSEY_ARTIFACT_ROOT;
+    else process.env.BROWSEY_ARTIFACT_ROOT = old;
+    await rm(root, { recursive: true, force: true });
+  });
+  const ref = { kind: "screenshot", evidence_id: "evd_local", trace_id: "trc_local", content_type: "image/png" };
+  await persistEvidenceArtifact({}, { ...ref, data: Buffer.from("pixels") });
+  const h = () => harness({ requestRuntime: async () => ({ ok: true, evidence: { screenshot: ref } }) });
+  const output = path.join(root, "export.png");
+  const args = ["screenshot", "bsn_test", "--out", output, "--json"];
+  const first = h();
+  assert.equal(await runRuntimeCli(args, first.deps), 0, first.out());
+  assert.equal(JSON.parse(first.out()).evidence.screenshot.local_path, path.join(root, "evidence", "trc_local", "evd_local.screenshot.png"));
+  assert.equal(await readFile(output, "utf8"), "pixels");
+  await writeFile(output, "keep");
+  assert.equal(await runRuntimeCli(args, h().deps), 1);
+  assert.equal(await readFile(output, "utf8"), "keep");
+  const secret = h();
+  assert.equal(await runRuntimeCli(["screenshot", "bsn_test", "--out", path.join(root, "Bearer secret123.png"), "--json"], secret.deps), 0);
+  assert.doesNotMatch(secret.out(), /secret123/);
+  const { readLocalScreenshot } = await import("../../src/core/artifacts.mjs");
+  assert.equal(await readLocalScreenshot({ ...ref, byte_length: 1 }), null);
+  const checked = await readLocalScreenshot(ref);
+  await persistEvidenceArtifact({}, { ...ref, trace_id: "trc_other", data: Buffer.from("impostor") });
+  assert.equal(checked.data.toString(), "pixels");
+  assert.equal(await readLocalScreenshot(ref), null);
+  ref.trace_id = "trc_missing";
+  assert.equal(await runRuntimeCli(["screenshot", "bsn_test", "--out", output + "2"], h().deps), 1);
+});

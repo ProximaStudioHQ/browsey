@@ -638,18 +638,23 @@ function looksLikeAgentBrowserSnapshot(value) {
 
 function extractSnapshotEntries(snapshot) {
   const entries = new Map();
+  const frames = [];
 
   for (const line of snapshot.split(/\r?\n/)) {
     // Real agent-browser emits the ref anywhere in the annotation bracket, e.g.
     // `[level=1, ref=e1]` (ref last) as well as `[ref=e2, url=...]` (ref first).
     // Match `ref=` on a word boundary so leading attributes don't hide it; `\b`
     // still excludes `href=`.
+    const indent = line.search(/\S/);
+    if (indent === -1) continue;
+    while (frames.length && frames.at(-1).indent >= indent) frames.pop();
     const ref = line.match(/\bref=([^,\]\s]+)/)?.[1];
     if (!ref || entries.has(ref)) continue;
 
     const role = line.match(/^\s*-\s*([^\s"]+)/)?.[1] ?? null;
     const label = extractQuotedSnapshotLabel(line);
-    entries.set(ref, { ref, role, label });
+    entries.set(ref, { ref, role, label, framePath: frames.map(frame => frame.ref) });
+    if (role?.toLowerCase() === "iframe") frames.push({ ref, indent });
   }
 
   return entries;
@@ -763,6 +768,7 @@ function normalizePageMapElement(entry, options, redact) {
   const value = options.include_values && typeof raw.value === "string" ? raw.value : null;
   const bounds = options.include_bounds ? normalizeBounds(raw.bounds ?? raw.boundingBox ?? raw.box) : null;
 
+  if (!actionMode && entry.framePath?.length) element.frame_path = entry.framePath.map(id => redact(id));
   if (role) element.role = redact(role);
   if (label) element.label = redact(label);
   if (text && text !== label) element.text = redact(text);

@@ -54,14 +54,22 @@ export async function checkLocalRuntime(deps = {}) {
   const probe = deps.probeDependencies ?? (async () => {
     await import("sharp");
     await import("playwright-core");
+    await import("./runtime-daemon.mjs");
   });
   try {
     await probe();
   } catch {
     return failure("dependency",
-      `runtime:       FAILED loading sharp or playwright-core on ${platform}-${arch}.\n` +
+      `runtime:       FAILED loading sharp or playwright-core or the Browsey daemon on ${platform}-${arch}.\n` +
       "Reinstall Browsey dependencies on this platform with optional dependencies included.",
     );
+  }
+  try {
+    const { assertRuntimePath, runtimePaths } = await import("./runtime-transport.mjs");
+    assertRuntimePath(runtimePaths("local", deps.env ?? process.env).socket_path);
+  } catch (error) {
+    const message = "runtime:       FAILED (" + diagnostic(error.message) + ")";
+    return failure("configuration", message);
   }
   const runtime = await resolveEnvironment({ env: process.env });
   if (runtime.error) {

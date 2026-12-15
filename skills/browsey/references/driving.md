@@ -60,11 +60,28 @@ filesystem operations, and credential/state export commands are rejected.
 `session list` reports locally tracked routes. Always stop sessions in cleanup;
 idle and hard leases are only a crash backstop.
 
-`session status` and `session list` report the last observed URL, with query, fragment and credentials removed. Refresh `page` after an application-side navigation. Keep the same executable, `BROWSEY_HOME` and `BROWSEY_ARTIFACT_ROOT` across commands. Do not terminate another agent's daemon to clear a stale route.
+Use `browsey --home /absolute/path` before the command name to select the runtime directory. Keep that path, the installation and the artifact root stable through cleanup. A local runtime can retire after one minute without sessions, requests or connections. Stop each session explicitly. Run `browsey doctor` with the same home if startup fails. Use `self-test --json` to prove a browser can actually start.
 
-For an in-session resize use `command <session-id> --json -- set viewport 390 844`. Use separate suites for each mobile emulation profile. Use `mouse down --target "#hold"` followed by `mouse up` for a press on one unobstructed CSS target. Hover alone does not set the low-level mouse coordinates. Verify a positive outcome after release.
+For an exploratory read, `command <session-id> --lean --json -- get title` omits console and network capture. Only `get` and `is` without a postcondition support this option. Treat `watched: false` as missing coverage. Use the normal path for a check that depends on either channel.
 
-On a typed action use `{"ref":"e24","role":"button","name":"Save"}` to disambiguate. The semantic guard protects against stale refs. Bound the lookup with `timeout_ms`. For discovery use `find role link hover --name Product` with the action before options. A successful raw click only attests dispatch. A `hit_target` assertion measures the center at observation time.
+To inspect mobile behavior in the local provider, start a new session with its own viewport. The profile applies before the first page request.
+
+```sh
+./node_modules/.bin/browsey session start --json --input '{
+  "url":"http://localhost:3000","viewport":{"width":390,"height":844},
+  "emulation":{"deviceScaleFactor":2,"isMobile":true,"hasTouch":true,"reducedMotion":"reduce"}
+}'
+```
+
+Add `userAgent` inside `emulation` when the server varies its response by browser. Check that the app declares a mobile viewport. Start another session to change an emulated viewport. For a normal desktop session, resize with `command <session-id> --json -- set viewport 390 844`.
+
+Use a fresh `page_map.elements` entry to build the typed target. For example, `{"ref":"e24","role":"button","label":"Save"}` becomes `{"ref":"e24","role":"button","name":"Save"}`. The role and name prevent an old ref from selecting an unrelated control. If there is no match, Browsey retries for up to five seconds within the action deadline. A matching control that is still disabled can use the full deadline. For controls inside a same-origin iframe, inspect `frame_path` and use the inner control’s own ref. For a read in a suite, use `{"element_text":{"frame":"#editor","selector":".saved","equals":"Draft"}}`.
+
+Native summaries may have no ref. In `page_map.content`, look for `role: "disclosuretriangle"` and the observed `expanded` flag. A suite can prove the state directly. For one disclosure use `{"click":"summary","expect":{"element_count":{"selector":"details[open]","equals":1}}}`. Click again and expect zero for the closed state. Scope both selectors to the intended panel when there are multiple disclosures.
+
+For a local typed click, Browsey can detect a covering element before dispatch on a uniquely named button or link in a simple document. For a raw CSS click, `evidence.pointer.on_target` reports whether the observed pointer press reached the selected element or a child. A missing observation is inconclusive. Always verify the outcome. For a long press, use `mouse down --target "#hold"` followed by `mouse up`. Hover alone leaves the low-level mouse coordinates unchanged. For a named link use `find role link hover --name Product`.
+
+After a form submission, text reads and page maps mask lines containing a submitted value. A multiline value can cause a whole observation to be masked. Verify an independent result such as the saved record after reopening. Inspect `session status` for the last observed URL without credentials, query or fragment. Refresh `page` after asynchronous navigation. If a command times out, check whether the change took effect before repeating it.
 
 The defaults are five idle minutes and thirty total minutes. A caller that
 expects a longer workflow can choose bounded leases for that one session:
@@ -125,6 +142,7 @@ PNG/JPEG format, JPEG quality, and annotation controls. Detail is a
 post-capture pixel budget: it never changes the viewport or upscales. Receipts
 return an opaque evidence ID and bounded image metadata. The CLI also reports
 `evidence.screenshot.local_path` when it confirms the file in its local store.
+For a local copy use `screenshot <session-id> --out ./first-look.png --json`. The CLI checks the indexed bytes before writing a new file and refuses to overwrite an existing one.
 The runtime routing directory follows `BROWSEY_HOME` and artifact storage follows
 `BROWSEY_ARTIFACT_ROOT`. Both default to `~/.browsey`. Session status and list
 show the starting and last observed URLs without the query or fragment. SDK callers may read bytes from a readable artifact store;

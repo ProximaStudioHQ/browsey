@@ -9,6 +9,8 @@ Use `verify` to check a change against a repeatable suite. Use a live session to
 
 ## Start here
 
+For a quick screenshot or an interactive check, [start a live session](#inspect-a-live-page). For a regression test, use the project’s existing suite.
+
 For a standalone download follow [standalone setup](references/standalone.md) **before extraction**. Require a trusted source and an independently obtained SHA-256 for the approved build. Stop on a missing or mismatched digest or an OS security block. Never bypass protections. For a trial run `./browsey demo --json` from the verified folder. It checks the same order against a working and broken app on loopback. Report whether the sample ran and where its evidence lives. A passing demo provides no evidence about the user's app. Stop before installing or changing the project unless that is part of the request.
 
 Check whether the project runs [verification on GitHub Actions](references/github-actions.md). In a hosted-only project, use its checks for the current revision. Skip local browser installation, doctor and self-test. A pending, skipped, stale or cancelled job cannot verify the change. Use the project’s established review and push permissions. Inspect any failed bundle before retrying a consequential action.
@@ -65,7 +67,7 @@ For each suite, check `coverage.complete` and `cleanup.ok` and open `observation
 
 A typed click takes `{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}` via `action <session-id> --input - --json` on stdin. The `visible` and `gone` postconditions take a target **string**. For low-level commands, put `--json` before the separator in `command <session-id> --json -- press Tab`.
 
-Open `evidence.screenshot.local_path` when present. Use the path from the receipt. The file store normally puts screenshots under `~/.browsey/evidence/<screenshot.trace_id>/`. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
+To save a copy, add `--out ./first-look.png` to the screenshot command. Choose a new file. Open `evidence.screenshot.local_path` when present. Use the path from the receipt. The file store normally puts screenshots under `~/.browsey/evidence/<screenshot.trace_id>/`. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
 
 Use `--idle-lease-ms` and `--hard-lease-ms` at session start for longer work. Stop sessions explicitly. The local provider reaches localhost. Steel runs remotely and needs an accessible target and approved credentials. Read [driving](references/driving.md), [authentication](references/auth.md), [examples](references/examples.md) or [batch and Recipe boundaries](references/reuse.md) as needed. Keep custom scripts out of browser commands.
 

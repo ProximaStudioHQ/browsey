@@ -58,6 +58,13 @@ import {
 const VERSION = readPackageVersion();
 const SERVER_LIFECYCLES = new WeakMap();
 
+export function hasIdleRuntime(server) {
+  const state = SERVER_LIFECYCLES.get(server);
+  if (!state || state.drainPromise) return false;
+  const status = state.lifecycle.runtimeHealthStatus();
+  return status.active_session_count === 0 && status.active_request_count === 0;
+}
+
 export function createHttpServer({
   client,
   recipeService,

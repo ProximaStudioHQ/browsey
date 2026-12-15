@@ -14,6 +14,7 @@
 // `deps.createClient` is injectable so tests drive a fake client (no browser).
 // The default builds a local-adapter-backed BrowseyClient.
 
+import { readLocalScreenshot } from "../core/artifacts.mjs";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -137,6 +138,15 @@ export async function runVerifyCli(argv = [], deps = {}) {
     else failed++;
     if (structured) {
       const report = parsedArgs.brief ? briefResult(result) : result;
+      // Only a local CLI receipt may include a verified local screenshot path.
+      for (const step of report.steps ?? []) {
+        const shot = step.receipt?.evidence?.screenshot;
+        if (!shot) continue;
+        const local = await readLocalScreenshot(shot).catch(() => null);
+        if (local && redactEvidenceString(local.path) === local.path) {
+          step.receipt = { ...step.receipt, evidence: { ...step.receipt.evidence, screenshot: { ...shot, local_path: local.path } } };
+        }
+      }
       suites.push({ ...(directory && { file }), ...report, suite_sha256: sha256 });
     } else {
       if (directory) stdout(`File: ${redactEvidenceString(file)}\n`);

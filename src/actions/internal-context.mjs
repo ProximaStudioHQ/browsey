@@ -14,6 +14,7 @@ export function createInternalActionContext(context = {}, options = {}) {
     [INTERNAL_ACTION]: Object.freeze({
       mode: options.mode === "dispatch" ? "dispatch" : "observation",
       suppress_raw_evidence: true,
+      ...(options.click_target && { click_target: options.click_target }),
       sensitive_values: [...new Set(sensitiveValues)],
       ...(traceCommand === null
         ? {}

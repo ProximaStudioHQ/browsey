@@ -1,6 +1,7 @@
+import { applyEmulation } from "./emulation.mjs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join } from "node:path";
-import { positionForPress } from "./pointer.mjs";
+import { clickObstruction, positionForPress } from "./pointer.mjs";
 import { resolveActionTarget } from "../../actions/resolution.mjs";
 import { LABEL } from "../../core/labels.mjs";
 import {
@@ -273,7 +274,9 @@ export class LocalAdapter {
         // tracked session exists, so the caller never inherits cleanup duty.
         this.#browserEnvironment = null;
         await recordProviderError(context, "start_session", error);
-        return providerErrorReceipt("start_session", {}, context);
+        return createErrorReceipt("start_session", LABEL.PROVIDER_FAILED,
+          "Local Chromium could not be prepared. No browser session started.",
+          { provider: this.#provider, retry_hint: "Run browsey doctor and browsey setup with the same installation." }, context);
       }
     }
     this.#sessions.set(sessionId, session);
@@ -309,7 +312,7 @@ export class LocalAdapter {
       // navigation. The session's agent-browser process still owns the tab.
       const guarded = isProtocolReadOnlyPolicy(session.network_policy);
       let cdpUrl;
-      if (guarded || session.instrumented) {
+      if (guarded || session.instrumented || input.emulation) {
         browserTouched = true;
         cdpUrl = await this.#prepareBlankTarget(
           session,
@@ -319,6 +322,16 @@ export class LocalAdapter {
       }
       if (session.instrumented) {
         await context[PAGE_INSTRUMENTATION].connect(cdpUrl, input.timeout_ms);
+      }
+      if (input.emulation) {
+        const { chromium } = await import("playwright-core");
+        const browser = await chromium.connectOverCDP(cdpUrl, { timeout: Math.min(input.timeout_ms ?? 10000, 10000) });
+        session.deviceBrowser = browser;
+        const pages = browser.contexts().flatMap(c => c.pages()).filter(p => !p.url().startsWith("chrome://"));
+        if (pages.length !== 1 || pages[0].url() !== "about:blank") throw Error("Device emulation requires one blank tab.");
+        await pages[0].setViewportSize(input.viewport);
+        await applyEmulation(pages[0], input.viewport, input.emulation);
+        assertOperationActive(context);
       }
       if (guarded) {
         session.protocol_guard = await armProtocolReadOnlyGuard({
@@ -357,7 +370,7 @@ export class LocalAdapter {
         session.protocol_guard?.assertHealthy();
       }
 
-      if (input.viewport && !session.instrumented) {
+      if (input.viewport && !session.instrumented && !input.emulation) {
         browserTouched = true;
         const output = await this.#exec(
           session,
@@ -465,6 +478,7 @@ export class LocalAdapter {
 
       if (!session.cleanup.close_confirmed) {
         session.protocol_guard?.beginCleanup();
+        await session.deviceBrowser?.close().catch(() => {});
         const closed = await this.#exec(
           session,
           ["close"],
@@ -549,6 +563,12 @@ export class LocalAdapter {
       return sessionExpiredReceipt("run_command", sessionId, context);
     }
 
+    if (session.deviceBrowser && input.command[0]?.toLowerCase() === "set") {
+      return createCommandRejectedReceipt("run_command", "Start another session to change emulated device dimensions.", { session_id: sessionId }, context);
+    }
+    if (session.deviceBrowser && !session.deviceBrowser.isConnected()) {
+      return createCommandRejectedReceipt("run_command", "Device emulation disconnected. Start another session.", { session_id: sessionId }, context);
+    }
     const internalAction = getInternalActionContext(context);
     const denied = internalAction ? { ok: true } : denyFilterCommand(input.command);
     if (!denied.ok) {
@@ -606,6 +626,15 @@ export class LocalAdapter {
           { session_id: sessionId, provider: this.#provider }, context);
         argv = ["mouse", "down"];
       }
+      if (internalAction?.click_target && !session.protocol_guard && this.#provider === PROVIDER) {
+        const obstruction = await clickObstruction(internalAction.click_target, (code, trace) =>
+          this.#execRaw(session, code, input.timeout_ms, context, trace));
+        if (obstruction) return createErrorReceipt("run_command", LABEL.TARGET_NOT_ACTIONABLE,
+          "Another element covers the click target.", {
+            session_id: sessionId, provider: this.#provider, details: { mutation_started: false },
+            retry_hint: "The target center is covered by " + obstruction + ". Remove the obstruction before clicking.",
+          }, context);
+      }
       const command = buildExecuteCode(argv, input.screenshot ?? null);
 
       // Step-boundary prep: reset the injected network observer so this step's
@@ -614,8 +643,10 @@ export class LocalAdapter {
       // destroys unread entries (session-start load logs, between-step
       // stragglers); their per-step deltas come from the ring-aware tail diff
       // at capture time instead.
-      if (!session.instrumented && !suppressRawEvidence && command.evidence_kind !== "screenshot") {
-        await this.#resetObserver(session, input.timeout_ms, context);
+      const lean = !internalAction && !session.instrumented && input.lean === true && ["get", "is"].includes(command.verb);
+      if (!lean && !session.instrumented && !suppressRawEvidence && command.evidence_kind !== "screenshot") {
+        await this.#resetObserver(session, input.timeout_ms, context,
+          command.verb === "click" && !session.protocol_guard && this.#provider === PROVIDER && argv[1]?.length <= 512 ? argv[1] : null);
       }
 
       const output = await this.#exec(
@@ -651,6 +682,8 @@ export class LocalAdapter {
             label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
             current_url: session.current_url,
             output: receiptOutput,
+            ...(output.killed || /CDP error|renderer.*(?:hung|timeout)|Target closed/i.test(output.stderr + output.stdout)
+              ? { retry_hint: "Check session status and stop the unresponsive browser before starting another session. Check the result before repeating a write." } : {}),
             error: {
               label: output.killed ? LABEL.TIMEOUT : LABEL.ACTION_FAILED,
               message: output.killed
@@ -668,7 +701,29 @@ export class LocalAdapter {
         await this.#injectObserver(session, input.timeout_ms, context);
       }
 
-      if (suppressRawEvidence) {
+      if (!internalAction && !session.instrumented && !session.protocol_guard) {
+        // A document navigation clears the page observer. Read the browser URL
+        // directly and keep credentials, query strings and fragments out of discovery.
+        let location;
+        if (command.verb === "get" && argv[1] === "url") location = output;
+        else if (["click", "dblclick", "press", "back", "forward", "reload", "tab", "wait"].includes(command.verb)) {
+          location = await this.#exec(session, ["get", "url"], input.timeout_ms, context).catch(() => null);
+        }
+        if (location?.exit_code === 0 && !location.killed) {
+          const page = parseOpenUrl(["open", location.stdout.trim()]);
+          if (page && /^https?:/.test(page)) {
+            const { origin, pathname } = new URL(page);
+            session.current_url = redactKnownValues(origin + pathname, [...session.pending_evidence_values], "current_url");
+          }
+        }
+      }
+
+      if (lean) {
+        evidence = {
+          network: { watched: false, reason: "lean_read" },
+          console: { watched: false, reason: "lean_read" },
+        };
+      } else if (suppressRawEvidence) {
         if (!session.instrumented && internalAction.mode === "dispatch" && command.verb !== "open") {
           await this.#injectObserver(session, input.timeout_ms, context);
         }
@@ -708,6 +763,8 @@ export class LocalAdapter {
           pendingEvidenceValues,
         );
         evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
+        if (command.verb === "click") evidence.pointer ??= { on_target: null, tag: null };
+        else delete evidence.pointer;
 
         // Prime the NEXT step's network window. If this command navigated
         // (link click, form submit), the page global was wiped and this step's
@@ -953,6 +1010,7 @@ export class LocalAdapter {
     } else if (!session.cleanup.close_confirmed) {
       try {
         session.protocol_guard?.beginCleanup();
+        await session.deviceBrowser?.close().catch(() => {});
         const closed = await this.#exec(
           session,
           ["close"],
@@ -1125,10 +1183,10 @@ export class LocalAdapter {
     );
   }
 
-  async #resetObserver(session, timeoutMs, context) {
+  async #resetObserver(session, timeoutMs, context, selector) {
     await this.#execRaw(
       session,
-      `agent-browser eval ${shellQuote(buildObserverResetSource())}`,
+      `agent-browser eval ${shellQuote(buildObserverResetSource(selector))}`,
       timeoutMs,
       context,
     );
@@ -1263,6 +1321,7 @@ export class LocalAdapter {
     // Caps bound the payload size. Redaction is best-effort, not a guarantee:
     // treat the inline summary as reduced, not provably secret-free.
     return {
+      ...(watched && report.pointer && { pointer: report.pointer }),
       network_log: networkArtifact,
       network: {
         ...summarizeNetworkEvidence(network, failingNetwork),
@@ -1855,6 +1914,7 @@ function navigationFailedReceipt(operation, session, opened, context) {
       session_id: session.session_id,
       provider: providerFromContext(context),
       label: opened.output?.killed ? LABEL.TIMEOUT : LABEL.NAVIGATION_FAILED,
+      retry_hint: "Check the application URL, then run browsey doctor to check the local browser.",
       current_url: session.current_url,
       output: opened.output,
       error: {
@@ -1894,7 +1954,7 @@ function startCleanupFailedReceipt(session, startLabel, context) {
   return createErrorReceipt(
     "start_session",
     LABEL.CLEANUP_FAILED,
-    "Browser session startup failed and cleanup was not confirmed.",
+    "Browser session startup failed and cleanup was not confirmed. Run browsey doctor to check the browser installation.",
     {
       session_id: session.session_id,
       provider: providerFromContext(context),

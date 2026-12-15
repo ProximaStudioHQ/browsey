@@ -119,3 +119,15 @@ test("doctor diagnoses incompatible native dependencies before launching Chromiu
   assert.match(cap.err(), /sharp.*playwright-core/);
   assert.doesNotMatch(cap.err(), /private path/);
 });
+
+test("doctor rejects oversized local socket paths before the browser probe", async () => {
+  const cap = capture();
+  const code = await runDoctorCli({
+    ...cap,
+    env: { BROWSEY_HOME: "/" + "é".repeat(60) },
+    run: async () => ({ exit_code: 0, stdout: "agent-browser 0.25.4" }),
+    resolveEnvironment: () => assert.fail("invalid runtime cannot give a green browser check"),
+  });
+  assert.equal(code, 1);
+  assert.match(cap.err(), /socket path is too long.*BROWSEY_HOME/);
+});

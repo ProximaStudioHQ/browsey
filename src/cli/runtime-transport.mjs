@@ -42,6 +42,7 @@ export async function ensureRuntime(provider = "local", options = {}) {
 
   const env = options.env ?? process.env;
   const paths = runtimePaths(provider, env);
+  assertRuntimePath(paths.socket_path);
   const identity = {
     provider,
     version: options.version ?? browseyVersion(),
@@ -335,6 +336,15 @@ function persistenceCauseMessage(code) {
     return "Browsey's private runtime-state directory is on a read-only filesystem.";
   }
   return "Browsey could not write its private runtime-state record.";
+}
+
+// sockaddr_un.sun_path includes the final NUL. Refuse paths that could
+// be truncated to the same socket for two unrelated runtime homes.
+export function assertRuntimePath(socketPath) {
+  const size = process.platform === "darwin" ? 104 : 108;
+  if (Buffer.byteLength(socketPath) >= size) {
+    throw new Error("Local runtime socket path is too long. Set BROWSEY_HOME to a shorter absolute path.");
+  }
 }
 
 export function runtimePaths(provider, env = process.env) {
@@ -661,7 +671,12 @@ async function probeRuntime(socketPath, identity, options = {}) {
 function assertSafeToStart(status, identity) {
   if (status.kind === "absent" || status.kind === "ready") return;
   if (status.kind === "runtime_mismatch") {
-    assertIdleRuntimeHealth(status.health);
+    try { assertIdleRuntimeHealth(status.health); }
+    catch (error) {
+      const differences = ["version", "build_identity", "configuration_identity"]
+        .filter(key => status.health[key] !== identity[key]);
+      throw new Error(error.message + " Mismatch in " + differences.join(", ") + ". Use the same package and --home, or choose a separate home.");
+    }
     return;
   }
   if (status.kind === "incompatible") {
@@ -830,7 +845,8 @@ async function readRuntimeProcessIdentity(pid, options) {
       throw new Error("invalid process identity");
     }
     return identity;
-  } catch {
+  } catch (error) {
+    if (error?.code === "runtime_identity_unavailable") throw error;
     throw new Error("Browsey runtime process identity is uncertain; refusing to launch a replacement.");
   }
 }
@@ -857,18 +873,22 @@ async function defaultProcessIdentity(pid) {
   throw new Error(`Unsupported runtime process identity platform: ${process.platform}`);
 }
 
-function psProcessIdentity(pid) {
+export function psProcessIdentity(pid, run = execFile) {
   return new Promise((resolve, reject) => {
-    // Process identity authorizes signalling an idle daemon. Use macOS's
-    // own ps, independent of package-local shims and shell PATH wrappers.
-    execFile(
+    run(
       "/bin/ps",
       ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="],
       { encoding: "utf8" },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         const identity = String(stdout ?? "").trim();
         if (!error && identity) {
           resolve(`darwin:${createHash("sha256").update(identity).digest("hex")}`);
+          return;
+        }
+        if (error && String(stderr ?? "").trim()) {
+          const problem = new Error("Local runtime identity check unavailable. This ps command cannot verify the process with -ww. No process will be signaled. Check local process permissions or use a separate BROWSEY_HOME.");
+          problem.code = "runtime_identity_unavailable";
+          reject(problem);
           return;
         }
         if (Number(error?.code) === 1 && !identity) {
@@ -919,7 +939,7 @@ function assertSessionId(value) {
   }
 }
 
-function browseyHome(env) {
+export function browseyHome(env = process.env) {
   const configured = typeof env.BROWSEY_HOME === "string" ? env.BROWSEY_HOME.trim() : "";
   if (configured && !path.isAbsolute(configured)) {
     throw new TypeError("BROWSEY_HOME must be an absolute path.");

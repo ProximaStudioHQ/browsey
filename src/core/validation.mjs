@@ -1,3 +1,4 @@
+import { parseEmulation } from "./emulation.mjs";
 import { validateCommandInput } from "./commands.mjs";
 import { LABEL } from "./labels.mjs";
 import {
@@ -46,6 +47,15 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
 
   const viewport = normalizeViewport(input.viewport);
   if (!viewport.ok) return invalid("start_session", viewport.message, context);
+  let emulation;
+  try {
+    emulation = parseEmulation(input.emulation, viewport.value);
+  } catch (error) {
+    return invalid("start_session", error.message, context);
+  }
+  if (emulation && provider !== "local") {
+    return unsupported("start_session", "Device emulation requires the local Chromium provider.", context);
+  }
 
   const liveView = normalizeBoolean(
     input.live_view,
@@ -107,6 +117,7 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
       ...(profileWriteback.value === false ? { profile_writeback: false } : {}),
       storage_state: storageState.value,
       viewport: viewport.value,
+      ...(emulation && { emulation }),
       live_view: liveView.value,
       network_policy: networkPolicy,
       timeout_ms: timeout.value,
@@ -176,6 +187,10 @@ export function validateRunCommandInput(input, context = {}, options = {}) {
   const metadata = normalizeObject(input.metadata, {}, "metadata");
   if (!metadata.ok) return invalid("run_command", metadata.message, context);
 
+  if (input.lean !== undefined && (typeof input.lean !== "boolean" ||
+      (input.lean && (!["get", "is"].includes(command.input.command[0].toLowerCase()) || command.input.postcondition.kind !== "none")))) {
+    return invalid("run_command", "Lean reads support only get and is without a postcondition.", context);
+  }
   let screenshotOptions;
   if (command.input.command[0].toLowerCase() === "screenshot") {
     screenshotOptions = normalizeScreenshotOptions(input.screenshot);
@@ -195,6 +210,7 @@ export function validateRunCommandInput(input, context = {}, options = {}) {
     input: {
       session_id: sessionId.value,
       ...command.input,
+      ...(input.lean && { lean: true }),
       ...(screenshotOptions?.value === null || screenshotOptions === undefined
         ? {}
         : { screenshot: screenshotOptions.value }),
@@ -399,7 +415,7 @@ function normalizeUrl(value, { required }) {
   try {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol)) {
-      return { ok: false, message: "url must use http or https." };
+      return { ok: false, message: "url must use http or https. Serve the file on a local HTTP server first." };
     }
     return { ok: true, value: url.href };
   } catch {

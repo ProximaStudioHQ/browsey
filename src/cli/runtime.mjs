@@ -1,6 +1,6 @@
-import { lstat, readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { evidenceFilePath } from "../core/artifacts.mjs";
+import { readLocalScreenshot } from "../core/artifacts.mjs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +18,7 @@ import {
 } from "../http/session-lifecycle.mjs";
 import {
   ensureRuntime,
+  browseyHome,
   createRoutePersistenceError,
   listSessionRoutes,
   readSessionRoute,
@@ -37,14 +38,16 @@ const USAGE = `Usage:
   browsey session stop <session-id> [--capture <capture-id>] [--json]
   browsey page <session-id> [--input <json|->] [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
-  browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
-  browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]
+  browsey command <session-id> [--lean] [--capture <capture-id>] [--json] -- <browser argv...>
+  browsey screenshot <session-id> [--out <new-file>] [--detail <low|standard|high>] [--target <selector>]
     [--region <x,y,width,height> | --full-page] [--format <png|jpeg>]
     [--quality <1-100>] [--annotate] [--capture <capture-id>] [--json]
   browsey batch run <session-id> --input <plan.json|json|-> [--json]
   browsey batch status <ledger-id> [--json]
 
 The default local runtime starts automatically over an owner-only Unix socket.
+For local mobile sessions, supply viewport and emulation in --input.
+Emulation accepts isMobile, hasTouch, deviceScaleFactor, userAgent and reducedMotion.
 No service process or TCP port is required. Use --input - for sensitive action
 or session JSON so values are read from stdin instead of appearing in the
 process list.
@@ -70,10 +73,10 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       stdout(`${JSON.stringify(errorResult({
         label: LABEL.VALIDATION_FAILED,
         code: "usage_error",
-        message: parsed.error,
+        message: redactEvidenceString(parsed.error),
       }), null, 2)}\n`);
     } else {
-      stderr(`${parsed.error}\n\n${USAGE}`);
+      stderr(`${redactEvidenceString(parsed.error)}\n\n${USAGE}`);
     }
     return EXIT.USAGE;
   }
@@ -99,8 +102,16 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       }
     }
     const safe = redactEvidenceData(sanitizePublicEvidenceOutput(outcome.result));
-    const shot = safe.evidence?.screenshot;
-    if (shot) await resolveLocalScreenshot(shot);
+    if (safe.ok && (safe.evidence?.screenshot || parsed.out)) {
+      const ref = safe.evidence?.screenshot;
+      const source = await readLocalScreenshot(ref).catch(() => null);
+      if (source && redactEvidenceString(source.path) === source.path) ref.local_path = source.path;
+      if (parsed.out) {
+        if (!source) throw new Error("Cannot export a screenshot without verified local evidence.");
+        await writeFile(parsed.out, source.data, { flag: "wx", mode: 0o600 });
+        safe.export_path = redactEvidenceString(path.resolve(parsed.out));
+      }
+    }
     writeResult(stdout, safe, parsed.json, outcome.kind);
     return outcome.result?.ok === false || outcome.result?.capture?.ok === false
       ? EXIT.FAILED
@@ -133,7 +144,6 @@ export async function runRuntimeCli(argv = [], deps = {}) {
 
 async function execute(parsed, operations) {
   if (parsed.operation === "start") {
-    const runtime = await operations.ensureRuntime(parsed.provider);
     const supplied = parsed.input === null
       ? {}
       : await readJsonObjectInput(parsed.input, operations);
@@ -141,6 +151,7 @@ async function execute(parsed, operations) {
     if (parsed.url && Object.hasOwn(startInput, "url")) {
       throw usageError("Session URL may be supplied positionally or through --input, not both.");
     }
+    const runtime = await operations.ensureRuntime(parsed.provider);
     const body = {
       ...startInput,
       ...(parsed.url ? { url: parsed.url } : {}),
@@ -246,7 +257,7 @@ async function execute(parsed, operations) {
     request = {
       method: "POST",
       path: `/sessions/${parsed.session_id}/command`,
-      body: { command: parsed.command },
+      body: { command: parsed.command, ...(parsed.lean && { lean: true }) },
     };
   } else if (parsed.operation === "action") {
     const body = await readJsonObjectInput(parsed.input, operations);
@@ -383,6 +394,10 @@ function parseSession(argv) {
       } else if (arg.startsWith("--capture=")) {
         const error = setCaptureId(parsed, arg.slice(10));
         if (error) return { ok: false, error };
+      } else if (arg === "--viewport" || arg.startsWith("--viewport=")) {
+        return { ok: false, error: `Use --input '{"viewport":{"width":1280,"height":720}}' for viewport size.` };
+      } else if (arg === "--lease-ms" || arg.startsWith("--lease-ms=")) {
+        return { ok: false, error: "Use --idle-lease-ms and --hard-lease-ms for session leases." };
       } else if (arg.startsWith("-")) return { ok: false, error: `Unknown argument: ${arg}` };
       else if (!parsed.url) parsed.url = arg;
       else return { ok: false, error: `Unexpected extra argument: ${arg}` };
@@ -391,7 +406,7 @@ function parseSession(argv) {
       return { ok: false, error: `Unknown provider: ${parsed.provider} (expected local or steel).` };
     }
     if (parsed.url && !isHttpUrl(parsed.url)) {
-      return { ok: false, error: "Session URL must use http:// or https://." };
+      return { ok: false, error: "Session URL must use http:// or https://. Serve the file on a local HTTP server first." };
     }
     return parsed;
   }
@@ -469,6 +484,11 @@ function parseScreenshot(argv) {
     } else if (arg.startsWith("--capture=")) {
       const error = setCaptureId(parsed, arg.slice(10));
       if (error) return { ok: false, error };
+    } else if (arg === "--out" || arg.startsWith("--out=")) {
+      const value = optionValue(arg, argv, i);
+      if (!arg.includes("=")) i += 1;
+      if (parsed.out || !value || value.startsWith("-")) return { ok: false, error: "--out requires a new path." };
+      parsed.out = value;
     } else if (arg === "--full-page") {
       setScreenshotOption(parsed, "full_page", true);
     } else if (arg === "--annotate") {
@@ -592,6 +612,7 @@ function parseCommand(argv) {
   };
   for (let i = 0; i < before.length; i += 1) {
     const arg = before[i];
+    if (arg === "--lean") { parsed.lean = true; continue; }
     if (arg === "--json") parsed.json = true;
     else if (arg === "--capture") {
       const error = setCaptureId(parsed, before[++i]);
@@ -605,17 +626,6 @@ function parseCommand(argv) {
   if (!parsed.session_id) return { ok: false, error: "command requires a session-id." };
   if (command.length === 0) return { ok: false, error: "command requires a non-empty browser argv." };
   return parsed;
-}
-
-// Only the CLI can disclose a host path. Discard the supplied ref and
-// reconstruct the filename from Browsey IDs, then confirm it exists here.
-async function resolveLocalScreenshot(shot) {
-  if (!/^evd_[a-z0-9]+$/.test(shot.evidence_id) || !/^trc_[a-z0-9]+$/.test(shot.trace_id)) return;
-  const file = path.resolve(evidenceFilePath({}, { ...shot, name: "screenshot" }));
-  try {
-    const stat = await lstat(file);
-    if (stat.isFile() && stat.size === shot.byte_length) shot.local_path = file;
-  } catch { /* An opaque evidence ID remains valid for other stores. */ }
 }
 
 function writeResult(stdout, result, json, kind) {
@@ -671,11 +681,19 @@ function parseJsonObjectInput(raw) {
 }
 
 function normalizeStartInput(value) {
+  const deviceKeys = ["userAgent", "isMobile", "hasTouch", "deviceScaleFactor", "reducedMotion"];
+  const specified = deviceKeys.filter(key => Object.hasOwn(value, key));
+  if (specified.length) {
+    if (Object.hasOwn(value, "emulation")) throw usageError("Specify device settings together inside emulation or at the top level.");
+    value.emulation = Object.fromEntries(specified.map(key => [key, value[key]]));
+    for (const key of specified) delete value[key];
+  }
   const allowed = new Set([
     "url",
     "profile_key",
     "storage_state",
     "viewport",
+    "emulation",
     "live_view",
     "network_policy",
     "profile_writeback",
@@ -750,7 +768,7 @@ function usageError(message) {
 }
 
 function sessionNotTrackedError(sessionId) {
-  const error = new Error(`Session ${sessionId} is not tracked by this Browsey installation. Use the same BROWSEY_HOME and package as session start, then run browsey session list.`);
+  const error = new Error(`Session ${sessionId} is not tracked by this Browsey installation (BROWSEY_HOME=${browseyHome()}). Use the same BROWSEY_HOME and package as session start, then run browsey session list.`);
   error.code = "session_not_found";
   error.label = LABEL.SESSION_EXPIRED;
   error.retry_hint = "Check browsey session list in the original BROWSEY_HOME before opening a replacement.";

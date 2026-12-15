@@ -122,6 +122,9 @@ function normalizeTarget(target) {
   const fields = rejectUnknownFields(target, TARGET_FIELDS, "action.target");
   if (!fields.ok) return fields;
 
+  if (target.ref !== undefined && (!target.role || !target.name)) {
+    return failure("A ref needs action.target.role and action.target.name from the same page map. Use the element label for name. A ref alone can point to a different control after navigation.");
+  }
   const role = normalizeRequiredString(target.role, "action.target.role");
   if (!role.ok) return role;
 

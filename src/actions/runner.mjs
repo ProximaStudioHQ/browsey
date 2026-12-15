@@ -20,6 +20,10 @@ import { STATUS } from "../core/statuses.mjs";
 
 const MIN_PROVIDER_TIMEOUT_MS = 1000;
 const POLL_INTERVAL_MS = 100;
+// A target that matches nothing is retried only for this bounded window (or
+// the action deadline if sooner); a matched-but-not-actionable target keeps
+// polling to the full deadline.
+const TARGET_NOT_FOUND_GRACE_MS = 5000;
 const TARGET_TEXT_LIMIT = 200;
 
 const INTRINSIC_PROOF = Object.freeze({
@@ -161,6 +165,8 @@ async function recordBeforeDispatch(runtime) {
 async function acquireActionableTarget(runtime) {
   await setPhase(runtime, "resolution");
   let lastObservedFailure = null;
+  const startedAt = runtime.clock();
+  const notFoundGraceUntil = Math.min(startedAt + TARGET_NOT_FOUND_GRACE_MS, runtime.deadlineAt);
 
   while (canCall(runtime)) {
     const observed = await observeState(runtime, "resolution");
@@ -183,7 +189,13 @@ async function acquireActionableTarget(runtime) {
         };
       }
       applyResolution(runtime.summary, resolved.resolution);
-      lastObservedFailure = resolutionFailure(resolved.label, resolved.candidates);
+      lastObservedFailure = resolutionFailure(resolved.label, resolved.candidates, {
+        target: runtime.input.action.target,
+        waited_ms: runtime.clock() - startedAt,
+      });
+      if (resolved.label === LABEL.TARGET_NOT_FOUND && runtime.clock() >= notFoundGraceUntil) {
+        return { ok: false, failure: lastObservedFailure };
+      }
       if (!(await waitForPoll(runtime))) break;
       continue;
     }
@@ -723,6 +735,7 @@ async function runInternalCommand(runtime, argv, mode, options = {}) {
   }
   const internalContext = createInternalActionContext(runtime.context, {
     mode,
+    ...(mode === "dispatch" && argv[0] === "click" && { click_target: runtime.summary.before?.target }),
     sensitive_values: runtime.sensitiveValues,
   });
   let receipt;
@@ -1042,9 +1055,11 @@ function failureReceipt({
   return scrubPublicTransaction(receipt, sensitive_values);
 }
 
-function resolutionFailure(label, candidates = []) {
+function resolutionFailure(label, candidates = [], waited = null) {
   const messages = {
-    [LABEL.TARGET_NOT_FOUND]: "Browsey could not find the requested target.",
+    [LABEL.TARGET_NOT_FOUND]: waited
+      ? `No element matched ${describeTarget(waited.target)} within ${(waited.waited_ms / 1000).toFixed(1)} s.`
+      : "Browsey could not find the requested target.",
     [LABEL.TARGET_AMBIGUOUS]: "The requested target matched more than one element.",
     [LABEL.OBSERVATION_FAILED]: "Browsey could not completely enumerate action targets.",
   };
@@ -1059,6 +1074,14 @@ function resolutionFailure(label, candidates = []) {
         : null,
     candidates: sanitizeCandidates(candidates),
   };
+}
+
+function describeTarget(target) {
+  const parts = [];
+  if (typeof target?.ref === "string") parts.push(`ref @${normalizeRef(target.ref) ?? target.ref}`);
+  if (typeof target?.role === "string") parts.push(`role ${target.role}`);
+  if (typeof target?.name === "string") parts.push(`name "${target.name}"`);
+  return parts.length > 0 ? parts.join(", ") : "the requested target";
 }
 
 function observationFailure(phase) {

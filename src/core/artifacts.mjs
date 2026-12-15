@@ -288,7 +288,19 @@ async function writeEvidenceIndex(root, artifact, filePath, serialized) {
   }
 }
 
-async function readIndexedEvidence(root, evidenceId) {
+// Resolve only files registered in the local evidence index. Never trust a
+// provider-supplied path or add host paths to remote receipts.
+export async function readLocalScreenshot(reference) {
+  if (!/^evd_[a-z0-9]+$/.test(reference?.evidence_id) || !/^trc_[a-z0-9]+$/.test(reference?.trace_id) || !["image/png", "image/jpeg"].includes(reference.content_type)) return null;
+  const root = browseyRoot();
+  const expected = path.resolve(evidenceFilePath({ artifact_root: root }, { ...reference, name: "screenshot" }));
+  const file = await readIndexedEvidence(root, reference.evidence_id, expected);
+  if (!file || file.content_type !== reference.content_type) return null;
+  if (reference.byte_length != null && file.data.length !== reference.byte_length) return null;
+  return { path: expected, data: file.data };
+}
+
+async function readIndexedEvidence(root, evidenceId, expectedPath) {
   const validatedId = validateEvidenceId(evidenceId);
   const indexPath = evidenceIndexFilePath(root, validatedId);
   let record;
@@ -315,7 +327,7 @@ async function readIndexedEvidence(root, evidenceId) {
 
   const base = evidenceRoot({ artifact_root: root });
   const filePath = path.resolve(base, record.relative_path);
-  if (!withinDirectory(base, filePath)) return null;
+  if (!withinDirectory(base, filePath) || (expectedPath && filePath !== expectedPath)) return null;
   let data;
   try {
     data = await readRegularFile(filePath, MAX_READABLE_EVIDENCE_BYTES);

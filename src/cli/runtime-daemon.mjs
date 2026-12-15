@@ -3,7 +3,7 @@ import { chmod, lstat, readFile, rename, unlink, writeFile } from "node:fs/promi
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { createHttpServer, drainHttpServer } from "../http/server.mjs";
+import { createHttpServer, drainHttpServer, hasIdleRuntime } from "../http/server.mjs";
 import {
   MAX_SESSION_HARD_LEASE_MS,
   MAX_SESSION_IDLE_LEASE_MS,
@@ -108,6 +108,7 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   }
 
   let shutdownPromise = null;
+  let idleTimer;
   const removeHandlers = () => {
     const remove = signalTarget.off?.bind(signalTarget) ?? signalTarget.removeListener.bind(signalTarget);
     remove("SIGINT", onSigint);
@@ -115,6 +116,7 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   };
   const shutdown = (signal = "SIGTERM") => {
     if (shutdownPromise) return shutdownPromise;
+    clearTimeout(idleTimer);
     shutdownPromise = (async () => {
       const pathCleanup = await beginRuntimePathCleanup({
         paths: parsed,
@@ -159,6 +161,28 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   signalTarget.on("SIGINT", onSigint);
   signalTarget.on("SIGTERM", onSigterm);
 
+  // Keep the socket warm between jobs. Only this daemon may retire itself.
+  // Check both the HTTP lifecycle and any sockets still parsing requests.
+  if (server.on && server.getConnections) {
+    let generation = 0;
+    const schedule = () => {
+      clearTimeout(idleTimer);
+      if (shutdownPromise) return;
+      const current = ++generation;
+      idleTimer = setTimeout(() => {
+        server.getConnections((error, count) => {
+          if (shutdownPromise || current !== generation) return;
+          if (error || count || !hasIdleRuntime(server)) return schedule();
+          // Stop accepting new sessions before asynchronous path cleanup.
+          server.close();
+          void shutdown("idle");
+        });
+      }, deps.idleMs ?? 60000);
+      idleTimer.unref();
+    };
+    server.on("connection", socket => { ++generation; socket.once("close", schedule); });
+    schedule();
+  }
   return Object.freeze({ server, shutdown, dispose: removeHandlers, ...parsed });
 }
 
