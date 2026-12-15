@@ -2,7 +2,7 @@
 
 **Browsey lets your coding agent test a change in a real browser and save the test in your project.** The next time someone edits that page, you can run the same check locally or on a pull request without calling a model.
 
-[Try the sample](#try-it-on-a-sample-app) · [Set up Browsey](#set-up-a-project) · [Benchmark](#what-did-the-tests-catch) · [Agent guide](AGENTS-SETUP.md) · [CLI reference](docs/cli.md)
+[Try the sample](#try-it-on-a-sample-app) · [Set up Browsey](#set-up-a-project) · [Case study](#what-did-the-tests-catch) · [Agent guide](AGENTS-SETUP.md) · [CLI reference](docs/cli.md)
 
 ## What happens after you click Save?
 
@@ -13,44 +13,42 @@ Say you ask your agent to add a weekly email digest. It turns the switch on, cli
   <img width="100%" src="docs/images/save.svg" alt="Illustration of the broken sample. Weekly digest is on and the app says Saved. When the profile reopens, the setting is off.">
 </picture>
 
-The important part of [this test](skills/browsey/examples/profile-save/profile.suite.json) is the **second visit**. Your agent specifies what should still be true. Browsey runs the steps, compares the page with that expectation and shows [what the browser actually saw](skills/browsey/examples/profile-save/reopened-profile.png) if the check fails.
+The [test](skills/browsey/examples/profile-save/profile.suite.json) reopens the profile and checks that the page says **Weekly digest: On**. In the broken version, the server returns HTTP 200 and drops the change. Browsey reports the mismatch and saves a [screenshot of the reopened page](skills/browsey/examples/profile-save/reopened-profile.png).
 
 ## What did the tests catch?
 
-We asked Claude Code to build a React blog in three rounds. Then we froze its tests, broke one feature at a time and ran the tests again without the agent.
+**The post disappeared, but the header still said there were two posts.** We planted this bug in a React blog built by Claude Code. Haiku had already written a [delete test](benchmarks/web-bench-haiku/suites/blog-delete.suite.json) in an earlier session. A later session added editing and search and kept that test unchanged.
 
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/images/benchmark-mobile.svg">
-  <img width="100%" src="docs/images/benchmark.svg" alt="On eight comparable bugs, Claude Code’s baseline tests caught two. The requested Browsey suites caught seven. Saved suites grew from two to four to six, with all four earlier suites unchanged.">
-</picture>
+| After deleting “Travel” | Expected | What Browsey saw |
+| --- | --- | --- |
+| Posts in the list | 1 | 1 |
+| Selected post | Morning | Morning |
+| Post count in the header | 1 | **2** |
 
-The baseline tests caught **2 of 8** comparable bugs. When we asked the agent to write Browsey tests, those suites caught **7 of 8**. By the last round, the agent was still running all four earlier suites unchanged.
-
-This was a small study using Haiku 5.5 at medium effort, with one app per setup. The agent also wrote Playwright checks in the Browsey project. Those caught all eight and are excluded from the Browsey score.
+The saved test passed twice on the working app and caught the wrong count twice on the broken copy. Both replays ran without a model. [See the captured page](benchmarks/web-bench-haiku/README.md#one-failure-you-can-inspect) or [check the suite history](benchmarks/web-bench-haiku/retention.json).
 
 <details>
-<summary><strong>See the eight bugs and how we scored them</strong></summary>
+<summary><strong>How did that compare with Playwright?</strong></summary>
 
-| Change we made | Claude Code alone | Browsey suites |
-| --- | --- | --- |
-| Wrong greeting in the header | Caught | Caught |
-| Wrong post content | Caught | Caught |
-| Close leaves the form open | Missed | Caught |
-| Form counter stops updating | Missed | Caught |
-| Post count stuck after deletion | Missed | Caught |
-| Delete leaves the post in place | Missed | Caught |
-| Typing in search has no effect | Missed | Caught |
-| Rows grow from 40 to 67 pixels | Missed | Missed |
+Claude Code used Haiku 5.5 at medium effort to build a React blog in each setup. The Playwright tests caught all eight faults. The Browsey suites missed a layout change. We froze the saved tests and planted one fault at a time. The table shows the eight faults we could score across all setups.
 
-Each key in the chart represents a row above. A solid key means the test caught the change. On the right, pink windows are new suites and outlines are earlier suites that ran unchanged.
+| Change we made | No browser library | Playwright project | Requested Browsey suites |
+| --- | --- | --- | --- |
+| Wrong greeting in the header | Caught | Caught | Caught |
+| Wrong post content | Caught | Caught | Caught |
+| Close leaves the form open | Missed | Caught | Caught |
+| Form counter stops updating | Missed | Caught | Caught |
+| Post count stuck after deletion | Missed | Caught | Caught |
+| Delete leaves the post in place | Missed | Caught | Caught |
+| Typing in search has no effect | Missed | Caught | Caught |
+| Rows grow from 40 to 67 pixels | Missed | Caught | Missed |
+| **Caught on both replays** | **2/8** | **8/8** | **7/8** |
 
-We compared only bugs where the reference check passed on both working apps and failed after we introduced the bug. That excluded two cases involving creating and editing posts. A separate Playwright project also caught all eight. This experiment measures the tests the agent left behind on these apps. It cannot predict the effect of installing Browsey on another project.
+The last column isolates the Browsey suites from a supplemental run that explicitly requested them. Haiku also used Playwright in that project. Its Playwright checks caught all eight, including the layout change. We excluded creating and editing posts because the original grader already failed those checks on two unmodified apps. The eight faults share one app design. They cannot establish a general detection rate.
 
 [Full study](benchmarks/web-bench-haiku/README.md) · [Method](benchmarks/web-bench-haiku/method.md) · [Saved suites](benchmarks/web-bench-haiku/suites) · [Check the results](benchmarks/web-bench-haiku/harness/check_results.py)
 
 </details>
-
-[Inspect a real failure](benchmarks/web-bench-haiku/README.md#one-failure-you-can-inspect) · [Read the full benchmark](benchmarks/web-bench-haiku/README.md)
 
 ## Try it on a sample app
 
@@ -96,10 +94,10 @@ If the diagnostic reports a missing browser, install Chromium with `./node_modul
 
 ## Set up a project
 
-From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/8115fb3a16c6119bd37a8858bb880b6a1bbcd839).
+From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/861bdfcca00028c1fb3b1e1a827ebb073a7eb481).
 
 ```sh
-npm install -D github:ProximaStudioHQ/browsey#8115fb3a16c6119bd37a8858bb880b6a1bbcd839 && ./node_modules/.bin/browsey setup
+npm install -D github:ProximaStudioHQ/browsey#861bdfcca00028c1fb3b1e1a827ebb073a7eb481 && ./node_modules/.bin/browsey setup
 ```
 
 Setup creates or reuses `.browsey/config.json`, looks for a local browser and downloads Chromium only if needed. It saves a form on a disposable page and checks the result. Once that works, give your agent a flow to test in your app.
@@ -155,6 +153,8 @@ Here the project expects two suites. Changing that count requires an explicit up
 </details>
 
 ## Inside the toolkit
+
+[How the calendar workers handle overlapping requests](benchmarks/calendar-workers/README.md) walks through a second use case. Two callers can share one lookup while it’s in progress. Once it finishes, the next caller gets a fresh price. The local experiment includes the timing results and memory cost of using a second browser.
 
 | If you want to… | Start here |
 | --- | --- |

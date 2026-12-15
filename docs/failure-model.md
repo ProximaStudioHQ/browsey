@@ -1,41 +1,23 @@
-# Failure Model
+# Reading a verification failure
 
-`browsey` separates tool/runtime failures from page/application/task failures.
+A failed browser test can mean the app did the wrong thing or the browser could not finish the check. Use the exit code to decide what to inspect.
 
-The labels below are the current frontend verification adapter labels. Generic
-remote automation should use the same idea, but will need additional labels such
-as `provider_failed`, `session_expired`, `auth_required`, `captcha_required`,
-`human_required`, `action_failed`, `postcondition_failed`, and `page_drifted`.
+| Exit | What happened | What to check |
+| --- | --- | --- |
+| 0 | The suite passed. | Read the expectations to see which behavior the suite actually checked. |
+| 1 | A check failed or the run could not complete reliably. | Inspect the first failing step, observation coverage and cleanup. |
+| 2 | Browsey rejected the invocation or suite. | Check file paths, required variables, assertion syntax and any rules selected on the command line. |
 
-## Stack Blocked
+## Did the application lose a save?
 
-The current verification environment did not produce a valid browser state.
+In the [profile example](../skills/browsey/examples/profile-save/profile.suite.json), the save request succeeds and a confirmation appears. The test then opens the profile again. If the page shows **Weekly digest: Off** when **On** was expected, the test has evidence of a lost change. The [three recorded runs](../skills/browsey/examples/profile-save/recorded.json) include the HTTP status, the reopened value and the fixture’s stored value.
 
-Use one of:
+A timeout before the profile loads leaves that question unanswered. If the browser disconnected after the click, check the current state before repeating the action. Repeating a submission can create a second order or send another message.
 
-```text
-stack_blocked: missing_tool
-stack_blocked: runtime_failed
-stack_blocked: browser_failed
-stack_blocked: auth_failed
-```
+Use `browsey verify <suite.json> --json` to inspect the individual steps. A missing observation can invalidate a claim such as “no requests failed.” An unsuccessful cleanup needs separate investigation even when every assertion passed.
 
-Examples:
+## What does strict mode check?
 
-- `browsey` is not installed.
-- The frontend did not bind the configured verification port.
-- Browser session startup failed.
-- Signed-in open did not reach the signed-in ready selector.
+`--require-outcome` rejects a suite that lacks a qualifying assertion after its last action. For example, checking that there are zero error messages can help diagnose a failure, but the same check passes when the Save button does nothing. Pair it with a check of the saved value. Browsey checks the structure of the test. The author decides which value proves the intended behavior.
 
-## App Result
-
-The browser reached the intended app state and the behavior was actually tested.
-
-Use one of:
-
-```text
-app_failed: reproduced
-app_passed: not_reproduced
-```
-
-Do not report app pass/fail if setup or auth failed first.
+[Exit codes](../src/cli/verify.mjs) · [Outcome rules](../src/verify/suite.mjs) · [Assertion reference](../skills/browsey/references/assertions.md)

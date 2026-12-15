@@ -1,8 +1,7 @@
-import { readdir as listEntries } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -41,7 +40,7 @@ test("packed install payload is allowlisted and excludes checkout secrets", asyn
       await readFile(path.join(projectRoot, "LICENSE"), "utf8"),
     );
     assert.equal(JSON.parse(await readFile(path.join(packed, "package.json"), "utf8")).license, "MIT");
-    assert.deepEqual((await listEntries(packed)).filter(name => name.startsWith(".")), []);
+    assert.deepEqual((await readdir(packed)).filter(name => name.startsWith(".")), []);
     await assert.rejects(access(path.join(packed, "projects.json")));
     await assert.rejects(access(path.join(packed, "benchmarks")));
     for (const file of ["github-action/action.yml", "github-action/run.sh", "github-action/report.mjs", "examples/github-actions-verify.yml"]) {

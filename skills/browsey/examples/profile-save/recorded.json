@@ -1,5 +1,6 @@
 {
   "recorded_at": "2026-12-14",
+  "revision": "861bdfcca00028c1fb3b1e1a827ebb073a7eb481",
   "benchmark": "profile-save-v1",
   "browsey_version": "1.9.0",
   "ok": true,
