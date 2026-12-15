@@ -133,3 +133,37 @@ test('independent counters reject same-site, same-page, global and incomplete ph
   assert.throws(() => inspectReads([a], limits), /unfinished/)
   assert.throws(() => inspectReads([a, b, {...a,type:'loading',page:'p'}, {...b,type:'loading',page:'p'}], limits), /same page/)
 })
+
+test('a duplicate during throttled browser cleanup receives the original outcome', async () => {
+  const { createPool } = await import('./pool.mjs')
+  let entered, release, reads = 0
+  const closing = new Promise(resolve => { entered = resolve })
+  const barrier = new Promise(resolve => { release = resolve })
+  const input = { site: 'birch', date: '2027-01-13' }
+  const pool = createPool({ origin: 'http://127.0.0.1:1234' }, () => ({
+    async read() {
+      reads++
+      throw Object.assign(Error('throttled'), { reason: 'rate_limited', retryMs: 60000 })
+    },
+    async close() {
+      entered()
+      await barrier
+    },
+  }))
+  try {
+    const first = pool.run(input)
+    await closing
+    const duplicate = pool.run(input)
+    const different = await pool.run({ ...input, date: '2027-01-14' })
+    release()
+    const result = await first
+    assert.equal(result.reason, 'rate_limited')
+    assert.equal(await duplicate, result)
+    assert.equal(different.reason, 'backoff')
+    assert.equal((await pool.run(input)).reason, 'backoff')
+    assert.equal(reads, 1)
+  } finally {
+    release()
+    await pool.close()
+  }
+})

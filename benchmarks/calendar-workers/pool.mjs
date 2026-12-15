@@ -4,7 +4,7 @@ import { createPage } from "./page.mjs";
 
 const failed = reason => Object.freeze({ ok: false, names: null, observed_at: null, reason, channel_evidence: "disabled" });
 
-export function createPool({ origin, globalLimit = 2, perSiteLimit = 1, backoffMs = 1000 }) {
+export function createPool({ origin, globalLimit = 2, perSiteLimit = 1, backoffMs = 1000 }, openPage = createPage) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || new URL(origin).origin !== origin) throw Error("Local fixture required");
   if (![globalLimit, perSiteLimit].every(n => Number.isSafeInteger(n) && n >= 1 && n <= 8)
     || !Number.isSafeInteger(backoffMs) || backoffMs < 0 || backoffMs > 60000) throw Error("Invalid bounds");
@@ -60,10 +60,13 @@ export function createPool({ origin, globalLimit = 2, perSiteLimit = 1, backoffM
   async function work(slot, job) {
     let result;
     try {
-      slot.page ??= createPage(origin);
+      slot.page ??= openPage(origin);
       result = await slot.page.read(job, job.controller.signal);
     } catch (error) {
-      if (error?.retryMs != null) cooldown.set(job.site, Date.now() + Math.max(backoffMs, error.retryMs));
+      if (error?.retryMs != null) {
+        const until = Date.now() + Math.max(backoffMs, error.retryMs);
+        cooldown.set(job.site, Math.max(cooldown.get(job.site) ?? 0, until));
+      }
       result = failed(error?.reason ?? (error?.name === "TimeoutError" ? "timeout"
         : error?.code === "PROTOCOL_POLICY_VIOLATION" ? "policy_violation" : "browser_unavailable"));
     }
@@ -79,9 +82,12 @@ export function createPool({ origin, globalLimit = 2, perSiteLimit = 1, backoffM
       || !["ash", "birch", "cedar"].includes(site) || typeof date !== "string" || !/^2027-01-(0[1-9]|1[0-8])$/.test(date)
       || !Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) return Promise.resolve(failed("invalid_input"));
     if (signal?.aborted) return Promise.resolve(failed("cancelled"));
-    if (cooldown.get(site) > Date.now()) return Promise.resolve(failed("backoff"));
     const key = keyOf({ site, date });
-    const job = pending.get(key) ?? { key, site, date, waiters: new Set(), controller: new AbortController() };
+    const existing = pending.get(key);
+    // A rate-limited read stays in flight until cleanup completes. A second
+    // subscriber joins it without making a request during the cooldown.
+    if (!existing && cooldown.get(site) > Date.now()) return Promise.resolve(failed("backoff"));
+    const job = existing ?? { key, site, date, waiters: new Set(), controller: new AbortController() };
     pending.set(key, job);
     return new Promise(resolve => {
       const timer = setTimeout(() => cancel("timeout"), timeoutMs);
