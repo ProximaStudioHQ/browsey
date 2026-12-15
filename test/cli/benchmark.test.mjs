@@ -3,7 +3,17 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { gradeProfile } from "../../src/cli/benchmark.mjs";
+import { outcomeCount, parseSuite } from "../../src/verify/suite.mjs";
+
+test("the packaged profile suite declares an outcome after Save for strict CI", async () => {
+  const source = new URL("../../skills/browsey/examples/profile-save/profile.suite.json", import.meta.url);
+  const plan = parseSuite(JSON.parse(await readFile(source, "utf8")), {
+    env: { PROFILE_URL: "http://localhost:8000" },
+  });
+  assert.ok(outcomeCount(plan) > 0);
+});
 
 const cli = fileURLToPath(new URL("../../bin/browsey", import.meta.url));
 const run = promisify(execFile);
@@ -17,7 +27,7 @@ test("the broken case requires a specific failed read after a successful save", 
       ok: false, receipt: { ok: true }, observation_receipt: { ok: true, page_map: { text: "Weekly digest: Off" } },
       assertions: [
         { kind: "text_visible", ok: true },
-        { kind: "text_visible", ok: false, details: { text: "Weekly digest: On", observed_text: "Weekly digest: Off" } },
+        { kind: "element_text", ok: false, details: { selector: "main p", expected: "Weekly digest: On", observed: "Weekly digest: Off" } },
       ],
       failure_screenshot: { evidence_id: "ev_fixture" },
     }],
@@ -33,6 +43,7 @@ test("the broken case requires a specific failed read after a successful save", 
     r => { r.steps[2].observation_receipt.ok = false; },
     r => { r.steps[2].failure_screenshot = null; },
     r => { r.steps[2].assertions = []; },
+    r => { r.steps[2].assertions[1].details.observed = "Loading"; },
     r => { r.cleanup.ok = false; },
     r => { r.coverage = { complete: false }; },
     r => { r.summary.driver_error = "interrupted"; },

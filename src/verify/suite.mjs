@@ -375,7 +375,8 @@ export class SuiteError extends Error {
 // such as the POST result and persisted state after a fresh read. Zero
 // matches can support a cancellation but cannot establish success alone.
 export function outcomeCount(plan) {
-  const isOutcome = check => PAGE_ASSERTION_KINDS.includes(check.kind) ||
+  const isOutcome = check =>
+    (PAGE_ASSERTION_KINDS.includes(check.kind) && !(check.kind === "element_count" && check.equals === 0)) ||
     (check.kind === "request" && check.count !== 0) ||
     ["project_check", "visible", "gone", "checked", "unchecked"].includes(check.kind);
   // A setup assertion cannot verify a later submission. Trailing reads

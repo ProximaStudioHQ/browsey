@@ -35,7 +35,9 @@ export function gradeProfile(version, result, audit) {
     fresh_read: read?.receipt?.ok === true && read.observation_receipt?.ok === true
       && profile?.ok === true && observed === (broken ? "Weekly digest: Off" : expected),
     server: audit.status === 200 && audit.writes === 1 && audit.reads === 1 && audit.digest === (broken ? "Off" : "On"),
-    assertion: preference?.kind === "text_visible" && preference.details?.text === expected
+    assertion: preference?.kind === "element_text" && preference.details?.selector === "main p"
+      && (broken ? preference.details.expected === expected && preference.details.observed === observed
+        : preference.details.observed?.equal === true)
       && preference.ok === !broken && read.ok === !broken && result.ok === !broken,
     evidence: !broken || Boolean(screenshot),
     cleanup: result.cleanup.ok === true,

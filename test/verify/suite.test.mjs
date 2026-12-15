@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseSuite } from "../../src/verify/suite.mjs";
+import { outcomeCount, parseSuite } from "../../src/verify/suite.mjs";
+
+test("zero matching elements can support a positive outcome without counting as one", () => {
+  const plan = parseSuite({
+    target: "https://app.test",
+    steps: [{ click: "#submit", expect: [
+      { element_count: { selector: ".save-error", equals: 0 } },
+      { element_count: { selector: ".saved-row", equals: 1 } },
+    ] }],
+  });
+  assert.equal(plan.steps[0].expects.length, 2);
+  assert.equal(outcomeCount(plan), 1);
+});
 
 // --- happy path ------------------------------------------------------------
 

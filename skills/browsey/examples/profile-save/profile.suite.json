@@ -13,7 +13,7 @@
       "open": "${PROFILE_URL}/profile",
       "expect": [
         { "text_visible": "Weekly digest:" },
-        { "text_visible": "Weekly digest: On" }
+        { "element_text": { "selector": "main p", "equals": "Weekly digest: On" } }
       ]
     }
   ]
