@@ -29,7 +29,16 @@ test("both readers check the live site and date even when all labels match", {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  let page;
+  t.after(async () => {
+    try { await page?.close(); }
+    finally {
+      await new Promise(resolve => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    }
+  });
   const origin = "http://127.0.0.1:" + server.address().port;
   const fixture = { origin, url: () => origin + "/calendar?site=ash&date=2027-01-03" };
   // A test file runs in its own Node process. The empty CLI runtime retires
@@ -37,8 +46,7 @@ test("both readers check the live site and date even when all labels match", {
   const home = await mkdtemp("/tmp/bro-site-");
   process.env.BROWSEY_HOME = home;
   process.env.BROWSEY_ARTIFACT_ROOT = home;
-  const page = createPage(origin);
-  t.after(() => page.close());
+  page = createPage(origin);
   const read = () => page.read(input, AbortSignal.timeout(15000));
   const expected = ["Selected ash 2027-01-03", "Tee time ash 2027-01-03 07:30 $44", "Complete ash 2027-01-03 1"];
   assert.deepEqual((await cold(fixture, input)).names, expected);
