@@ -167,3 +167,16 @@ test('a duplicate during throttled browser cleanup receives the original outcome
     await pool.close()
   }
 })
+
+test('the retry delay counts even if cleanup outlasts the entire cooldown', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { checkResults } = await import('./results.mjs')
+  const recorded = JSON.parse(await readFile(new URL('acceptance.json', import.meta.url), 'utf8'))
+  checkResults(recorded)
+  const afterSlowClose = { ...recorded, cases: recorded.cases.filter(row => row.reason !== 'backoff') }
+  checkResults(afterSlowClose)
+  assert.throws(() => checkResults({ ...afterSlowClose, backoffMs: 500 }), /too early/)
+  const missingRetry = afterSlowClose.cases.filter(row =>
+    row.input.site !== 'birch' || row.input.date !== '2027-01-01')
+  assert.throws(() => checkResults({ ...afterSlowClose, cases: missingRetry }))
+})
