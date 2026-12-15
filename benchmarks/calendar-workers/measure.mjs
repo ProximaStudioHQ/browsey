@@ -1,16 +1,15 @@
 // Local comparison of fresh CLI sessions, guarded serial reuse and parallel reuse.
 import { execFile } from "node:child_process";
 import { readFile, writeFile, mkdtemp } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { cold } from "./cold.mjs";
 import { promisify } from "node:util";
 import { setTimeout as pause } from "node:timers/promises";
 import { startCalendar, uniqueJobs, check } from "./calendar.mjs";
 import { inspectReads } from "./acceptance.mjs";
 import { createPool } from "./pool.mjs";
-import { createPage, interpret } from "./page.mjs";
+import { createPage } from "./page.mjs";
 
 const exec = promisify(execFile);
-const binary = fileURLToPath(new URL("../../bin/browsey", import.meta.url));
 const home = await mkdtemp("/tmp/br-cal-");
 const log = home + "/browsers";
 const chrome = process.env.AGENT_BROWSER_EXECUTABLE_PATH;
@@ -30,29 +29,6 @@ async function rss() {
     for (const [pid, parent] of rows) if (roots.has(parent)) roots.add(pid);
   }
   return rows.reduce((sum, [pid, , kb]) => sum + (roots.has(pid) ? kb || 0 : 0), 0);
-}
-async function cli(...args) {
-  const { stdout } = await exec(binary, [...args, "--json"], { timeout: 30000, maxBuffer: 2e6 });
-  const result = JSON.parse(stdout);
-  if (!result.ok) throw Error(result.label);
-  return result;
-}
-async function cold(fixture, input) {
-  const url = fixture.url(input);
-  const session = await cli("session", "start", "--input", JSON.stringify({
-    url, profile_writeback: false, network_policy: {mode:"protocol_read_only_v1", allowed_hosts:["127.0.0.1"], allow_private_networks:true},
-  }));
-  try {
-    const deadline = performance.now() + 15000;
-    while (performance.now() < deadline) {
-      const {page_map: map} = await cli("page", session.session_id);
-      if (map.truncated || map.url !== url) throw Error("Incomplete page");
-      const names = map.elements.filter(e => e.role === "link").map(e => e.label);
-      if (names.at(-1)?.startsWith("Complete ")) return interpret(input, names);
-      await pause(100);
-    }
-    throw Error("No final observation");
-  } finally { await cli("session", "stop", session.session_id); }
 }
 async function measure(mode, inputs) {
   const fixture = await startCalendar();

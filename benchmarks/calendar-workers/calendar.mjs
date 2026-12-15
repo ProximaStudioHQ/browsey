@@ -77,9 +77,14 @@ export function check(input, result, {success, revision = 1, since = 0} = {}) {
 // sessionStorage differentiates a reused page from unrelated browser pages.
 function documentFor(id, data, day) {
   const selection = data.selected
+  // The CLI can check live option selection with :checked. The DOM reader
+  // checks each select value. Both must detect a stale control independently
+  // of the result text and URL, including a script changing the selection.
+  const options = (values, active) => values.map(value =>
+    `<option value="${value}"${value === active ? " selected" : ""}>${value}</option>`).join("")
   const controls = selection ? `
-    <label>Site <select id="site"><option selected>${selection.site}</option></select></label>
-    <label>Date <input id="date" type="date" value="${selection.date}"></label>
+    <label>Site <select id="site">${options(sites, selection.site)}</select></label>
+    <label>Date <select id="date">${options(days, selection.date)}</select></label>
     <p><a href="#selection">Selected ${label(selection)}</a></p>` : ''
   return `<!doctype html><html lang="en"><meta charset="utf-8">
     <title>Calendar</title><main><h1>Calendar</h1><section id="selection">${controls}</section>
