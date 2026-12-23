@@ -1,0 +1,12 @@
+{
+  "name": "browsey",
+  "displayName": "Browsey",
+  "version": "1.9.0",
+  "description": "Test a change in a real browser and save the test in your project, so the same check runs again without a model.",
+  "author": {
+    "name": "ProximaStudio"
+  },
+  "homepage": "https://browsey.dev",
+  "repository": "https://github.com/ProximaStudioHQ/browsey",
+  "license": "MIT"
+}
