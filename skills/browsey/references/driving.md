@@ -143,8 +143,8 @@ post-capture pixel budget: it never changes the viewport or upscales. Receipts
 return an opaque evidence ID and bounded image metadata. The CLI also reports
 `evidence.screenshot.local_path` when it confirms the file in its local store.
 For a local copy use `screenshot <session-id> --out ./first-look.png --json`. The CLI checks the indexed bytes before writing a new file and refuses to overwrite an existing one.
-The runtime routing directory follows `BROWSEY_HOME` and artifact storage follows
-`BROWSEY_ARTIFACT_ROOT`. Both default to `~/.browsey`. Session status and list
+The runtime routing directory follows `BROWSEY_HOME`, and so does artifact storage
+unless `BROWSEY_ARTIFACT_ROOT` is set. Both default to `~/.browsey`. Session status and list
 show the starting and last observed URLs without the query or fragment. SDK callers may read bytes from a readable artifact store;
 HTTP callers use authenticated `GET /evidence/:id`.
 

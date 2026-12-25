@@ -8,6 +8,7 @@ import { redactEvidenceString } from "../core/evidence.mjs";
 import { initializeBrowseyProject } from "../core/project.mjs";
 import { checkLocalRuntime } from "./doctor.mjs";
 import { runSelfTest } from "./self-test.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage: browsey setup [--no-download] [--json]
 
@@ -105,6 +106,6 @@ async function installChromium() {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runSetupCli(process.argv.slice(2));
 }

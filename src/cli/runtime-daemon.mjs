@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmod, lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { createHttpServer, drainHttpServer, hasIdleRuntime } from "../http/server.mjs";
 import {
@@ -24,6 +23,7 @@ import {
   runtimePaths,
   writeSessionRoute,
 } from "./runtime-transport.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 
@@ -481,7 +481,7 @@ function usageError(message) {
   return error;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   try {
     await runRuntimeDaemon(process.argv.slice(2));
   } catch (error) {

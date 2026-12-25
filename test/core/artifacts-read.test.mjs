@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import test from "node:test";
 
 import {
+  browseyRoot,
   createFileArtifactStore,
   readEvidenceArtifact,
 } from "../../src/core/artifacts.mjs";
@@ -68,3 +70,31 @@ test("evidence lookup rejects path-shaped and malformed IDs", async () => {
   assert.equal(await store.readEvidenceArtifact("evd_missing"), null);
 });
 
+
+test("browseyRoot prefers artifact_root, then BROWSEY_ARTIFACT_ROOT, then BROWSEY_HOME, then ~/.browsey", () => {
+  const saved = {
+    BROWSEY_ARTIFACT_ROOT: process.env.BROWSEY_ARTIFACT_ROOT,
+    BROWSEY_HOME: process.env.BROWSEY_HOME,
+  };
+  try {
+    delete process.env.BROWSEY_ARTIFACT_ROOT;
+    delete process.env.BROWSEY_HOME;
+    assert.equal(browseyRoot(), path.join(homedir(), ".browsey"));
+
+    process.env.BROWSEY_HOME = "/srv/browsey-home";
+    assert.equal(browseyRoot(), "/srv/browsey-home");
+    assert.equal(browseyRoot({ artifact_root: "/ctx/root" }), "/ctx/root");
+
+    process.env.BROWSEY_ARTIFACT_ROOT = "/srv/artifacts";
+    assert.equal(browseyRoot(), "/srv/artifacts");
+
+    process.env.BROWSEY_HOME = "   ";
+    delete process.env.BROWSEY_ARTIFACT_ROOT;
+    assert.equal(browseyRoot(), path.join(homedir(), ".browsey"));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

@@ -1,11 +1,11 @@
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import {
   BrowseyProjectError,
   initializeBrowseyProject,
 } from "../core/project.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage:
   browsey init [directory] [--json]
@@ -107,15 +107,6 @@ function normalizeFailure(error) {
   };
 }
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runInitCli(process.argv.slice(2));
 }

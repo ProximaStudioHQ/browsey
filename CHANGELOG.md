@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Evidence follows `BROWSEY_HOME`, large piped `inspect --json` output is no longer cut short, and commands work when Browsey is reached through a linked folder.
 - Added project setup with a real browser check, a profile-save evaluation and a standalone trial.
 - Added a GitHub Actions check for consumer projects and isolated simultaneous screenshot captures.
 
