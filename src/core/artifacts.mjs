@@ -148,9 +148,18 @@ export function browseyRoot(context = {}) {
   return (
     context.artifact_root ??
     context.trace?.artifact_root ??
-    process.env.BROWSEY_ARTIFACT_ROOT ??
+    (process.env.BROWSEY_ARTIFACT_ROOT?.trim() || undefined) ??
+    configuredBrowseyHome() ??
     path.join(homedir(), DEFAULT_BROWSEY_HOME)
   );
+}
+
+// Runtime files already follow BROWSEY_HOME. Evidence from an isolated home
+// must not land in the shared ~/.browsey.
+function configuredBrowseyHome() {
+  const configured = process.env.BROWSEY_HOME?.trim();
+  if (configured && !path.isAbsolute(configured)) throw new TypeError("BROWSEY_HOME must be an absolute path.");
+  return configured || undefined;
 }
 
 function normalizeArtifactStore(store) {
