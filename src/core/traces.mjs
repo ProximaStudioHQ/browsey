@@ -107,7 +107,7 @@ function collectKnownTraceValues(operation, input, context) {
     ...(operation === "run_action"
       ? collectActionTraceValues(input, context)
       : publicCommandSensitiveValues(input.command)
-        .filter((value) => !/^\[redacted(?::\d+)?\]$/.test(value))),
+        .filter((value) => value.length >= 3 && !/^\[redacted(?::\d+)?\]$/.test(value))),
     ...getTypedValues(context).filter((value) => value.length >= 3),
   ];
 }

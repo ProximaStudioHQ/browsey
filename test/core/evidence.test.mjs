@@ -349,6 +349,12 @@ test("redactKnownValues recognizes a value while it is being typed", () => {
   for (const text of ["co", "component mounted", "Request complete", "telecom ready"]) {
     assert.equal(redactKnownValues(text, typing), text);
   }
+  // Typing can pause at a space, with the page's own words right after it.
+  const passphrase = [{ typing: "correct horse battery" }];
+  for (const text of ["correct is weak", "correct horse is weak"]) {
+    assert.equal(redactKnownValues(text, passphrase), "[redacted-command-value]", text);
+  }
+  assert.equal(redactKnownValues("corrected", passphrase), "corrected");
   assert.equal(redactKnownValues("now Qu", [{ typing: "  Qu  illon" }]), "now Qu");
   assert.equal(redactKnownValues("now Qu i", [{ typing: "  Qu  illon" }]), "[redacted-command-value]");
   const url = (value) => redactKnownValues({ url: value }, typing).url;

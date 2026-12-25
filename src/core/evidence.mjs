@@ -202,15 +202,18 @@ export function containsKnownValueInAnyCase(value, sensitiveValues) {
 }
 
 // True for "hun" or "hunt" standing on its own, but not inside another word such
-// as "hungry" or "shun".
+// as "hungry" or "shun". Every length counts, because a value with a space in it
+// can stop halfway: "correct" in "correct is weak".
 function holdsBeginning(text, value) {
   if (value.length <= SHORT) return false;
   const inWord = (character = "") => /[\p{L}\p{N}]/u.test(character);
   const start = value.slice(0, SHORT);
   for (let at = text.indexOf(start); at !== -1; at = text.indexOf(start, at + 1)) {
-    let length = SHORT;
-    while (length < value.length && text[at + length] === value[length]) length += 1;
-    if (!inWord(text[at - 1]) && !inWord(text[at + length])) return true;
+    if (inWord(text[at - 1])) continue;
+    for (let length = SHORT; length <= value.length; length += 1) {
+      if (!inWord(text[at + length])) return true;
+      if (text[at + length] !== value[length]) break;
+    }
   }
   return false;
 }

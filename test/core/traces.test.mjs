@@ -160,6 +160,18 @@ test("run_action traces redact invalid value-bearing subtrees before validation"
   assert.doesNotMatch(JSON.stringify(events), /INVALID-TYPED-VALUE-LEAK/);
 });
 
+test("typing one letter, or clearing a field, leaves the rest of the trace readable", async () => {
+  const events = [];
+  const context = {
+    trace_id: "trc_short",
+    artifact_store: { async appendTraceEvent(_traceId, event) { events.push(event); } },
+  };
+  for (const command of [["fill", "#email", "i"], ["fill", "#email", ""]]) {
+    await recordTraceEvent(context, { type: TRACE_EVENT.COMMAND_START, operation: "run_command", input: { command } });
+  }
+  assert.deepEqual(events.map((event) => event.input.command.slice(0, 2)), [["fill", "#email"], ["fill", "#email"]]);
+});
+
 test("a trace doesn't write down a typed value that a later step or check names", async () => {
   const events = [];
   const typed = 'Zq"9 kiln';

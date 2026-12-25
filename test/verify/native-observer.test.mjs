@@ -60,6 +60,16 @@ test("the observer hides the beginnings a page logs while a value is typed", asy
     ["[redacted-command-value]", "[redacted-command-value]", "hungry"]);
   observer.dispose();
 
+  // The browser can find out afterwards that a value was private.
+  const late = { sensitiveValues: [], typingValues: [] };
+  const second = fixture(late);
+  second.page.emit("console", { type: () => "warning", text: () => "saw hunter2 so far" });
+  late.sensitiveValues.push(typed);
+  late.typingValues.push({ typing: typed });
+  assert.deepEqual((await second.observer.snapshot()).console.issues.map(({ text }) => text),
+    ["[redacted-command-value]"]);
+  second.observer.dispose();
+
   const ordinary = parseSuite({ target, steps: [{ type: ["#search", typed], secret: false }] });
   assert.deepEqual(typingValues(ordinary), []);
   assert.deepEqual(submittedValues(ordinary), []);

@@ -12,7 +12,7 @@ import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
 import { evaluateChecks, needsMap, needsBefore, readState, scrubFacts } from "./checks.mjs";
 import { captureFailure, captureImage, captureObservation } from "./diagnostics.mjs";
-import { createVerificationObservation, observationCoverage, submittedValues } from "./observation.mjs";
+import { createVerificationObservation, observationCoverage, submittedValues, typingValues } from "./observation.mjs";
 import { PAGE_ASSERTION_KINDS } from "./page-assertions.mjs";
 import { outcomeCount } from "./suite.mjs";
 
@@ -23,9 +23,10 @@ export function defaultClient(options = {}) {
 export async function runPlan(plan, options = {}) {
   const client = options.client ?? defaultClient(options);
   const sensitiveValues = submittedValues(plan);
-  const observation = createVerificationObservation(plan, sensitiveValues);
+  const typing = typingValues(plan);
+  const observation = createVerificationObservation(plan, sensitiveValues, typing);
   const context = { ...options.context, [PAGE_INSTRUMENTATION]: observation };
-  const run = { client, context, observation, sensitiveValues,
+  const run = { client, context, observation, sensitiveValues, typing,
     baselineRoot: options.baselineRoot, projectChecks: options.projectChecks, target: plan.target,
     sessionId: null, typedInSession: null, durations: [], before: null, after: null, report: null };
   const steps = [];
@@ -107,6 +108,7 @@ export async function runPlan(plan, options = {}) {
     ...step, receipt: safe(step.receipt), assertions: safe(step.assertions),
     ...(step.command && { command: [step.command[0], ...safe(step.command.slice(1))] }),
     ...(step.action?.target && { action: { ...step.action, target: safe(step.action.target) } }),
+    ...(step.action?.url && { action: { ...step.action, url: safe(step.action.url) } }),
     ...(step.observation_receipt && { observation_receipt: safe(step.observation_receipt) }),
     ...(step.preparation_receipt && { preparation_receipt: safe(step.preparation_receipt) }),
     ...(step.driver_error && { driver_error: safe(step.driver_error) }),
@@ -128,10 +130,13 @@ function provedAction(receipt) {
 }
 
 // The browser can find that a value marked as ordinary went into a password
-// field. From then on the report, the observer and the screenshots hide it too.
-function rememberPrivateValues({ sensitiveValues, typedInSession }) {
+// field. From then on the report, the observer and the screenshots hide it too,
+// along with the beginnings the page logged while it was typed.
+function rememberPrivateValues({ sensitiveValues, typing, typedInSession }) {
   for (const value of typedInSession?.() ?? []) {
-    if (!sensitiveValues.includes(value)) sensitiveValues.push(value);
+    if (sensitiveValues.includes(value)) continue;
+    sensitiveValues.push(value);
+    typing.push({ typing: value });
   }
 }
 
@@ -159,12 +164,15 @@ async function runStep(step, run) {
       phase = "dispatch";
       outcome = "uncertain";
       started = performance.now();
-      result.receipt = step.kind === "action"
-        ? await client.run_action({ session_id: sessionId, action: step.action, postcondition: step.postcondition,
-            ...(step.timeout_ms && { timeout_ms: step.timeout_ms }) }, context)
-        : await client.run_command({ session_id: sessionId, command: step.command,
-            ...(step.secret === false && { secret: false }) }, context);
-      rememberPrivateValues(run);
+      try {
+        result.receipt = step.kind === "action"
+          ? await client.run_action({ session_id: sessionId, action: step.action, postcondition: step.postcondition,
+              ...(step.timeout_ms && { timeout_ms: step.timeout_ms }) }, context)
+          : await client.run_command({ session_id: sessionId, command: step.command,
+              ...(step.secret === false && { secret: false }) }, context);
+      } finally {
+        rememberPrivateValues(run);
+      }
       result.duration_ms = Math.ceil(performance.now() - started);
       outcome = step.kind === "action" ? result.receipt.action?.execution?.state ?? "uncertain"
         : result.receipt.ok ? "completed" : "uncertain";

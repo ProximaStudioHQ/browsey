@@ -19,7 +19,7 @@ export function typingValues(plan) {
 
 // One source owns the whole run. A mark delimits a step, while snapshot(0)
 // includes startup, between-step events, and the last assertion's observation.
-export function createVerificationObservation(plan, sensitiveValues) {
+export function createVerificationObservation(plan, sensitiveValues, typing = typingValues(plan)) {
   const requestChecks = [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)].filter(check => check.kind === "request");
   const fieldChecks = requestChecks.filter(check => check.field);
   let source;
@@ -52,7 +52,7 @@ export function createVerificationObservation(plan, sensitiveValues) {
       }
       page = pages[0];
       source = observePage(page, { fieldChecks, requestChecks, sensitiveValues,
-        typingValues: typingValues(plan), target: plan.target });
+        typingValues: typing, target: plan.target });
       if (plan.viewport) await page.setViewportSize(plan.viewport);
       if (plan.emulation) await applyEmulation(page, plan.viewport, plan.emulation);
     },

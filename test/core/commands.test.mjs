@@ -460,6 +460,15 @@ test("a value the page wraps over two lines hides the whole text", async () => {
   );
 });
 
+test("typing a word that is part of the mask hides its own line and no other", async () => {
+  const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
+  const receipt = { page_map: { text: "Order form\nColor: red\nTotal: 5" } };
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["red"]).page_map.text,
+    "Order form\n[redacted-command-value]\nTotal: 5",
+  );
+});
+
 test("labels from the page are scrubbed wherever they turn up, Browsey's own are kept", async () => {
   const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
   const safe = scrubPublicReceiptKnownValues({

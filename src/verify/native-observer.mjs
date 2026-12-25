@@ -142,9 +142,11 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
       // detached listener makes absence unprovable and fails this window.
       while ((pending() || unidentified.size) && !fault && performance.now() < deadline) await delay(10);
       if (unidentified.size) fault = "unidentified_page";
+      // Clean again. A value can turn out to be private after the page logged it.
       const requestEntries = network.filter(record => record.last > since).map(record =>
-        ({ ...record.entry, started_in_window: record.start > since }));
-      const issues = console.filter(record => record.last > since).map(({ entry }) => ({ ...entry }));
+        ({ ...record.entry, url: clean(record.entry.url), started_in_window: record.start > since }));
+      const issues = console.filter(record => record.last > since).map(({ entry }) =>
+        ({ ...entry, text: clean(entry.text) }));
       const missing = fault || networkFault || (!mainDocumentObserved && "initial_navigation_unobserved")
         || (networkDropped && "event_limit") || (pending() && "pending_requests");
       return {

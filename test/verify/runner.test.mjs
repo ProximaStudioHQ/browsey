@@ -1177,3 +1177,32 @@ test("the report hides a value marked as ordinary when the browser found it priv
   assert.equal(result.steps.length, 2);
   assert.doesNotMatch(JSON.stringify(result), /hunter2/);
 });
+
+test("the report hides a typed value in the address of a later navigate action", async () => {
+  const result = await runPlan(parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [
+      { command: ["fill", "#password", "hunter2"] },
+      { action: { type: "navigate", url: "http://localhost:3000/u/hunter2" } },
+    ],
+    expect: ["no_console_errors"],
+  }), { client: createFakeClient() });
+  assert.equal(result.steps[1].action.type, "navigate");
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+});
+
+test("the report hides a private value when the step that typed it throws", async () => {
+  const client = createFakeClient();
+  client[SESSION_TYPED_VALUES] = () => () => ["hunter2"];
+  client.run_command = async () => { throw new Error("lost the page after typing hunter2"); };
+  const result = await runPlan(parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [{ command: ["fill", "#password", "hunter2"], secret: false }],
+    expect: ["no_console_errors"],
+  }), { client });
+  assert.equal(result.ok, false);
+  assert.match(JSON.stringify(result), /redacted-command-value/);
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+});
