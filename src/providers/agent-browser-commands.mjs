@@ -661,6 +661,9 @@ function extractSnapshotEntries(snapshot) {
   return entries;
 }
 
+// Their label is the text inside them. The label of a region or a list isn't.
+const NAMED_BY_OWN_TEXT = new Set(["button", "heading", "link", "menuitem", "tab"]);
+
 // Full snapshots expose form values as descendant StaticText nodes. Parse the
 // indentation tree so content under value-bearing controls is excluded while
 // ordinary page copy remains observable. Accessible control labels still
@@ -671,11 +674,12 @@ function extractSnapshotContent(snapshot, {
   const content = [];
   const seenText = new Set();
   const labeled = [];
+  const keyOf = (text) => text.replace(/\s+/g, " ").trim();
   let excludedSubtreeIndent = null;
 
   const addContent = (role, text, ref, expanded) => {
     if (!hasText(text)) return;
-    const key = text.replace(/\s+/g, " ").trim();
+    const key = keyOf(text);
     if (deduplicate && seenText.has(key)) return;
     if (deduplicate) seenText.add(key);
     content.push({
@@ -701,9 +705,10 @@ function extractSnapshotContent(snapshot, {
     // Chromium repeats the words of a link, button or heading in a StaticText
     // below it. That is the same label again, not a second one.
     while (labeled.length && labeled.at(-1).indent >= indent) labeled.pop();
-    if (skipOwnLabelText && role.toLowerCase() === "statictext"
-      && text !== null && labeled.at(-1)?.text === text) continue;
-    if (hasText(text)) labeled.push({ indent, text });
+    if (skipOwnLabelText && hasText(text)) {
+      if (role.toLowerCase() === "statictext" && labeled.at(-1)?.key === keyOf(text)) continue;
+      if (NAMED_BY_OWN_TEXT.has(role.toLowerCase())) labeled.push({ indent, key: keyOf(text) });
+    }
     const ref = line.match(/\bref=([^,\]\s]+)/)?.[1] ?? null;
     if (VALUE_BEARING_ROLES.has(role.toLowerCase())) {
       // The quoted accessible name is a label, not the value after `:`.

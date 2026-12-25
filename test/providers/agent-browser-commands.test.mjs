@@ -728,7 +728,7 @@ test("action-mode content preserves attested hidden and unknown visibility witho
         '  - heading "Commits" [level=3, ref=h1]',
         '    - StaticText "Commits"',
         '  - link "Compare" [ref=l1]',
-        '    - StaticText "Compare"',
+        '    - StaticText " Compare "',
         '  - StaticText "Compare"',
         '  - list',
         '    - listitem',
@@ -737,6 +737,7 @@ test("action-mode content preserves attested hidden and unknown visibility witho
         '    - listitem',
         '      - StaticText "crypto"',
         '      - StaticText ": second commit"',
+        '      - StaticText "Release 22.14.0"',
       ].join("\n"),
       refs: {},
     },
@@ -759,6 +760,11 @@ test("action-mode content preserves attested hidden and unknown visibility witho
     scopedMap.page_map.content.filter((item) => ["Commits", "Compare"].includes(item.text)).map((item) => item.role),
     ["heading", "link", "statictext"],
     "a heading or link doesn't repeat its own words, and a separate text with the same words stays",
+  );
+  assert.equal(
+    scopedMap.page_map.content.filter((item) => item.text === "Release 22.14.0").length,
+    2,
+    "text that matches the name of the region around it stays",
   );
 });
 
