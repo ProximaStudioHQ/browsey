@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { resolveBrowseyProjectPath } from "../core/project.mjs";
@@ -27,6 +27,7 @@ import { createProviderClient } from "./provider-client.mjs";
 import { briefResult } from "../verify/brief.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage:
   browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--expected-sha256 <hex>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
@@ -515,15 +516,6 @@ function errorMessage(error) {
 
 // --- thin entry point ------------------------------------------------------
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   // Forward the first interrupt to the provider. Its command transport can
   // stop in-flight work, while the normal session cleanup gets its own budget.
@@ -539,6 +531,6 @@ async function main() {
   process.exitCode = interrupted ?? code;
 }
 
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   main();
 }

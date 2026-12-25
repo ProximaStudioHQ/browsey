@@ -1,6 +1,5 @@
 import http from "node:http";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { redactEvidenceString } from "../core/evidence.mjs";
 import {
@@ -10,6 +9,7 @@ import {
   writeSessionRoute,
 } from "./runtime-transport.mjs";
 import { browseyVersion } from "./version.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const SELF_TEST_CLEANUP_TIMEOUT_MS = 15_000;
@@ -254,6 +254,6 @@ function createFixture() {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runSelfTestCli(process.argv.slice(2));
 }

@@ -18,12 +18,12 @@
 // The default builds a local-adapter-backed BrowseyClient.
 
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { stopSessionWithRetry } from "../verify/runner.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage:
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
@@ -518,20 +518,12 @@ function errorMessage(error) {
 
 // --- thin entry point ------------------------------------------------------
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   const code = await runInspectCli(process.argv.slice(2), {});
-  process.exit(code);
+  // Let a piped stdout drain. process.exit cuts large --json output short.
+  process.exitCode = code;
 }
 
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   main();
 }

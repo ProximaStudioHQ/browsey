@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -148,4 +148,49 @@ test("linked worktree node_modules runs the actual CLI entry point", async t => 
   await symlink("../deps", path.join(root, "worktree/node_modules"));
   const { stdout } = await execFileAsync(path.join(root, "worktree/node_modules/.bin/browsey"), ["verify", "--help"]);
   assert.match(stdout, /--require-outcome/);
+});
+
+test("CLI entries set process.exitCode instead of calling process.exit", async () => {
+  // process.exit() tears the process down before a piped stdout has drained,
+  // truncating large `verify --json` / `inspect --json` output at the 64 KiB
+  // pipe buffer. Entries must set process.exitCode and let the loop end.
+  const cliDirectory = path.join(ROOT, "src", "cli");
+  const entries = (await readdir(cliDirectory)).filter((name) => name.endsWith(".mjs"));
+  assert.ok(entries.includes("verify.mjs") && entries.includes("inspect.mjs") && entries.includes("serve.mjs"));
+  for (const name of entries) {
+    const source = await readFile(path.join(cliDirectory, name), "utf8");
+    const offenders = source
+      .split("\n")
+      .filter((line) => /\bprocess\.exit\(/.test(line) && !line.trim().startsWith("//"));
+    assert.deepEqual(offenders, [], `${name} calls process.exit()`);
+  }
+});
+
+test("package bin and CLI entries run when reached through a symlinked directory", async () => {
+  // Node realpaths the ESM main module but argv[1] keeps the typed path, so a
+  // `fileURLToPath(import.meta.url) === argv[1]` guard makes every entry a
+  // silent exit-0 no-op behind a symlinked node_modules or checkout.
+  const root = await mkdtemp(path.join(tmpdir(), "browsey-symlinked-dir-"));
+  try {
+    const linkedRoot = path.join(root, "node_modules", "browsey");
+    await mkdir(path.dirname(linkedRoot), { recursive: true });
+    await symlink(ROOT, linkedRoot);
+
+    const direct = await execFileAsync(path.join(ROOT, "bin", "browsey"), ["--version"], { cwd: root });
+    assert.match(direct.stdout, /^browsey \d+\.\d+\.\d+/);
+
+    const linked = await execFileAsync(path.join(linkedRoot, "bin", "browsey"), ["--version"], { cwd: root });
+    assert.equal(linked.stdout, direct.stdout);
+    const version = await execFileAsync(process.execPath, [path.join(linkedRoot, "src", "cli", "version.mjs")], { cwd: root });
+    assert.equal(version.stdout, direct.stdout);
+
+    const entry = await execFileAsync(
+      process.execPath,
+      [path.join(linkedRoot, "src", "cli", "init.mjs"), "--help"],
+      { cwd: root },
+    );
+    assert.match(entry.stdout, /Usage:/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
