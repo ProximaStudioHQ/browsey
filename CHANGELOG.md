@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reading one part of a page no longer lists the words of a link, button or heading twice.
 - Added project setup with a real browser check, a profile-save evaluation and a standalone trial.
 - Added a GitHub Actions check for consumer projects and isolated simultaneous screenshot captures.
 
