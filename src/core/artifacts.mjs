@@ -148,7 +148,7 @@ export function browseyRoot(context = {}) {
   return (
     context.artifact_root ??
     context.trace?.artifact_root ??
-    process.env.BROWSEY_ARTIFACT_ROOT ??
+    (process.env.BROWSEY_ARTIFACT_ROOT?.trim() || undefined) ??
     configuredBrowseyHome() ??
     path.join(homedir(), DEFAULT_BROWSEY_HOME)
   );

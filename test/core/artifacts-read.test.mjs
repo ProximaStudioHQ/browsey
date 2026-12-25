@@ -88,9 +88,16 @@ test("browseyRoot prefers artifact_root, then BROWSEY_ARTIFACT_ROOT, then BROWSE
     process.env.BROWSEY_ARTIFACT_ROOT = "/srv/artifacts";
     assert.equal(browseyRoot(), "/srv/artifacts");
 
-    process.env.BROWSEY_HOME = "   ";
-    delete process.env.BROWSEY_ARTIFACT_ROOT;
-    assert.equal(browseyRoot(), path.join(homedir(), ".browsey"));
+    for (const blank of ["", "   "]) {
+      process.env.BROWSEY_ARTIFACT_ROOT = blank;
+      process.env.BROWSEY_HOME = "/srv/browsey-home";
+      assert.equal(browseyRoot(), "/srv/browsey-home");
+      process.env.BROWSEY_HOME = blank;
+      assert.equal(browseyRoot(), path.join(homedir(), ".browsey"));
+    }
+
+    process.env.BROWSEY_HOME = "relative/home";
+    assert.throws(() => browseyRoot(), /absolute path/);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
