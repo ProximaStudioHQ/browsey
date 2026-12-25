@@ -904,3 +904,14 @@ test("screenshot exports only locally indexed images, and never overwrites user 
   ref.trace_id = "trc_missing";
   assert.equal(await runRuntimeCli(["screenshot", "bsn_test", "--out", output + "2"], h().deps), 1);
 });
+
+test("command --not-secret says that the typed value may be shown", async () => {
+  const h = harness();
+  const code = await runRuntimeCli(
+    ["command", "bsn_test", "--not-secret", "--json", "--", "fill", "#search", "kiln"],
+    h.deps,
+  );
+
+  assert.equal(code, 0);
+  assert.deepEqual(h.requests[0].body, { command: ["fill", "#search", "kiln"], secret: false });
+});

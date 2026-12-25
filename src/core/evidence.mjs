@@ -11,6 +11,17 @@ const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
   "value",
 ]);
 
+// Shorter than this, a value is in nearly every text by accident.
+const SHORT = 3;
+const MAX_LAYERS = 6;
+const MAX_READINGS = 40;
+const BACKSLASH_CHARACTERS = Object.freeze({
+  b: "\b", f: "\f", n: "\n", r: "\r", t: "\t",
+});
+const HTML_ENTITIES = Object.freeze({
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0",
+});
+
 export async function writeEvidenceArtifact(context = {}, input = {}) {
   const artifact = createEvidenceArtifact(input, context);
   const ref = await persistEvidenceArtifact(context, artifact);
@@ -87,16 +98,18 @@ export function redactEvidenceData(value, key = "") {
 // echo one of them into console/network evidence under an innocuous key such
 // as `text`, so shape-based redaction alone is insufficient. Redact the entire
 // string leaf when it contains a known submitted value; this avoids retaining
-// revealing prefixes/suffixes such as "field changed to <value>".
+// revealing prefixes/suffixes such as "field changed to <value>". An entry
+// `{ typing: value }` stands for the value while it is being typed: "hun", "hunt"
+// and so on.
 export function redactKnownValues(value, sensitiveValues = [], key = "") {
-  const values = sensitiveValues.filter(
-    (candidate) => typeof candidate === "string" && candidate !== "",
-  );
+  const values = sensitiveValues.filter((candidate) => (
+    typeof candidate === "string" ? candidate !== "" : typeof candidate?.typing === "string"
+  ));
   if (values.length === 0) return value;
 
   if (typeof value === "string") {
     if (isUrlKey(key)) return redactKnownValuesFromUrl(value, values);
-    return decodedStringContainsKnownValue(value, values)
+    return containsKnownValue(value, values)
       ? "[redacted-command-value]"
       : value;
   }
@@ -119,17 +132,15 @@ function redactKnownValuesFromUrl(value, sensitiveValues) {
   try {
     url = new URL(value);
   } catch {
-    return decodedStringContainsKnownValue(value, sensitiveValues)
+    return containsKnownValue(value, sensitiveValues)
       ? "[redacted-command-value]"
       : value;
   }
 
-  const containsKnownValue = (candidate) => sensitiveValues.some(
-    (sensitive) => decodedStringContainsKnownValue(candidate, [sensitive]),
-  );
+  const holdsValue = (candidate) => containsKnownValue(candidate, sensitiveValues);
   const hostnameLabels = url.hostname.split(".");
   const hostnameContainsKnownValue = sensitiveValues.some((sensitive) => (
-    hostnameLabels.some((label) => (
+    typeof sensitive === "string" && hostnameLabels.some((label) => (
       label.toLowerCase() === sensitive.toLowerCase() ||
       (sensitive.length >= 3 && label.toLowerCase().includes(sensitive.toLowerCase()))
     ))
@@ -137,34 +148,121 @@ function redactKnownValuesFromUrl(value, sensitiveValues) {
   if (hostnameContainsKnownValue) {
     return `${url.protocol}//[redacted-command-value]`;
   }
-  if (containsKnownValue(url.username)) url.username = "[redacted-command-value]";
-  if (containsKnownValue(url.password)) url.password = "[redacted-command-value]";
-  if (containsKnownValue(decodePercentBytes(url.pathname))) {
+  if (url.password !== "" && holdsValue(`${url.username}:${url.password}`)) {
+    url.username = "[redacted-command-value]";
+    url.password = "";
+  }
+  if (holdsValue(url.username)) url.username = "[redacted-command-value]";
+  if (holdsValue(url.password)) url.password = "[redacted-command-value]";
+  if (holdsValue(decodePercentBytes(url.pathname))) {
     url.pathname = "/[redacted-command-value]";
   }
   for (const [name, parameter] of [...url.searchParams.entries()]) {
-    if (containsKnownValue(parameter)) {
+    if (holdsValue(parameter)) {
       url.searchParams.set(name, "[redacted-command-value]");
     }
   }
-  if (containsKnownValue(decodePercentBytes(url.hash))) {
+  if (holdsValue(decodePercentBytes(url.hash))) {
     url.hash = "#[redacted-command-value]";
+  }
+
+  // Not every address has the parts above: the value can be a parameter's name,
+  // run across an unescaped "&" or "#", or sit in a data: or mailto: address.
+  const afterHost = url.href
+    .slice(url.href.indexOf(url.host) + url.host.length)
+    .replace(/(?:\[|%5B)redacted-command-value(?:\]|%5D)/gi, "");
+  const remaining = sensitiveValues.filter((sensitive) => (
+    typeof sensitive !== "string" || sensitive.length >= SHORT
+  ));
+  if (containsKnownValue(afterHost, remaining)) {
+    return url.host
+      ? `${url.protocol}//${url.host}/[redacted-command-value]`
+      : `${url.protocol}[redacted-command-value]`;
   }
   return url.href;
 }
 
-function decodedStringContainsKnownValue(value, sensitiveValues) {
-  const candidates = [String(value)];
-  let decoded = candidates[0];
-  for (let count = 0; count < 3; count += 1) {
-    const next = decodePercentBytes(decoded.replaceAll("+", " "));
-    if (next === decoded) break;
-    candidates.push(next);
-    decoded = next;
+export function containsKnownValue(value, sensitiveValues, normalize = (text) => text) {
+  if (sensitiveValues.length === 0) return false;
+  const readings = [...readingsOf(String(value))].map(normalize);
+  const collapsed = readings.map(collapseSpaces);
+  return sensitiveValues.some((sensitive) => {
+    const typing = typeof sensitive !== "string";
+    const holds = typing ? holdsBeginning : (text, part) => text.includes(part);
+    const exact = normalize(typing ? sensitive.typing : sensitive);
+    const shown = collapseSpaces(exact);
+    return readings.some((reading) => holds(reading, exact)) ||
+      (shown.length >= SHORT && collapsed.some((reading) => holds(reading, shown)));
+  });
+}
+
+// For an address or a trace, where upper and lower case can change on the way.
+export function containsKnownValueInAnyCase(value, sensitiveValues) {
+  return containsKnownValue(value, sensitiveValues, (text) => text.toLowerCase());
+}
+
+// True for "hun" or "hunt" standing on its own, but not inside another word such
+// as "hungry" or "shun".
+function holdsBeginning(text, value) {
+  if (value.length <= SHORT) return false;
+  const inWord = (character = "") => /[\p{L}\p{N}]/u.test(character);
+  const start = value.slice(0, SHORT);
+  for (let at = text.indexOf(start); at !== -1; at = text.indexOf(start, at + 1)) {
+    let length = SHORT;
+    while (length < value.length && text[at + length] === value[length]) length += 1;
+    if (!inWord(text[at - 1]) && !inWord(text[at + length])) return true;
   }
-  return sensitiveValues.some((sensitive) => candidates.some(
-    (candidate) => candidate.includes(sensitive),
-  ));
+  return false;
+}
+
+// A page or a log rarely repeats a value letter for letter: addresses, JSON and
+// HTML each write some characters in their own way, sometimes one inside the
+// other. Undo all three until nothing changes. The plain ways come first, so the
+// limit can only cut off odd mixtures.
+function readingsOf(value) {
+  const readings = new Set([value]);
+  for (const start of [value, value.replaceAll("+", " ")]) {
+    let reading = start;
+    for (let layer = 0; layer < MAX_LAYERS; layer += 1) {
+      const next = decodeHtmlEntities(decodeBackslashes(decodePercentBytes(reading)));
+      if (next === reading) break;
+      readings.add(next);
+      reading = next;
+    }
+  }
+  for (const reading of readings) {
+    if (readings.size >= MAX_READINGS) break;
+    readings.add(decodePercentBytes(reading.replaceAll("+", " ")));
+    readings.add(decodePercentBytes(reading));
+    readings.add(decodeBackslashes(reading));
+    readings.add(decodeHtmlEntities(reading));
+  }
+  return readings;
+}
+
+function collapseSpaces(value) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function decodeBackslashes(value) {
+  return value.replace(
+    /\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|([^]))/gi,
+    (_, unicode, hex, character) => {
+      if (unicode ?? hex) return String.fromCharCode(Number.parseInt(unicode ?? hex, 16));
+      return BACKSLASH_CHARACTERS[character] ?? character;
+    },
+  );
+}
+
+function decodeHtmlEntities(value) {
+  return value.replace(
+    /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi,
+    (entity, decimal, hex, name) => {
+      if (name) return HTML_ENTITIES[name.toLowerCase()];
+      const code = decimal ? Number(decimal) : Number.parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    },
+  );
 }
 
 function decodePercentBytes(value) {

@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  containsKnownValueInAnyCase,
   redactEvidenceData,
   redactEvidenceString,
   redactKnownValues,
@@ -238,6 +239,46 @@ test("redactKnownValues follows encoded echoes through free text and URL compone
   assert.equal(hostname.current_url, "https://[redacted-command-value]");
 });
 
+test("redactKnownValues recognizes a value however JSON, HTML or an address writes it", () => {
+  const value = 'Zq"9\\x & <b>v';
+  const inJson = JSON.stringify(value);
+  const inHtml = "Zq&quot;9\\x &amp; &#60;b&#x3e;v";
+  for (const text of [
+    value,
+    inJson,
+    JSON.stringify({ nested: inJson }),
+    inHtml,
+    JSON.stringify(inHtml),
+    encodeURIComponent(value),
+    `?q=${encodeURIComponent(inJson)}`,
+    inJson.replaceAll("<", "\\u003c").replaceAll("&", "\\x26"),
+  ]) {
+    assert.equal(redactKnownValues(`typed ${text}!`, [value]), "[redacted-command-value]", text);
+  }
+  assert.equal(redactKnownValues("a page\n shows  it", ["shows it "]), "[redacted-command-value]");
+  for (const text of ["Zq 9x", 'a \\ and a "quote" &amp; more', "100% &unknown; \\u00"]) {
+    assert.equal(redactKnownValues(text, [value]), text);
+  }
+});
+
+test("redactKnownValues leaves no value behind in any part of an address", () => {
+  const hidden = (url, value) => redactKnownValues({ url }, [value]).url;
+  for (const url of [
+    "https://a.test/x?Quillon-7731",
+    "https://a.test/x?q=1&Quillon-7731=2",
+    "mailto:Quillon-7731",
+    "data:text/plain,Quillon-7731",
+  ]) {
+    assert.doesNotMatch(hidden(url, "Quillon-7731"), /Quillon/, url);
+  }
+  assert.equal(
+    hidden("https://a.test:81/x?q=one&two#three", "one&two#three"),
+    "https://a.test:81/[redacted-command-value]",
+  );
+  assert.equal(hidden("https://a.test/x?q=1", "red"), "https://a.test/x?q=1");
+  assert.match(hidden("https://a.test/x?q=red&p=2", "red"), /x\?q=%5Bredacted.*&p=2$/);
+});
+
 test("writes evidence through an injected managed artifact store", async () => {
   const writes = [];
   const artifactStore = {
@@ -279,4 +320,38 @@ test("writes evidence through an injected managed artifact store", async () => {
     url: "https://dexter.test/evidence/evd_fixed1",
   });
   assert.equal(Object.hasOwn(result, "data"), false);
+});
+
+test("redactKnownValues reads a value through every layer around it", () => {
+  const value = "a+b&c";
+  const layered = 'x+y %252520 \\\\\\\\" &amp;amp;amp; ' +
+    encodeURIComponent(encodeURIComponent(value)).replaceAll("%", "&#37;");
+  assert.equal(redactKnownValues(layered, [value]), "[redacted-command-value]");
+  assert.equal(redactKnownValues(layered.slice(0, 30), [value]), layered.slice(0, 30));
+  assert.doesNotMatch(
+    redactKnownValues({ url: "https://kiln:glaze@a.test/x" }, ["kiln:glaze"]).url,
+    /kiln|glaze/,
+  );
+  assert.equal(redactKnownValues({ url: "https://a.test/x" }, [":"]).url, "https://a.test/x");
+  assert.equal(containsKnownValueInAnyCase("https://a.test/%4d%79SECRET", ["MySecret"]), true);
+});
+
+test("redactKnownValues doesn't hide text over one or two letters of a padded value", () => {
+  assert.equal(redactKnownValues("a page about tea", ["  a  "]), "a page about tea");
+  assert.equal(redactKnownValues("[  a  ]", ["  a  "]), "[redacted-command-value]");
+});
+
+test("redactKnownValues recognizes a value while it is being typed", () => {
+  const typing = [{ typing: "comments (3)" }];
+  for (const text of ["com", "now: comm", '{"text":"comments"}', "?q=comments%20(", "comments (3)"]) {
+    assert.equal(redactKnownValues(text, typing), "[redacted-command-value]", text);
+  }
+  for (const text of ["co", "component mounted", "Request complete", "telecom ready"]) {
+    assert.equal(redactKnownValues(text, typing), text);
+  }
+  assert.equal(redactKnownValues("now Qu", [{ typing: "  Qu  illon" }]), "now Qu");
+  assert.equal(redactKnownValues("now Qu i", [{ typing: "  Qu  illon" }]), "[redacted-command-value]");
+  const url = (value) => redactKnownValues({ url: value }, typing).url;
+  assert.equal(url("https://api.example.com/component.js"), "https://api.example.com/component.js");
+  assert.doesNotMatch(url("https://api.example.com/search?q=comme"), /comme/);
 });

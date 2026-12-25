@@ -44,7 +44,7 @@ Usage:
   browsey session stop <session-id> [--capture <capture-id>] [--json]
   browsey page <session-id> [--input <json|->] [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
-  browsey command <session-id> [--capture <capture-id>] [--json] -- <browser argv...>
+  browsey command <session-id> [--not-secret] [--capture <capture-id>] [--json] -- <browser argv...>
   browsey screenshot <session-id> [--detail <low|standard|high>] [--target <selector>]
     [--region <x,y,width,height> | --full-page] [--format <png|jpeg>]
     [--quality <1-100>] [--annotate] [--capture <capture-id>] [--json]

@@ -244,21 +244,36 @@ export function summarizePublicCommandOutput(command, output) {
 // public URLs, key names, and wait predicates are intentionally excluded: they
 // have their own URL/trace shaping and are not submitted field values.
 export function publicCommandSensitiveValues(command) {
-  if (!isArgv(command)) return [];
-  const verb = command[0].toLowerCase();
+  return typedBy(command).values;
+}
 
-  if (["type", "fill", "select"].includes(verb)) {
-    return command.slice(2);
+// `type` presses one key at a time, so a page can log "Pas", "Pass", "Passw" and
+// so on while it runs. In that command's own logs those count too.
+export function publicCommandLogValues(command) {
+  const { verb, values } = typedBy(command);
+  return verb === "type"
+    ? [...values, ...values.map((value) => ({ typing: value }))]
+    : values;
+}
+
+function typedBy(command) {
+  if (!isArgv(command)) return { verb: null, values: [] };
+  const [first, second] = command.map((token) => token.toLowerCase());
+
+  if (["type", "fill", "select"].includes(first)) {
+    return { verb: first, values: command.slice(2) };
   }
-  if (verb === "keyboard" && ["type", "inserttext"].includes(command[1]?.toLowerCase())) {
-    return command.slice(2);
+  if (first === "keyboard" && ["type", "inserttext"].includes(second)) {
+    return { verb: second, values: command.slice(2) };
   }
-  if (verb === "find") {
-    const actionIndex = command[1]?.toLowerCase() === "nth" ? 4 : 3;
+  if (first === "find") {
+    const actionIndex = second === "nth" ? 4 : 3;
     const action = command[actionIndex]?.toLowerCase();
-    return ["fill", "type"].includes(action) ? command.slice(actionIndex + 1) : [];
+    if (["fill", "type"].includes(action)) {
+      return { verb: action, values: command.slice(actionIndex + 1) };
+    }
   }
-  return [];
+  return { verb: null, values: [] };
 }
 
 // The provider boundary removes raw provider handles and performs generic
@@ -278,7 +293,11 @@ export function scrubPublicReceiptKnownValues(receipt, sensitiveValues = [], { t
   // Keep whole matching lines masked, including encoded copies. For a
   // multiline submission we cannot safely split the observation at all.
   if (!sensitiveValues.some(value => /[\r\n]/.test(value))) {
-    const redactLines = text => text.split("\n").map(line => redactKnownValues(line, sensitiveValues)).join("\n");
+    const redactLines = (text) => {
+      const lines = text.split("\n").map(line => redactKnownValues(line, sensitiveValues)).join("\n");
+      // A page can wrap a value with a space in it over two lines.
+      return redactKnownValues(lines, sensitiveValues) === lines ? lines : "[redacted-command-value]";
+    };
     if (safe.page_map?.text === "[redacted-command-value]" && typeof receipt.page_map.text === "string") {
       safe.page_map.text = redactLines(receipt.page_map.text);
     }
@@ -294,6 +313,7 @@ const RECEIPT_IDENTITY_KEYS = new Set([
   "content_type",
   "evidence_id",
   "kind",
+  "label",
   "operation",
   "provider",
   "session_id",
@@ -301,22 +321,39 @@ const RECEIPT_IDENTITY_KEYS = new Set([
   "trace_id",
 ]);
 
-function scrubReceiptGraph(value, sensitiveValues, key = "", depth = 0) {
+// These parts of a receipt repeat what the page says, so a `label` in there is
+// the name of a button or field and not one of Browsey's own. One or two
+// characters don't count there: after typing "2" for two guests, a caller still
+// has to tell the buttons apart.
+const PAGE_WRITTEN_KEYS = new Set(["console", "details", "network", "page_map", "result"]);
+
+// Only the label of a receipt, or of its error, belongs to Browsey. Any other
+// label is page text, wherever it turns up.
+function isPageWritten(parentKey, key, depth) {
+  return PAGE_WRITTEN_KEYS.has(key) || (key === "label" && depth > 0 && parentKey !== "error");
+}
+
+function scrubReceiptGraph(value, sensitiveValues, key = "", pageWritten = false, depth = 0) {
   if (typeof value === "string") {
-    // A page-map label is arbitrary page text. Only a receipt's own label
-    // belongs to the protocol and can be exempt from value scrubbing.
-    return RECEIPT_IDENTITY_KEYS.has(key) || (depth === 1 && key === "label")
-      ? value
-      : redactKnownValues(value, sensitiveValues, key);
+    if (!RECEIPT_IDENTITY_KEYS.has(key)) return redactKnownValues(value, sensitiveValues, key);
+    return pageWritten
+      ? redactKnownValues(value, sensitiveValues.filter((typed) => typed.length >= 3), key)
+      : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubReceiptGraph(item, sensitiveValues, key, depth + 1));
+    return value.map((item) => scrubReceiptGraph(item, sensitiveValues, key, pageWritten, depth + 1));
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
       Object.entries(value).map(([childKey, childValue]) => [
         childKey,
-        scrubReceiptGraph(childValue, sensitiveValues, childKey, depth + 1),
+        scrubReceiptGraph(
+          childValue,
+          sensitiveValues,
+          childKey,
+          pageWritten || isPageWritten(key, childKey, depth),
+          depth + 1,
+        ),
       ]),
     );
   }
@@ -345,11 +382,17 @@ export function validateCommandInput(input, options = {}) {
   const postcondition = normalizePostcondition(input.postcondition);
   if (!postcondition.ok) return postcondition;
 
+  // A typed value counts as secret unless the caller says `secret: false` (#91).
+  if (input.secret !== undefined && typeof input.secret !== "boolean") {
+    return reject(LABEL.VALIDATION_FAILED, "secret must be a boolean.");
+  }
+
   return {
     ok: true,
     input: {
       command,
       postcondition: postcondition.value,
+      ...(input.secret === false ? { secret: false } : {}),
     },
   };
 }

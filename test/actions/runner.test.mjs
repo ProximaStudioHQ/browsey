@@ -1297,3 +1297,43 @@ test("a target that appears within the grace window still succeeds", async () =>
   assert.equal(receipt.ok, true, JSON.stringify(receipt));
   assert.ok(h.now() >= 2000, `finished at ${h.now()}`);
 });
+
+test("a value typed with secret: false stays readable in its receipt", async () => {
+  const value = "kiln2291";
+  const fill = async (extra) => {
+    const h = harness(observation({
+      elements: [element({ role: "textbox", label: "Search", value: "" })],
+    }), {
+      command({ state, argv }) {
+        if (argv[0] === "fill") {
+          state.url = `https://example.test/echo?q=${value}`;
+          state.elements[0].value = value;
+          state.elements[0].observed.value = true;
+          return { ok: true };
+        }
+      },
+    });
+    return run(input(
+      { type: "fill", target: target("textbox", "Search"), value, ...extra },
+      { kind: "value_equals", target: "Search", value },
+    ), h);
+  };
+
+  const readable = await fill({ secret: false });
+  assert.equal(readable.ok, true, JSON.stringify(readable));
+  assert.equal(readable.current_url, `https://example.test/echo?q=${value}`);
+  assert.doesNotMatch(JSON.stringify(await fill({})), new RegExp(value));
+
+  // It's about what was typed, and not about what the caller expects to see.
+  const h = harness(observation({ elements: [element({ role: "textbox", label: "Search", value: "" })] }), {
+    command({ state, argv }) {
+      if (argv[0] === "fill") state.url = "https://example.test/private-order-77";
+      return { ok: true };
+    },
+  });
+  const other = await run(input(
+    { type: "fill", target: target("textbox", "Search"), value, secret: false },
+    { kind: "url_contains", url: "private-order-77" },
+  ), h);
+  assert.doesNotMatch(JSON.stringify(other), /private-order-77/);
+});

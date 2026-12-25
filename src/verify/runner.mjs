@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
+import { SESSION_TYPED_VALUES } from "../core/provider-context.mjs";
 import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
@@ -26,7 +27,7 @@ export async function runPlan(plan, options = {}) {
   const context = { ...options.context, [PAGE_INSTRUMENTATION]: observation };
   const run = { client, context, observation, sensitiveValues,
     baselineRoot: options.baselineRoot, projectChecks: options.projectChecks, target: plan.target,
-    sessionId: null, durations: [], before: null, after: null, report: null };
+    sessionId: null, typedInSession: null, durations: [], before: null, after: null, report: null };
   const steps = [];
   const evidenceRefs = [];
   let startFailure = null;
@@ -38,6 +39,7 @@ export async function runPlan(plan, options = {}) {
   try {
     const start = await client.start_session(buildStartInput(plan), context);
     run.sessionId = start.session_id ?? start.session?.session_id ?? null;
+    run.typedInSession = client[SESSION_TYPED_VALUES]?.(run.sessionId);
     collectEvidenceRefs(evidenceRefs, start);
     if (!start.ok) startFailure = start;
     context.signal?.throwIfAborted();
@@ -125,6 +127,14 @@ function provedAction(receipt) {
     && ["completed", "not_needed"].includes(receipt.action.execution?.state);
 }
 
+// The browser can find that a value marked as ordinary went into a password
+// field. From then on the report, the observer and the screenshots hide it too.
+function rememberPrivateValues({ sensitiveValues, typedInSession }) {
+  for (const value of typedInSession?.() ?? []) {
+    if (!sensitiveValues.includes(value)) sensitiveValues.push(value);
+  }
+}
+
 async function runStep(step, run) {
   const { client, sessionId, context, observation } = run;
   const state = { ...run, before: null, after: null, durations: [] };
@@ -152,7 +162,9 @@ async function runStep(step, run) {
       result.receipt = step.kind === "action"
         ? await client.run_action({ session_id: sessionId, action: step.action, postcondition: step.postcondition,
             ...(step.timeout_ms && { timeout_ms: step.timeout_ms }) }, context)
-        : await client.run_command({ session_id: sessionId, command: step.command }, context);
+        : await client.run_command({ session_id: sessionId, command: step.command,
+            ...(step.secret === false && { secret: false }) }, context);
+      rememberPrivateValues(run);
       result.duration_ms = Math.ceil(performance.now() - started);
       outcome = step.kind === "action" ? result.receipt.action?.execution?.state ?? "uncertain"
         : result.receipt.ok ? "completed" : "uncertain";

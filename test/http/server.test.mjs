@@ -1272,6 +1272,31 @@ test("POST /sessions/:id/action uses the path session and returns domain outcome
   }
 });
 
+test("HTTP callers can say that a typed value is not a secret", async () => {
+  const client = createFakeClient();
+  const server = await listen(createHttpServer({ client, apiKey: API_KEY, log: () => {} }));
+  const action = { type: "fill", target: { role: "textbox", name: "Search" }, value: "kiln", secret: false };
+  try {
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_path/command",
+      headers: auth(),
+      body: { command: ["fill", "#search", "kiln"], secret: false },
+    });
+    await request(server, {
+      method: "POST",
+      path: "/sessions/bsn_path/action",
+      headers: auth(),
+      body: { action },
+    });
+
+    assert.equal(client.calls.find((entry) => entry.op === "run_command").input.secret, false);
+    assert.deepEqual(client.calls.find((entry) => entry.op === "run_action").input.action, action);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("the real action HTTP path returns a self-correcting postcondition kind diagnostic", async () => {
   const never = async () => {
     throw new Error("validation should fail before provider dispatch");

@@ -38,7 +38,7 @@ const USAGE = `Usage:
   browsey session stop <session-id> [--capture <capture-id>] [--json]
   browsey page <session-id> [--input <json|->] [--capture <capture-id>] [--json]
   browsey action <session-id> --input <json|-> [--capture <capture-id>] [--json]
-  browsey command <session-id> [--lean] [--capture <capture-id>] [--json] -- <browser argv...>
+  browsey command <session-id> [--lean] [--not-secret] [--capture <capture-id>] [--json] -- <browser argv...>
   browsey screenshot <session-id> [--out <new-file>] [--detail <low|standard|high>] [--target <selector>]
     [--region <x,y,width,height> | --full-page] [--format <png|jpeg>]
     [--quality <1-100>] [--annotate] [--capture <capture-id>] [--json]
@@ -257,7 +257,11 @@ async function execute(parsed, operations) {
     request = {
       method: "POST",
       path: `/sessions/${parsed.session_id}/command`,
-      body: { command: parsed.command, ...(parsed.lean && { lean: true }) },
+      body: {
+        command: parsed.command,
+        ...(parsed.lean && { lean: true }),
+        ...(parsed.not_secret && { secret: false }),
+      },
     };
   } else if (parsed.operation === "action") {
     const body = await readJsonObjectInput(parsed.input, operations);
@@ -608,12 +612,14 @@ function parseCommand(argv) {
     session_id: null,
     capture_id: null,
     json: false,
+    not_secret: false,
     command,
   };
   for (let i = 0; i < before.length; i += 1) {
     const arg = before[i];
     if (arg === "--lean") { parsed.lean = true; continue; }
     if (arg === "--json") parsed.json = true;
+    else if (arg === "--not-secret") parsed.not_secret = true;
     else if (arg === "--capture") {
       const error = setCaptureId(parsed, before[++i]);
       if (error) return { ok: false, error };

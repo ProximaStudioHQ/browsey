@@ -614,7 +614,9 @@ async function runInteractiveNode({
         action: {
           type: actionType,
           target: semanticActionTarget(node.target),
-          ...(["fill", "select"].includes(actionType) ? { value: expected } : {}),
+          // An approved input for a GET address, not a password. The extraction
+          // has to read results that name it, and scrubBoundReceipt hides it.
+          ...(["fill", "select"].includes(actionType) ? { value: expected, secret: false } : {}),
         },
         postcondition: { kind: "none" },
       }, context);

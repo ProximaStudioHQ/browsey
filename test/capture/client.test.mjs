@@ -282,3 +282,22 @@ test("capture completion failure preserves provider truth and reports the nested
   assert.equal(receipt.capture.error.code, "capture_write_failed");
   assert.equal(provider.calls.length, 1);
 });
+
+test("a capture leaves out what was typed earlier in the session", async () => {
+  const provider = actionCaptureAdapter("plain_button");
+  const store = captureStore();
+  const client = new BrowseyClient(provider, { captureStore: store });
+  const context = { capture_id: CAPTURE_ID, trace: false };
+  const { session_id } = await client.start_session({ url: "https://example.test/" }, context);
+  await client.run_command({ session_id, command: ["fill", "#password", "Save"] }, context);
+  await client.run_action({
+    session_id,
+    action: { type: "click", target: { role: "button", name: "Save" } },
+    postcondition: { kind: "text_visible", text: "Saved" },
+  }, context);
+  const records = store.calls.filter(([name]) => name === "complete").map((call) => call[3]);
+  assert.equal(records.length, 3);
+  assert.equal(records[2].ok, true);
+  assert.equal(records[2].representability.reason.code, "redacted_required_input");
+  assert.doesNotMatch(JSON.stringify(records), /Save/);
+});

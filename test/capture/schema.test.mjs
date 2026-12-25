@@ -486,3 +486,29 @@ function successfulReceipt(operation, overrides = {}) {
     ...overrides,
   };
 }
+
+test("a step that names a typed value can't become part of a Recipe", () => {
+  const click = (name, typed) => createCaptureRecord({
+    capture_id: CAPTURE_ID,
+    operation: "run_action",
+    provider: "local",
+    input: {
+      session_id: "bsn_session",
+      action: { type: "click", target: { role: "link", name, exact: true } },
+      postcondition: { kind: "url_contains", text: "/account" },
+    },
+    receipt: successfulReceipt("run_action", {
+      session_id: "bsn_session",
+      action: { proof: { kind: "url_contains", passed: true } },
+    }),
+    typed_values: [typed],
+    now: () => "2026-07-27T10:00:01.000Z",
+  });
+
+  const named = click("Account of kiln-7731", "kiln-7731");
+  assert.equal(named.candidate, null);
+  assert.equal(named.representability.reason.code, "redacted_required_input");
+  assert.doesNotMatch(JSON.stringify(named), /kiln/);
+  assert.equal(click("Account of KILN-7731", "kiln-7731").candidate, null);
+  assert.equal(click("Account", "link").candidate.kind, "follow_link");
+});

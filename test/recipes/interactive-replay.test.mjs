@@ -150,6 +150,9 @@ test("Recipe v4 fills typed controls, proves a native GET submit, extracts, and 
     client.calls.filter(([kind]) => kind === "run_action").map(([, input]) => input.action.type),
     ["fill", "fill", "click"],
   );
+  assert.ok(client.calls
+    .filter(([kind, input]) => kind === "run_action" && input.action.type === "fill")
+    .every(([, input]) => input.action.secret === false));
   assert.deepEqual(
     client.calls.find(([kind, input]) => kind === "run_action" && input.action.type === "click")[1].postcondition,
     { kind: "url_changed" },

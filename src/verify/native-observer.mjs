@@ -8,7 +8,8 @@ const MAX_JSON_BYTES = 64 * 1024;
 const DRAIN_MS = 500;
 const ISSUE_LEVELS = new Set(["warning", "warn", "error", "assert"]);
 
-export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], limit = 256, target } = {}) {
+export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], typingValues = [],
+  limit = 256, target } = {}) {
   const context = page.context();
   const browser = context.browser();
   const byRequest = new WeakMap();
@@ -18,7 +19,7 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
   let mainDocumentObserved = false;
   const targetOrigin = new URL(target ?? "about:blank").origin;
   const clean = text => String(text).length > 4096 ? "[long entry omitted]" :
-    redactEvidenceString(redactKnownValues(String(text), sensitiveValues)).slice(0, 512);
+    redactEvidenceString(redactKnownValues(String(text), [...sensitiveValues, ...typingValues])).slice(0, 512);
 
   function on(emitter, event, handler) {
     const receive = (...args) => {

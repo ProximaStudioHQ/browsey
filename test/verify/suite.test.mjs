@@ -288,3 +288,13 @@ test("the set command only admits two bounded viewport dimensions without emulat
   assert.throws(() => parseSuite({ ...suite(["viewport", "414", "896"]), viewport: { width: 600, height: 700 },
     emulation: { isMobile: true } }), /emulation/);
 });
+
+test("parseSuite takes secret on a command step and inside an action", () => {
+  const suite = (step) => ({ suite: "x", target: "http://localhost:3000", steps: [step] });
+  const action = { type: "fill", target: { role: "textbox", name: "Search" }, value: "kiln", secret: false };
+
+  assert.equal(parseSuite(suite({ command: ["fill", "#search", "kiln"], secret: false })).steps[0].secret, false);
+  assert.equal(parseSuite(suite({ action })).steps[0].action.secret, false);
+  rejects(suite({ command: ["fill", "#search", "kiln"], secret: "no" }), /secret must be a boolean/);
+  rejects(suite({ action, secret: false }), /inside the action/);
+});

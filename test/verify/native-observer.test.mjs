@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { observePage } from "../../src/verify/native-observer.mjs";
+import { submittedValues, typingValues } from "../../src/verify/observation.mjs";
 import { evaluateRequest } from "../../src/verify/result-assertions.mjs";
+import { parseSuite } from "../../src/verify/suite.mjs";
 
 const target = "https://app.test/order";
 function fixture(options) {
@@ -45,6 +47,22 @@ test("step and whole-session windows include startup, late responses, errors and
   assert.equal((await observer.snapshot()).network.entries.length, 4);
   observer.dispose();
   assert.equal(page.listenerCount("request"), 0);
+});
+
+test("the observer hides the beginnings a page logs while a value is typed", async () => {
+  const typed = "hunter2-made-up";
+  const plan = parseSuite({ target, steps: [{ type: ["#password", typed] }] });
+  const { page, observer } = fixture({ typingValues: typingValues(plan) });
+  for (const text of ["hun", "saw hunter2 so far", "hungry"]) {
+    page.emit("console", { type: () => "warning", text: () => text });
+  }
+  assert.deepEqual((await observer.snapshot()).console.entries.map(({ text }) => text),
+    ["[redacted-command-value]", "[redacted-command-value]", "hungry"]);
+  observer.dispose();
+
+  const ordinary = parseSuite({ target, steps: [{ type: ["#search", typed], secret: false }] });
+  assert.deepEqual(typingValues(ordinary), []);
+  assert.deepEqual(submittedValues(ordinary), []);
 });
 
 test("read only the explicitly asserted small same-origin JSON and publish only the equality proof", async () => {

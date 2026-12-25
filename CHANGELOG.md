@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A typed password no longer appears in answers, logs, traces, captures or suite reports when a page repeats it in the name of a button, in its console or in another encoding. Ordinary input can be marked with `"secret": false` or `--not-secret`.
 - Added project setup with a real browser check, a profile-save evaluation and a standalone trial.
 - Added a GitHub Actions check for consumer projects and isolated simultaneous screenshot captures.
 

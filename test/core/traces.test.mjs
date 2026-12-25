@@ -9,6 +9,7 @@ import {
 } from "../../src/core/traces.mjs";
 import {
   createProviderContext,
+  createTypedValuesContext,
   getProviderContext,
 } from "../../src/core/provider-context.mjs";
 
@@ -157,4 +158,41 @@ test("run_action traces redact invalid value-bearing subtrees before validation"
   assert.equal(events[0].input.postcondition.text, "[redacted]");
   assert.equal(events[0].input.postcondition.nested[0].text, "[redacted]");
   assert.doesNotMatch(JSON.stringify(events), /INVALID-TYPED-VALUE-LEAK/);
+});
+
+test("a trace doesn't write down a typed value that a later step or check names", async () => {
+  const events = [];
+  const typed = 'Zq"9 kiln';
+  const context = createTypedValuesContext({
+    trace_id: "trc_named",
+    artifact_store: { async appendTraceEvent(_traceId, event) { events.push(event); } },
+  }, () => [typed, "e"]);
+  const checked = { kind: "text_visible", text: `Hello ${typed}` };
+  for (const [operation, input] of [
+    ["run_command", { command: ["click", "#go"], postcondition: checked }],
+    ["run_command", { postcondition: checked, details: { text: `Hello ${typed}` } }],
+    ["run_command", { command: ["find", "text", typed, "click"] }],
+    ["run_command", { command: ["eval", `find(${JSON.stringify(typed)})`] }],
+    ["run_command", { command: ["open", `https://a.test/${encodeURIComponent(typed)}`] }],
+    ["run_action", { action: { type: "click", target: { role: "button", name: typed.toUpperCase() } } }],
+    ["run_action", { action: { type: "click", target: { role: "button", label: typed } } }],
+    ["page_map", { scope: { role: "region", name: typed } }],
+  ]) {
+    await recordTraceEvent(context, { type: TRACE_EVENT.COMMAND_START, operation, input });
+  }
+
+  assert.equal(events.length, 8);
+  assert.doesNotMatch(JSON.stringify(events), /kiln/i);
+  assert.deepEqual(events[0].input, {
+    command: ["click", "#go"],
+    postcondition: { kind: "text_visible", text: "[redacted-action-value]" },
+  });
+
+  events.length = 0;
+  await recordTraceEvent({ trace_id: "trc_first", artifact_store: context.artifact_store }, {
+    type: TRACE_EVENT.COMMAND_START,
+    operation: "run_command",
+    input: { command: ["fill", "#p", "first"], postcondition: { kind: "text_visible", text: "first" } },
+  });
+  assert.doesNotMatch(JSON.stringify(events), /"first"/);
 });

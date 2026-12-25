@@ -1,5 +1,6 @@
 import { validateRunActionInput } from "./actions/validation.mjs";
 import { validatePrivateActionObservation } from "./actions/observation.mjs";
+import { PRIVATE_TEXT_EXPRESSION, sawNoPrivateText } from "./actions/private-field.mjs";
 import {
   createInternalActionContext,
   getInternalActionContext,
@@ -33,6 +34,8 @@ import {
   createOperationRuntimeContext,
   createProviderContext,
   createStartRuntimeContext,
+  createTypedValuesContext,
+  SESSION_TYPED_VALUES,
   createStopRuntimeContext,
 } from "./core/provider-context.mjs";
 import {
@@ -190,7 +193,7 @@ export class BrowseyClient {
   }
 
   async #runPrompt(input = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     await traceStart(traceContext, TRACE_EVENT.PROMPT_START, "run_prompt", input);
 
     const validation = validateRunPromptInput(input, traceContext);
@@ -231,7 +234,7 @@ export class BrowseyClient {
   }
 
   async #runAction(input = {}, context = {}, captureMetadata = null) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     const validation = validateRunActionInput(input, traceContext);
     if (!validation.ok) {
       const receipt = this.#boundValidation(
@@ -245,11 +248,11 @@ export class BrowseyClient {
     }
 
     const deadlineAt = this.#actionClock() + validation.input.timeout_ms;
-    if (["fill", "select"].includes(validation.input.action.type)) {
-      this.#rememberSessionValues(
-        validation.input.session_id,
-        [validation.input.action.value],
-      );
+    const typedValues = ["fill", "select"].includes(validation.input.action.type)
+      ? [validation.input.action.value]
+      : [];
+    if (validation.input.action.secret !== false) {
+      this.#rememberSessionValues(validation.input.session_id, typedValues);
     }
     this.#rememberSessionValues(
       validation.input.session_id,
@@ -320,6 +323,13 @@ export class BrowseyClient {
                 captureMetadata(metadata);
               }
             : null,
+        }).finally(async () => {
+          // Also when it failed halfway, because the text may be in the field.
+          if (validation.input.action.secret === false) {
+            await this.#keepPrivateText(
+              validation.input.session_id, typedValues, deadlineAt, traceContext,
+            );
+          }
         });
         return finish(receipt);
       },
@@ -352,7 +362,7 @@ export class BrowseyClient {
   }
 
   async #runCommand(input = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     const validation = validateRunCommandInput(input, traceContext);
     if (!validation.ok) {
       const receipt = this.#boundValidation(
@@ -369,10 +379,11 @@ export class BrowseyClient {
     }
 
     const deadlineAt = this.#actionClock() + validation.input.timeout_ms;
-    this.#rememberSessionValues(
-      validation.input.session_id,
-      publicCommandSensitiveValues(validation.input.command),
-    );
+    const typedValues = publicCommandSensitiveValues(validation.input.command);
+    let readable = validation.input.secret === false;
+    if (!readable) {
+      this.#rememberSessionValues(validation.input.session_id, typedValues);
+    }
     const expectation = this.#expectation(
       "run_command",
       traceContext,
@@ -384,7 +395,9 @@ export class BrowseyClient {
         ? { ...bounded, output: summarizePublicCommandOutput(validation.input.command, bounded.output) }
         : bounded;
       const receipt = this.#scrubSessionReceipt(
-        scrubPublicCommandReceipt(summarized, validation.input.command),
+        readable
+          ? summarized
+          : scrubPublicCommandReceipt(summarized, validation.input.command),
         validation.input.session_id,
         { textOutput: validation.input.command[0] === "get" && validation.input.command[1] === "text" },
       );
@@ -411,9 +424,16 @@ export class BrowseyClient {
       async () => {
         await traceStart(traceContext, TRACE_EVENT.COMMAND_START, "run_command", input);
         const result = await this.#invoke("run_command", validation.input, traceContext, expectation);
+        const late = result?.ok && this.#actionClock() > deadlineAt;
+        // Also when the command came back late, because the text may be in the field.
+        if (readable) {
+          readable = !(await this.#keepPrivateText(
+            validation.input.session_id, typedValues, deadlineAt, traceContext,
+          ));
+        }
         // Keep the session lock until dispatch actually settles. A provider can
         // report success after the caller’s overall time budget has expired.
-        if (result?.ok && this.#actionClock() > deadlineAt) {
+        if (late) {
           return finish(createErrorReceipt("run_command", LABEL.TIMEOUT,
             "The browser finished after the command deadline.", {
               session_id: validation.input.session_id, provider: this.#provider,
@@ -431,7 +451,7 @@ export class BrowseyClient {
   }
 
   async run_batch(input = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     const validation = validateRunBatchInput(input);
     if (!validation.ok) {
       const receipt = createErrorReceipt(
@@ -674,7 +694,7 @@ export class BrowseyClient {
   }
 
   async [ENTRY_GUARD_INSPECTOR]({ session_id: sessionId, guards } = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, sessionId);
     const deadlineAt = this.#actionClock() + 30_000;
     if (
       typeof sessionId !== "string" ||
@@ -713,7 +733,7 @@ export class BrowseyClient {
   }
 
   async #pageMap(input = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     const validation = validatePageMapInput(input, traceContext);
     if (!validation.ok) {
       const receipt = this.#boundValidation("page_map", validation.receipt, input, traceContext);
@@ -742,7 +762,7 @@ export class BrowseyClient {
   }
 
   async #stopSession(input = {}, context = {}) {
-    const traceContext = this.#traceContext(context);
+    const traceContext = this.#traceContext(context, input?.session_id);
     const validation = validateStopSessionInput(input, traceContext);
     if (!validation.ok) {
       const receipt = this.#boundValidation(
@@ -825,7 +845,7 @@ export class BrowseyClient {
     );
   }
 
-  #traceContext(context) {
+  #traceContext(context, sessionId = null) {
     const source = context && (typeof context === "object" || typeof context === "function")
       ? context
       : {};
@@ -840,7 +860,25 @@ export class BrowseyClient {
     if (isAbortSignalLike(signal)) {
       providerContext = createOperationRuntimeContext(providerContext, { signal });
     }
-    return createTraceContext(providerContext);
+    return createTraceContext(createTypedValuesContext(
+      providerContext,
+      this.#typedValuesReader(sessionId),
+    ));
+  }
+
+  // Keeps what it saw last, because the values are dropped with the session just
+  // before the last trace is written.
+  #typedValuesReader(sessionId) {
+    const key = typeof sessionId === "string" ? sessionId.trim() : sessionId;
+    let values = this.#sessionSensitiveValues.get(key);
+    return () => {
+      values = this.#sessionSensitiveValues.get(key) ?? values;
+      return values;
+    };
+  }
+
+  [SESSION_TYPED_VALUES](sessionId) {
+    return this.#typedValuesReader(sessionId);
   }
 
   async #withCapture(operation, input, context, execute) {
@@ -881,6 +919,7 @@ export class BrowseyClient {
     }
 
     let captureMetadata = null;
+    const typedValues = this.#typedValuesReader(input?.session_id);
     const receipt = await execute(cleanContext, (metadata) => {
       captureMetadata = metadata;
     });
@@ -892,6 +931,7 @@ export class BrowseyClient {
         receipt,
         provider: this.#provider,
         capture_metadata: captureMetadata,
+        typed_values: [...(typedValues() ?? [])],
       });
       await store.complete(captureId, reservation.sequence, record);
       return {
@@ -996,6 +1036,27 @@ export class BrowseyClient {
       context,
       this.#expectation("run_command", context, validation.input.session_id),
     );
+  }
+
+  // `secret: false` never counts for a password, one-time code or card field.
+  async #keepPrivateText(sessionId, values, deadlineAt, context) {
+    if (values.length === 0) return false;
+    const receipt = await this.#runActionCommand(
+      {
+        session_id: sessionId,
+        command: ["eval", PRIVATE_TEXT_EXPRESSION],
+        postcondition: { kind: "none" },
+        timeout_ms: Math.max(1000, deadlineAt - this.#actionClock()),
+        metadata: {},
+      },
+      createInternalActionContext(context, {
+        mode: "observation",
+        trace_command: ["eval", "[browsey-private-field-check]"],
+      }),
+    );
+    if (sawNoPrivateText(receipt)) return false;
+    this.#rememberSessionValues(sessionId, values);
+    return true;
   }
 
   async #runBatchCommand(

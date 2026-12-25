@@ -30,7 +30,7 @@ import { ASSERTION_KINDS, isAssertionKind } from "./assertions.mjs";
 import { PAGE_ASSERTION_KINDS, validatePageAssertion } from "./page-assertions.mjs";
 import { validateResultAssertion } from "./result-assertions.mjs";
 
-const RESERVED_STEP_KEYS = new Set(["expect", "postcondition", "within_ms", "checkpoint", "timeout_ms"]);
+const RESERVED_STEP_KEYS = new Set(["expect", "postcondition", "within_ms", "checkpoint", "timeout_ms", "secret"]);
 const SUITE_VALIDATION_SESSION_ID = "bsn_suite_validation";
 
 // When an assertion's value is a bare scalar (e.g. `{ url_contains: "/x" }`),
@@ -216,6 +216,9 @@ function parseStep(step, index) {
   }
 
   if (verb === "action") {
+    if (step.secret !== undefined) {
+      throw new SuiteError(`Step ${index} secret belongs inside the action.`);
+    }
     const validated = validateRunActionInput({
       session_id: SUITE_VALIDATION_SESSION_ID,
       action: step.action,
@@ -242,6 +245,9 @@ function parseStep(step, index) {
   }
 
   if (step.timeout_ms !== undefined) throw new SuiteError("timeout_ms is only supported on typed actions.");
+  if (step.secret !== undefined && typeof step.secret !== "boolean") {
+    throw new SuiteError(`Step ${index} secret must be a boolean.`);
+  }
   if (!verb) {
     if (!expects.length) throw new SuiteError("An observation step requires at least one expectation.");
     return { kind: "observation", expects, ...options };
@@ -252,7 +258,7 @@ function parseStep(step, index) {
   if (command[0].toLowerCase() === "tab" && command.length > 1 && command[1] !== "list") {
     throw new SuiteError(`Step ${index} changes tabs. Verification currently observes one application page.`);
   }
-  return { kind: "command", command, expects, ...options };
+  return { kind: "command", command, ...(step.secret === false && { secret: false }), expects, ...options };
 }
 
 // string value  -> [verb, value]

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  containsKnownValueInAnyCase,
   redactPublicUrl,
   sanitizePublicEvidenceRef,
 } from "../core/evidence.mjs";
@@ -159,6 +160,7 @@ export function createCaptureRecord({
   receipt = {},
   provider,
   capture_metadata: captureMetadata = null,
+  typed_values: typedValues = [],
   now,
 } = {}) {
   validateCaptureId(captureId);
@@ -169,13 +171,13 @@ export function createCaptureRecord({
     128,
   );
   const ok = publicReceipt.ok === true;
-  const shaped = shapeOperation(
+  const shaped = withoutTypedValues(shapeOperation(
     operationName,
     input,
     publicReceipt,
     ok,
     captureMetadata,
-  );
+  ), typedValues);
   const record = {
     schema_version: CAPTURE_SCHEMA_VERSION,
     capture_id: captureId,
@@ -471,6 +473,20 @@ function normalizeDigestBinding(value) {
 export function canonicalStringify(value) {
   validateJsonGraph(value);
   return JSON.stringify(canonicalize(value));
+}
+
+// A later step can name what was typed before. A capture is saved for good, so
+// such a step can't become part of a Recipe.
+function withoutTypedValues(shaped, typedValues) {
+  const { candidate } = shaped;
+  const values = typedValues.filter((value) => value.length >= 3);
+  const named = [candidate?.url, candidate?.target?.name, candidate?.proof?.text];
+  return named.some((text) => typeof text === "string" && containsKnownValueInAnyCase(text, values))
+    ? unrepresentable(
+        CAPTURE_REASON.REDACTED_REQUIRED_INPUT,
+        "The step names a value that was typed in this session.",
+      )
+    : shaped;
 }
 
 function shapeOperation(operation, input, receipt, ok, captureMetadata) {

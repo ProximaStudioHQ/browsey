@@ -1245,12 +1245,16 @@ function sanitizeCandidates(candidates) {
     : [];
 }
 
+// A typed value counts as secret unless the caller says `secret: false` (#91).
 function collectSensitiveValues(input, context = {}) {
+  const ordinary = input?.action?.secret === false ? input.action.value : null;
   return [
-    input?.action?.value,
-    input?.postcondition?.value,
-    input?.postcondition?.text,
-    input?.postcondition?.url,
+    ...[
+      input?.action?.value,
+      input?.postcondition?.value,
+      input?.postcondition?.text,
+      input?.postcondition?.url,
+    ].filter((value) => value !== ordinary),
     ...(getInternalActionContext(context)?.sensitive_values ?? []),
   ]
     .filter((value) => typeof value === "string" && value !== "");
