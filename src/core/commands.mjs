@@ -297,7 +297,7 @@ export function scrubPublicReceiptKnownValues(receipt, sensitiveValues = [], { t
       const lines = text.split("\n").map(line => redactKnownValues(line, sensitiveValues)).join("\n");
       // A page can wrap a value with a space in it over two lines. Look past the
       // mask itself, which holds ordinary words such as "red".
-      const unmasked = lines.replaceAll("[redacted-command-value]", "");
+      const unmasked = lines.replaceAll("[redacted-command-value]", "\u0000");
       return redactKnownValues(unmasked, sensitiveValues) === unmasked ? lines : "[redacted-command-value]";
     };
     if (safe.page_map?.text === "[redacted-command-value]" && typeof receipt.page_map.text === "string") {

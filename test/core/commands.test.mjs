@@ -467,6 +467,11 @@ test("typing a word that is part of the mask hides its own line and no other", a
     scrubPublicReceiptKnownValues(receipt, ["red"]).page_map.text,
     "Order form\n[redacted-command-value]\nTotal: 5",
   );
+  // The lines around a hidden one don't count as one value.
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["red", "Order form Total: 5"]).page_map.text,
+    "Order form\n[redacted-command-value]\nTotal: 5",
+  );
 });
 
 test("labels from the page are scrubbed wherever they turn up, Browsey's own are kept", async () => {

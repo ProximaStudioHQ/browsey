@@ -7,6 +7,7 @@ import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
 import { SESSION_TYPED_VALUES } from "../core/provider-context.mjs";
+import { publicCommandLogValues } from "../core/commands.mjs";
 import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
@@ -107,8 +108,9 @@ export async function runPlan(plan, options = {}) {
   const publicSteps = steps.map(step => ({
     ...step, receipt: safe(step.receipt), assertions: safe(step.assertions),
     ...(step.command && { command: [step.command[0], ...safe(step.command.slice(1))] }),
-    ...(step.action?.target && { action: { ...step.action, target: safe(step.action.target) } }),
-    ...(step.action?.url && { action: { ...step.action, url: safe(step.action.url) } }),
+    ...(step.action && { action: { ...step.action,
+      ...(step.action.target && { target: safe(step.action.target) }),
+      ...(step.action.url && safe({ url: step.action.url })) } }),
     ...(step.observation_receipt && { observation_receipt: safe(step.observation_receipt) }),
     ...(step.preparation_receipt && { preparation_receipt: safe(step.preparation_receipt) }),
     ...(step.driver_error && { driver_error: safe(step.driver_error) }),
@@ -131,12 +133,14 @@ function provedAction(receipt) {
 
 // The browser can find that a value marked as ordinary went into a password
 // field. From then on the report, the observer and the screenshots hide it too,
-// along with the beginnings the page logged while it was typed.
-function rememberPrivateValues({ sensitiveValues, typing, typedInSession }) {
-  for (const value of typedInSession?.() ?? []) {
-    if (sensitiveValues.includes(value)) continue;
-    sensitiveValues.push(value);
-    typing.push({ typing: value });
+// along with the beginnings the page logged if it was typed key by key.
+function rememberPrivateValues({ sensitiveValues, typing, typedInSession }, step) {
+  const found = [...(typedInSession?.() ?? [])];
+  for (const value of found) {
+    if (!sensitiveValues.includes(value)) sensitiveValues.push(value);
+  }
+  if (step.kind === "command" && step.secret === false) {
+    typing.push(...publicCommandLogValues(step.command).filter(value => found.includes(value.typing)));
   }
 }
 
@@ -171,7 +175,7 @@ async function runStep(step, run) {
           : await client.run_command({ session_id: sessionId, command: step.command,
               ...(step.secret === false && { secret: false }) }, context);
       } finally {
-        rememberPrivateValues(run);
+        rememberPrivateValues(run, step);
       }
       result.duration_ms = Math.ceil(performance.now() - started);
       outcome = step.kind === "action" ? result.receipt.action?.execution?.state ?? "uncertain"

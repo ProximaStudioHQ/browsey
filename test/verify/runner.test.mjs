@@ -1164,7 +1164,7 @@ test("the report doesn't repeat a typed value that a later step or check names",
 
 test("the report hides a value marked as ordinary when the browser found it private", async () => {
   const client = createFakeClient();
-  client[SESSION_TYPED_VALUES] = () => () => ["hunter2"];
+  client[SESSION_TYPED_VALUES] = () => () => new Set(["hunter2"]);
   const result = await runPlan(parseSuite({
     suite: "sign in",
     target: "http://localhost:3000",
@@ -1185,16 +1185,23 @@ test("the report hides a typed value in the address of a later navigate action",
     steps: [
       { command: ["fill", "#password", "hunter2"] },
       { action: { type: "navigate", url: "http://localhost:3000/u/hunter2" } },
+      { action: { type: "navigate", url: "http://hunter2.example.com/" } },
+      { command: ["fill", "#search", "http"] },
+      { action: { type: "navigate", url: "http://localhost:3000/orders" } },
     ],
     expect: ["no_console_errors"],
   }), { client: createFakeClient() });
-  assert.equal(result.steps[1].action.type, "navigate");
   assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+  assert.deepEqual(result.steps.filter(step => step.action).map(step => step.action.url), [
+    "http://localhost:3000/[redacted-command-value]",
+    "http://[redacted-command-value]",
+    "http://localhost:3000/orders",
+  ]);
 });
 
 test("the report hides a private value when the step that typed it throws", async () => {
   const client = createFakeClient();
-  client[SESSION_TYPED_VALUES] = () => () => ["hunter2"];
+  client[SESSION_TYPED_VALUES] = () => () => new Set(["hunter2"]);
   client.run_command = async () => { throw new Error("lost the page after typing hunter2"); };
   const result = await runPlan(parseSuite({
     suite: "sign in",

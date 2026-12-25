@@ -19,7 +19,7 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
   let mainDocumentObserved = false;
   const targetOrigin = new URL(target ?? "about:blank").origin;
   const clean = text => String(text).length > 4096 ? "[long entry omitted]" :
-    redactEvidenceString(redactKnownValues(String(text), [...sensitiveValues, ...typingValues])).slice(0, 512);
+    redactEvidenceString(redactKnownValues(String(text), [...sensitiveValues, ...typingValues]));
 
   function on(emitter, event, handler) {
     const receive = (...args) => {
@@ -142,11 +142,14 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
       // detached listener makes absence unprovable and fails this window.
       while ((pending() || unidentified.size) && !fault && performance.now() < deadline) await delay(10);
       if (unidentified.size) fault = "unidentified_page";
-      // Clean again. A value can turn out to be private after the page logged it.
+      // Clean again, and only then cut to length. A value can turn out to be
+      // private after the page logged it.
+      const shown = text => clean(text).slice(0, 512);
       const requestEntries = network.filter(record => record.last > since).map(record =>
-        ({ ...record.entry, url: clean(record.entry.url), started_in_window: record.start > since }));
+        ({ ...record.entry, url: shown(record.entry.url), started_in_window: record.start > since,
+          ...(record.entry.error && { error: shown(record.entry.error) }) }));
       const issues = console.filter(record => record.last > since).map(({ entry }) =>
-        ({ ...entry, text: clean(entry.text) }));
+        ({ ...entry, text: shown(entry.text) }));
       const missing = fault || networkFault || (!mainDocumentObserved && "initial_navigation_unobserved")
         || (networkDropped && "event_limit") || (pending() && "pending_requests");
       return {
