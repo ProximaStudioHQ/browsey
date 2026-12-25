@@ -1,5 +1,4 @@
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { createRecipeService } from "../recipes/service.mjs";
 import { createFileCaptureStore } from "../capture/store.mjs";
@@ -8,6 +7,7 @@ import {
   redactEvidenceData,
   sanitizePublicEvidenceOutput,
 } from "../core/evidence.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 
@@ -153,15 +153,6 @@ function writeJson(stdout, value) {
   )}\n`);
 }
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runCaptureCli(process.argv.slice(2));
 }

@@ -2,7 +2,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readLocalScreenshot } from "../core/artifacts.mjs";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { validateCaptureId } from "../capture/schema.mjs";
 import {
@@ -26,6 +25,7 @@ import {
   requestRuntime,
   writeSessionRoute,
 } from "./runtime-transport.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const CAPTURABLE_OPERATIONS = new Set(["start", "stop", "page", "action", "command", "screenshot"]);
@@ -821,6 +821,6 @@ function readAllStdin() {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runRuntimeCli(process.argv.slice(2));
 }

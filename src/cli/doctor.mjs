@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { resolveLocalBrowserEnvironment } from "../providers/local/browser-runtime.mjs";
 import { browseyVersion, supportedAgentBrowserVersion } from "./version.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const PROBE_TIMEOUT_MS = 20000;
 const DIAGNOSTIC_LIMIT = 2000;
@@ -162,15 +162,6 @@ function extractVersion(value) {
   return /(?:^|\s|v)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:\s|$)/.exec(String(value))?.[1] ?? null;
 }
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runDoctorCli();
 }

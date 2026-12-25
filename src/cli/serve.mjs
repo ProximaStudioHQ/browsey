@@ -18,12 +18,12 @@
 
 import process from "node:process";
 import { isIP } from "node:net";
-import { fileURLToPath } from "node:url";
 
 import { createOpenAICompatibleBrain } from "../brain/openai-compatible.mjs";
 import { drainHttpServer, createHttpServer } from "../http/server.mjs";
 import { DEFAULT_DRAIN_TIMEOUT_MS } from "../http/session-lifecycle.mjs";
 import { createProviderClient } from "./provider-client.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage:
   browsey serve [--provider <local|steel>] [--port <n>] [--host <addr>] [--insecure]
@@ -338,26 +338,17 @@ function errorMessage(error) {
 
 // --- thin entry point ------------------------------------------------------
 
-function isMainModule() {
-  if (!process.argv[1]) return false;
-  try {
-    return fileURLToPath(import.meta.url) === process.argv[1];
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   const result = await runServeCli(process.argv.slice(2), {});
   // A number means a terminal case (help / usage / config error); exit with it.
   // Otherwise the server is listening and owns graceful SIGINT/SIGTERM cleanup.
   if (typeof result === "number") {
-    process.exit(result);
+    process.exitCode = result;
     return;
   }
   installServeSignalHandlers({ server: result.server });
 }
 
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   main();
 }

@@ -3,7 +3,6 @@
 // detecting the deliberately rejected write.
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -11,6 +10,8 @@ import { promisify } from "node:util";
 import { startOrderFixture } from "../../skills/browsey/examples/order-status/server.mjs";
 import { resolveLocalBrowserEnvironment } from "../providers/local/browser-runtime.mjs";
 import { redactEvidenceString } from "../core/evidence.mjs";
+import { browseyRoot } from "../core/artifacts.mjs";
+import { isMainModule } from "./is-main-module.mjs";
 
 const verify = fileURLToPath(new URL("./verify.mjs", import.meta.url));
 const suite = fileURLToPath(new URL("../../skills/browsey/examples/order-status/order.suite.json", import.meta.url));
@@ -33,7 +34,7 @@ export async function runDemo(argv) {
   process.on("SIGINT", abort);
   process.on("SIGTERM", abort);
   try {
-    const base = path.resolve(process.env.BROWSEY_ARTIFACT_ROOT || path.join(homedir(), ".browsey"), "demo");
+    const base = path.resolve(browseyRoot(), "demo");
     await mkdir(base, { recursive: true, mode: 0o700 });
     result.directory = await mkdtemp(path.join(base, "order-"));
     // Short paths also leave room for agent-browser's Unix socket name.
@@ -118,6 +119,6 @@ async function sample(broken, { scratch, directory, signal, browser }) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runDemo(process.argv.slice(2));
 }
