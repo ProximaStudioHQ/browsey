@@ -458,6 +458,11 @@ test("a value the page wraps over two lines hides the whole text", async () => {
     scrubPublicReceiptKnownValues(receipt, ["blue berry"]).page_map.text,
     "[redacted-command-value]",
   );
+  // Also when a shorter value already hides its first line.
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["blue", "blue berry"]).page_map.text,
+    "[redacted-command-value]",
+  );
 });
 
 test("typing a word that is part of the mask hides its own line and no other", async () => {
