@@ -8,7 +8,7 @@ inputs:
     description: Expected suite count, checked before starting a browser
     default: '1'
   allow-ignores:
-    description: Allow explicitly reviewed console and request ignore patterns
+    description: Allow explicitly reviewed console and request ignore patterns, and open requests
     default: 'false'
   ready-timeout:
     description: Readiness timeout in seconds (1 to 600)

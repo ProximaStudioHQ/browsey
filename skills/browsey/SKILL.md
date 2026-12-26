@@ -54,6 +54,7 @@ For each suite, check `coverage.complete` and `cleanup.ok` and open `observation
 - On a failure, read the first failing step's `phase`, `execution`, `failed_checks`, `details` and `screenshot`. For a run-wide failure use `failure`. Inspect observed values, request methods/statuses, console and page facts in the details file. Missing capability, coverage loss or unconfirmed cleanup blocks a pass.
 - A successful raw command establishes dispatch. A successful `run_prompt` records the model's decision to finish. Keep these exploratory results separate from a passing verification suite.
 - Review every nonzero `ignored_suite_events` or step `ignored` count against the event file. Even an anchored pattern can hide a real regression. Narrow exceptions to a specific known issue and keep the reason next to the suite.
+- Review every request in `coverage.network.open`. The suite allowed it to stay unfinished, so nothing is known about the rest of its answer.
 - A completed click with failed proof may already have changed server state. For `uncertain`, inspect the authoritative state before retrying. Recreate test data when needed. Never retry a consequential action merely to collect evidence.
 
 ## Inspect a live page

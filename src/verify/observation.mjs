@@ -52,7 +52,7 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
       }
       page = pages[0];
       source = observePage(page, { fieldChecks, requestChecks, sensitiveValues,
-        typingValues: typing, target: plan.target });
+        typingValues: typing, target: plan.target, openRequests: plan.open_requests });
       if (plan.viewport) await page.setViewportSize(plan.viewport);
       if (plan.emulation) await applyEmulation(page, plan.viewport, plan.emulation);
     },
@@ -79,7 +79,8 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
             const expectedWindow = since === 0 ? "session" : "step";
             const gap = (reason === "step_boundary_unavailable" && reason) || block.reason || (block.dropped && "event_limit")
               || (![expectedWindow, "full"].includes(block.capture_window) && "partial_window")
-              || (name === "network" && block.entries.some(event => event.state === "pending") && "pending_requests");
+              || (name === "network" && block.entries.some(event => event.state === "pending"
+                || (event.state === "open" && !plan.open_requests)) && "pending_requests");
             if (gap || block.watched !== true) {
               report[name] = { ...block, watched: false, reason: gap || "unwatched" };
             }
@@ -113,5 +114,12 @@ export function observationCoverage(report) {
   }
   const network = channel(report?.network);
   const console = channel(report?.console);
+  const open = new Map();
+  for (const { state, method, url, status, open_reason: reason } of report?.network?.entries ?? []) {
+    if (state !== "open") continue;
+    const key = JSON.stringify([method, url, status, reason]);
+    open.set(key, { method, url, status, reason, count: (open.get(key)?.count ?? 0) + 1 });
+  }
+  if (open.size) network.open = [...open.values()];
   return { complete: network.complete && console.complete, network, console };
 }

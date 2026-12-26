@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { outcomeCount, parseSuite } from "../../src/verify/suite.mjs";
+import { outcomeCount, parseSuite, SuiteError } from "../../src/verify/suite.mjs";
 
 test("zero matching elements can support a positive outcome without counting as one", () => {
   const plan = parseSuite({
@@ -297,4 +297,16 @@ test("parseSuite takes secret on a command step and inside an action", () => {
   assert.equal(parseSuite(suite({ action })).steps[0].action.secret, false);
   rejects(suite({ command: ["fill", "#search", "kiln"], secret: "no" }), /secret must be a boolean/);
   rejects(suite({ action, secret: false }), /inside the action/);
+});
+
+test("open_requests names exact endpoints and says why", () => {
+  const suite = open_requests => parseSuite({ target: "https://app.test", steps: [{ run: ["snapshot"] }], open_requests });
+  const beacon = { method: "POST", path: "/beacon", reason: "Never read." };
+  assert.deepEqual(suite([beacon]).open_requests, [beacon]);
+  assert.equal("open_requests" in suite(undefined), false);
+  for (const invalid of [[], beacon, [null], Array(17).fill(beacon), [{ ...beacon, reason: " " }], [{ ...beacon, reason: undefined }],
+    [{ ...beacon, method: undefined }], [{ ...beacon, method: "*" }], [{ ...beacon, path: "/beacon?all" }], [{ ...beacon, path: ".*" }],
+    [{ ...beacon, origin: "https://app.test/api" }], [{ ...beacon, status: 200 }]]) {
+    assert.throws(() => suite(invalid), SuiteError, JSON.stringify(invalid));
+  }
 });

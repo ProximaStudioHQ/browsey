@@ -73,6 +73,7 @@ export async function prepareReport(root, code, failure = null) {
     }
     const failures = new Set();
     let ignored = Number(suite.ignored_suite_events ?? 0);
+    for (const request of suite.coverage?.network?.open ?? []) ignored += Number(request.count);
     for (const [index, step] of suite.steps.entries()) {
       ignored += Number(step.ignored ?? 0);
       const id = `step ${index + 1}`;

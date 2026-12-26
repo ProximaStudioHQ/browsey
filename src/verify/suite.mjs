@@ -3,7 +3,7 @@
 // MVP on-disk format is JSON (`*.suite.json`), same field model as the impl
 // spec's YAML example:
 //
-//   { suite, target, viewport?, session?, expect?, steps[] }
+//   { suite, target, viewport?, session?, open_requests?, expect?, steps[] }
 //
 // `parseSuite(obj)` validates and normalizes to a PLAN the runner consumes:
 //
@@ -97,7 +97,7 @@ export function parseSuite(obj, { env = process.env } = {}) {
     throw new SuiteError("Suite must be a plain object.");
   }
 
-  const unknown = Object.keys(interpolated).find(key => !["suite", "target", "session", "viewport", "emulation", "expect", "steps"].includes(key));
+  const unknown = Object.keys(interpolated).find(key => !["suite", "target", "session", "viewport", "emulation", "open_requests", "expect", "steps"].includes(key));
   if (unknown) throw new SuiteError("Unknown suite field: " + unknown);
   const suite =
     typeof interpolated.suite === "string" && interpolated.suite.trim() !== ""
@@ -107,6 +107,7 @@ export function parseSuite(obj, { env = process.env } = {}) {
   const viewport = parseViewport(interpolated.viewport);
   const emulation = parseEmulation(interpolated.emulation, viewport, SuiteError);
   const session = parseSession(interpolated.session);
+  const openRequests = parseOpenRequests(interpolated.open_requests);
   const runChecks = parseExpect(interpolated.expect, "suite-level expect");
   const steps = parseSteps(interpolated.steps);
   if (emulation && steps.some(step => step.command?.[0].toLowerCase() === "set")) {
@@ -124,7 +125,8 @@ export function parseSuite(obj, { env = process.env } = {}) {
     throw new SuiteError("A suite may declare at most 32 response field comparisons.");
   }
 
-  return { suite, target, viewport, ...(emulation && { emulation }), session, runChecks, steps };
+  return { suite, target, viewport, ...(emulation && { emulation }), session,
+    ...(openRequests && { open_requests: openRequests }), runChecks, steps };
 }
 
 function parseTarget(target) {
@@ -177,6 +179,29 @@ function parseSession(session) {
   return hasProfile
     ? { profile_key: session.profile_key.trim() }
     : { storage_state: session.storage_state.trim() };
+}
+
+// Requests the page may leave unfinished once the server has answered. Each one
+// names a single endpoint, so an exception can never cover a whole site.
+function parseOpenRequests(requests) {
+  if (requests === undefined) return null;
+  if (!Array.isArray(requests) || !requests.length || requests.length > 16) {
+    throw new SuiteError("open_requests must be an array of 1 to 16 requests.");
+  }
+  return requests.map((request, index) => {
+    const where = `open_requests ${index}`;
+    if (!isPlainObject(request) || Object.keys(request).some(key => !["method", "path", "origin", "reason"].includes(key))) {
+      throw new SuiteError(`${where} supports only method, path, origin and reason.`);
+    }
+    const { reason, ...route } = request;
+    if (typeof reason !== "string" || !reason.trim() || reason.length > 200) {
+      throw new SuiteError(`${where} needs a reason of up to 200 characters.`);
+    }
+    if (route.method === undefined) throw new SuiteError(`${where} needs a method.`);
+    try { validateResultAssertion({ ...route, kind: "request" }); }
+    catch (error) { throw new SuiteError(`Invalid ${where}: ${error.message}`); }
+    return { ...route, reason: reason.trim() };
+  });
 }
 
 function parseSteps(steps) {

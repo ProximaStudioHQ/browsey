@@ -48,6 +48,23 @@ The built-in observer follows one application page and its HTTP(S) requests, inc
 
 On native runs open `observation` in brief JSON or `observation.ref.path` in full JSON for the bounded event stream. HTTP evidence contains method, query-free URL, resource type, status, transport error and duration. Headers and bodies stay out of artifacts. An explicit field check can inspect a same-origin JSON response with an identity encoding and a verified byte length up to 64 KiB. Up to 32 field comparisons are accepted per suite. An absent Content-Length needs a bounded transfer size from the browser. Unknown sizes, compressed bodies, and sensitive field names cannot supply that proof. Checkpoint and failure screenshots mask form controls, frames, submitted text, and `[data-browsey-private]` regions. Other visible app data can still appear in the image.
 
+## Requests that stay open
+
+Some requests never report an end. Chrome sends none for an open stream, or for an answer with `Cache-Control: no-store` that the page never reads. Name each one the app leaves open on purpose:
+
+```json
+"open_requests": [
+  { "method": "POST", "path": "/api/analytics", "reason": "The page never reads this answer." }
+]
+```
+
+- Give an exact `method` and `path`, with an `origin` if it differs from the target's. Patterns aren't accepted. A suite can name up to 16.
+- The server must have answered with a status from 200 to 399. A request with no answer still fails the run, and so does any open request the suite doesn't name.
+- The observer waits up to 500 ms for them once, at the end of the run. One that breaks by then is a failed request.
+- The result lists each one with its reason in `coverage.network.open`, and the readable report prints it. `--no-ignores` rejects a suite that has `open_requests`.
+
+First check whether the app should finish the request. Don't list one that carries the outcome under test. A `request` check with `field` or `max_duration_ms` can't pass while it is open.
+
 ## Project assertions
 
 A project can supply a reviewed local Node module by explicitly passing `--checks ./verify/checks.mjs`. Suite JSON can name an export. It cannot load code. The module runs as trusted host code with the caller's process privileges. Library callers can import `runAdhoc` or `runPlan` from `browsey/verify` and pass the same named functions in `projectChecks`. Write pure synchronous predicates over the provided redacted page, network records, console issues, and action durations. They receive a detached snapshot, with no browser or CDP handle.

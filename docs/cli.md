@@ -369,7 +369,7 @@ default size.
 - **Typed action steps** use the same action and proof contract as
   `browsey action`. A click therefore cannot pass merely because the browser
   driver accepted it; its declared outcome must be observed.
-- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost, truncated or unfinished observation fails the suite.
+- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost, truncated or unfinished observation fails the suite. `open_requests` can name a request that the page leaves open on purpose. See [requests that stay open](../skills/browsey/references/assertions.md#requests-that-stay-open).
 - **Command steps** remain the explicit low-level rail. When they declare a
   state assertion, Browsey reads fresh page state before deciding the step.
 - Verification stops after the first failed step. Later dependent steps are

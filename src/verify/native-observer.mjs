@@ -9,7 +9,7 @@ const DRAIN_MS = 500;
 const ISSUE_LEVELS = new Set(["warning", "warn", "error", "assert"]);
 
 export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], typingValues = [],
-  limit = 256, target } = {}) {
+  openRequests = [], limit = 256, target } = {}) {
   const context = page.context();
   const browser = context.browser();
   const byRequest = new WeakMap();
@@ -48,7 +48,9 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
     // part of a legitimate URL. Only retain the declared route indices.
     if (requestChecks.length) entry.route_checks = requestChecks.flatMap((check, index) =>
       url.origin === (check.origin ?? targetOrigin) && url.pathname === check.path ? [index] : []);
-    const record = { entry, start: ++sequence, last: sequence, startedAt: performance.now() };
+    const allowance = openRequests.find(route => url.origin === (route.origin ?? targetOrigin)
+      && url.pathname === route.path && route.method === entry.method);
+    const record = { entry, allowance, start: ++sequence, last: sequence, startedAt: performance.now() };
     byRequest.set(request, record);
     store(network, record);
   }
@@ -136,18 +138,24 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
     return { entries, watched: !reason, capture_window: since ? "step" : "session",
       ...(reason ? { reason } : {}), ...(dropped ? { dropped } : {}) };
   }
-  const pending = () => network.some(record => record.entry.state === "pending" || record.reading);
+  // Chrome never reports the end of a stream, or of a no-store answer the page
+  // didn't read. The suite can allow those by name, but only once answered.
+  const open = ({ entry, allowance }) => allowance && entry.state === "pending" && entry.status >= 200 && entry.status < 400;
+  const pending = () => network.some(record => (record.entry.state === "pending" && !open(record)) || record.reading);
   return {
     mark: () => sequence,
     async snapshot(since = 0, drainMs = DRAIN_MS) {
       const deadline = performance.now() + drainMs;
       // Drain in-flight work until the deadline. A long poll, dropped event or
       // detached listener makes absence unprovable and fails this window.
-      while ((pending() || unidentified.size) && !fault && performance.now() < deadline) await delay(10);
+      // An allowed request gets that wait once, at the end of the run, so a
+      // stream doesn't slow down every step.
+      while ((pending() || unidentified.size || (!since && network.some(open))) && !fault && performance.now() < deadline) await delay(10);
       if (unidentified.size) fault = "unidentified_page";
       const requestEntries = network.filter(record => record.last > since).map(record =>
         ({ ...record.entry, url: clean(record.entry.url), started_in_window: record.start > since,
-          ...(record.entry.error && { error: clean(record.entry.error) }) }));
+          ...(record.entry.error && { error: clean(record.entry.error) }),
+          ...(open(record) && { state: "open", open_reason: clean(record.allowance.reason) }) }));
       const issues = console.filter(record => record.last > since).map(({ entry }) =>
         ({ ...entry, text: clean(entry.text) }));
       const missing = fault || networkFault || (!mainDocumentObserved && "initial_navigation_unobserved")

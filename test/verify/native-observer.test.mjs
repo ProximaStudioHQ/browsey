@@ -21,7 +21,9 @@ function fixture(options) {
     const res = { request: () => req, status: () => status, headers: () => headers, fromServiceWorker: () => false,
       body: async () => { reads++; return Buffer.from(data); } };
     page.emit("request", req);
-    return { finish: () => { page.emit("response", res); page.emit(fail ? "requestfailed" : "requestfinished", req); }, reads: () => reads };
+    const answer = () => page.emit("response", res);
+    const finish = (event = fail ? "requestfailed" : "requestfinished") => { answer(); page.emit(event, req); };
+    return { answer, finish, reads: () => reads };
   }
   request(target, { doc: true }).finish();
   return { page, context, browser, observer, request };
@@ -165,4 +167,29 @@ test("free-form console and exception headers redact credentials", async () => {
   const result = await observer.snapshot();
   assert.equal(result.console.issues.length, 4);
   assert.doesNotMatch(JSON.stringify(result), /key-canary/);
+});
+
+test("only a named request that the server answered may stay open", async () => {
+  const openRequests = [{ method: "POST", path: "/beacon", reason: "Never read." }];
+  async function network(url, { status = 200, answer = true, allowed = openRequests } = {}) {
+    const { page, observer, request } = fixture({ openRequests: allowed });
+    const sent = request(url, { status });
+    if (answer) sent.answer();
+    const step = (await observer.snapshot(1)).network;
+    return { step, network: (await observer.snapshot()).network, page, sent, observer };
+  }
+  const named = await network("https://app.test/beacon?id=private");
+  assert.equal(named.network.watched, true);
+  assert.equal(named.step.watched, true);
+  const entry = named.network.entries.at(-1);
+  assert.deepEqual([entry.state, entry.status, entry.open_reason, entry.url], ["open", 200, "Never read.", "https://app.test/beacon"]);
+  named.sent.finish("requestfailed");
+  const broken = (await named.observer.snapshot()).network;
+  assert.equal(broken.failing.length, 1, "breaking later is a failed request");
+  assert.equal(broken.entries.at(-1).open_reason, undefined);
+
+  for (const [url, options] of [["https://app.test/beacon", { allowed: [] }], ["https://app.test/beacon", { allowed: [{ ...openRequests[0], method: "GET" }] }],
+    ["https://app.test/beacon", { answer: false }], ["https://app.test/beacon", { status: 503 }], ["https://app.test/beacon/2"], ["https://other.test/beacon"]]) {
+    assert.equal((await network(url, options)).network.reason, "pending_requests", url + JSON.stringify(options));
+  }
 });

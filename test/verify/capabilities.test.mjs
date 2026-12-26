@@ -75,7 +75,8 @@ test("failure artifact references survive a short form value that occurs in loca
 test("coverage rejects a provider attesting the wrong window or claiming clean after dropping events", async () => {
   const { createVerificationObservation } = await import("../../src/verify/observation.mjs");
   const { emptyWindow } = await import("../support/verify-observation.mjs");
-  for (const override of [{ capture_window: "step" }, { dropped: 1 }, { reason: "disconnected" }, { entries: [{ state: "pending" }] }]) {
+  for (const override of [{ capture_window: "step" }, { dropped: 1 }, { reason: "disconnected" }, { entries: [{ state: "pending" }] },
+    { entries: [{ state: "open" }] }]) {
     const observation = createVerificationObservation(plan(), []);
     const report = emptyWindow();
     Object.assign(report.network, override);

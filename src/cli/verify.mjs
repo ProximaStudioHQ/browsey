@@ -48,7 +48,8 @@ Options:
   --target-origin <origin>  Require each initial suite URL to use this HTTP(S) origin.
   --expected-suites <n>  Reject an unexpected file count before running any suite.
   --expected-sha256 <hex>  Check one suite file's SHA-256 before running it.
-  --no-ignores      Refuse channel ignore patterns, including anchored patterns.
+  --no-ignores      Refuse channel ignore patterns, including anchored patterns,
+                    and suites that allow open requests.
   --provider <name> Browser runtime: "local" (default) drives local Chromium;
                     "steel" drives a hosted Steel session (requires STEEL_API_KEY
                     in the environment; optional STEEL_USE_PROXY / STEEL_SOLVE_CAPTCHA).
@@ -192,6 +193,7 @@ function validateGate(plan, { requireOutcome, noIgnores, targetOrigin }, project
   if (requireOutcome && outcomeCount(plan) === 0) {
     throw new SuiteError("Declare an independent application outcome in expect at or after the last mutation. Put request proof on the step that triggers it, or check the final page.");
   }
+  if (noIgnores && plan.open_requests) throw new SuiteError("This gate disallows open_requests.");
   for (const check of [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)]) {
     if (noIgnores && check.ignore) {
       throw new SuiteError("This gate disallows network and console ignore patterns.");
@@ -429,6 +431,9 @@ function formatSummary(result) {
   }
   if (result.summary?.driver_error) {
     lines.push(`  driver error: ${result.summary.driver_error}`);
+  }
+  for (const { method, url, status, count, reason } of result.coverage?.network?.open ?? []) {
+    lines.push(`  still open, allowed by the suite: ${count} × ${method} ${url} ${status} (${reason})`);
   }
   if (!result.coverage?.complete) {
     for (const channel of ["network", "console"]) {

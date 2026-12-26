@@ -1141,6 +1141,13 @@ test("CI can reject missing suites and disallow exceptions before any mutation",
       assert.match(cap.errText(), /suite files|positive integer|ignore patterns/);
     }
   });
+  const open = { target: "http://localhost", steps: [{ click: "#submit", expect: { visible: "Receipt" } }],
+    open_requests: [{ method: "GET", path: "/events", reason: "A live stream." }] };
+  await withTempSuite(JSON.stringify(open), async file => {
+    const cap = createCapture();
+    assert.equal(await runVerifyCli([file, "--no-ignores"], { ...cap, createClient() { assert.fail("started a browser"); } }), 2);
+    assert.match(cap.errText(), /open_requests/);
+  });
 });
 
 test("an interrupt during dispatch aborts the operation but leaves cleanup independent", async () => {
