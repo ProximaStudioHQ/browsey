@@ -196,6 +196,13 @@ test("a request can outlast a step that claims nothing about requests, but not t
   assert.equal(typed.coverage.network.running.length, 1);
   assert.ok(!JSON.stringify(typed).includes("canary-15"));
 
+  // A provider that calls its window complete while it lists a running request.
+  const contradiction = { watched: true, running: [slow] };
+  assert.equal((await run({ step: contradiction, expect: "no_failed_requests" })).steps[0].ok, false);
+  assert.equal((await run({ end: contradiction })).ok, false);
+  const stray = await run({ step: {}, console: { running: named.running } });
+  assert.ok(!JSON.stringify(stray).includes("canary-15"));
+
   let reads = 0;
   const later = await run({ within_ms: 5000, text: () => ++reads > 1 ? "Loading" : "Idle" });
   assert.equal(later.ok, true, "the page is checked again while the request runs");

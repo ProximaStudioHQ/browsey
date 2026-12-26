@@ -83,7 +83,8 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
             const gap = (reason === "step_boundary_unavailable" && reason)
               || (block.reason !== "pending_requests" && block.reason) || (block.dropped && "event_limit")
               || (![expectedWindow, "full"].includes(block.capture_window) && "partial_window") || block.reason
-              || (name === "network" && block.entries.some(event => event.state === "pending") && "pending_requests");
+              || (name === "network" && (block.running?.length > 0 || block.entries.some(event => event.state === "pending"))
+                && "pending_requests");
             if (gap || block.watched !== true) {
               report[name] = { ...block, watched: false, reason: gap || "unwatched" };
             }
@@ -118,10 +119,9 @@ export function observationCoverage(report) {
       events: block?.entries?.length ?? 0,
       ...(block?.reason ? { reason: block.reason } : {}),
       ...(block?.dropped ? { dropped: block.dropped } : {}),
-      ...(block?.running ? { running: block.running } : {}),
     };
   }
-  const network = channel(report?.network);
+  const network = { ...channel(report?.network), ...(report?.network?.running && { running: report.network.running }) };
   const console = channel(report?.console);
   return { complete: network.complete && console.complete, network, console };
 }
