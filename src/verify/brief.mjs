@@ -22,6 +22,7 @@ export function briefResult(run) {
     steps: run.steps.map(step => ({
       operation: step.action?.type ?? step.command?.[0] ?? step.kind, ok: step.ok,
       ...(ignored(step.assertions) > 0 && { ignored: ignored(step.assertions) }),
+      ...(step.coverage?.network.running && { running: step.coverage.network.running }),
       ...(step.checkpoint && { checkpoint: step.checkpoint, image: ref(step.image) }),
       ...(step.receipt?.ok === false && { label: step.receipt.label, error: step.receipt.error?.message }),
       ...(step.skipped ? { skipped: step.skip_reason } : { duration_ms: step.duration_ms }),

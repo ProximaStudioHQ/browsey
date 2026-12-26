@@ -166,3 +166,13 @@ test("free-form console and exception headers redact credentials", async () => {
   assert.equal(result.console.issues.length, 4);
   assert.doesNotMatch(JSON.stringify(result), /key-canary/);
 });
+
+test("a window names every unfinished request, including one that began earlier", async () => {
+  const { observer, request } = fixture({ sensitiveValues: ["opaque-private"] });
+  const slow = request("https://app.test/slow/opaque-private?key=1");
+  const { network } = await observer.snapshot(observer.mark());
+  assert.equal(network.reason, "pending_requests");
+  assert.deepEqual(network.running, [{ method: "POST", url: "[redacted-command-value]", status: null }]);
+  slow.finish();
+  assert.equal("running" in (await observer.snapshot()).network, false);
+});

@@ -109,6 +109,7 @@ export function observationCoverage(report) {
       events: block?.entries?.length ?? 0,
       ...(block?.reason ? { reason: block.reason } : {}),
       ...(block?.dropped ? { dropped: block.dropped } : {}),
+      ...(block?.running ? { running: block.running } : {}),
     };
   }
   const network = channel(report?.network);

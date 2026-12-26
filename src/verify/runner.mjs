@@ -13,6 +13,7 @@ import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
 import { evaluateChecks, needsMap, needsBefore, readState, scrubFacts } from "./checks.mjs";
 import { captureFailure, captureImage, captureObservation } from "./diagnostics.mjs";
+import { DRAIN_MS } from "./native-observer.mjs";
 import { createVerificationObservation, observationCoverage, submittedValues, typingValues } from "./observation.mjs";
 import { PAGE_ASSERTION_KINDS } from "./page-assertions.mjs";
 import { outcomeCount } from "./suite.mjs";
@@ -114,6 +115,8 @@ export async function runPlan(plan, options = {}) {
     ...(step.observation_receipt && { observation_receipt: safe(step.observation_receipt) }),
     ...(step.preparation_receipt && { preparation_receipt: safe(step.preparation_receipt) }),
     ...(step.driver_error && { driver_error: safe(step.driver_error) }),
+    ...(step.coverage?.network.running && { coverage: { ...step.coverage,
+      network: { ...step.coverage.network, running: safe(step.coverage.network.running) } } }),
   }));
   return {
     suite: safe(plan.suite), ok, outcome_declared: declared > 0, steps: publicSteps, runChecks: safe(runChecks), coverage, failure, evidence_refs: evidenceRefs,
@@ -142,6 +145,17 @@ function rememberPrivateValues({ sensitiveValues, typing, typedInSession }, step
   if (step.kind === "command" && step.secret === false) {
     typing.push(...publicCommandLogValues(step.command).filter(value => found.includes(value.typing)));
   }
+}
+
+// A step can end while a request is running, for example behind a loading state
+// or before a cancel. That doesn't count against a step that claims nothing
+// about requests. Its result names the request, and the run still fails unless
+// every request has finished by the end.
+const REQUEST_CLAIMS = new Set(["request", "no_failed_requests", "project_check"]);
+const claimsRequests = step => step.expects.some(check => REQUEST_CLAIMS.has(check.kind));
+function observed(step, { complete, console, network }) {
+  return complete || (console.complete && network.reason === "pending_requests"
+    && network.running?.length > 0 && !claimsRequests(step));
 }
 
 async function runStep(step, run) {
@@ -187,8 +201,9 @@ async function runStep(step, run) {
     if (step.kind === "action" && dispatched && proved) state.durations = [result.duration_ms];
     if (dispatched) phase = proved ? "observation" : "proof";
     await observeExpectations(step, state, result, mark, dispatched && proved);
-    if (dispatched && proved && result.coverage.complete) phase = "assertion";
-    result.ok = dispatched && proved && result.coverage.complete && result.assertions.every(check => check.ok);
+    const covered = observed(step, result.coverage);
+    if (dispatched && proved && covered) phase = "assertion";
+    result.ok = dispatched && proved && covered && result.assertions.every(check => check.ok);
     if (result.ok && step.checkpoint) {
       phase = "evidence";
       result.image = await captureImage(state);
@@ -219,12 +234,13 @@ async function observeExpectations(step, state, result, mark, ready) {
       state.after = await readState(state.client, state.sessionId, state.context);
       result.observation_receipt = state.after.receipt;
     }
-    const drainMs = step.within_ms ? Math.max(0, deadline - performance.now()) : undefined;
+    const left = Math.max(0, deadline - performance.now());
+    const drainMs = !step.within_ms ? undefined : claimsRequests(step) ? left : Math.min(left, DRAIN_MS);
     result.assertions = await evaluateWindow(step.expects, state, mark, [], drainMs);
     result.coverage = observationCoverage(state.report);
     const failures = result.assertions.filter(check => !check.ok);
     const remaining = deadline - performance.now();
-    if (!ready || !result.coverage.complete || !failures.length || remaining <= 0) return;
+    if (!ready || !observed(step, result.coverage) || !failures.length || remaining <= 0) return;
     if (failures.some(check => check.details?.unavailable || ["no_console_errors", "no_failed_requests", "action_duration"].includes(check.kind))) return;
     await delay(Math.min(75, remaining));
   }
@@ -237,7 +253,8 @@ async function evaluateWindow(checks, state, since, steps = [], drainMs) {
   const pageResults = await evaluateChecks(live, state);
   state.report = await state.observation.snapshot(since, drainMs);
   for (const channel of ["console", "network"]) {
-    const gaps = steps.flatMap((step, i) => step.coverage?.[channel]?.complete === false ? [i + 1] : []);
+    // A step only passes with a gap when a request it made no claim about was running.
+    const gaps = steps.flatMap((step, i) => step.coverage?.[channel]?.complete === false && !step.ok ? [i + 1] : []);
     if (gaps.length || state.startup?.[channel]?.complete === false) {
       state.report[channel] = { ...state.report[channel], watched: false,
         reason: state.report[channel].reason || state.startup?.[channel]?.reason || "incomplete_step", incomplete_steps: gaps };
