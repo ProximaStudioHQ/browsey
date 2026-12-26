@@ -16,6 +16,8 @@ any unverified behavior.
 
 ## Contributing
 
+Browsey has one home, [ProximaStudioHQ/browsey](https://github.com/ProximaStudioHQ/browsey). Send code, fixes and bug reports there.
+
 For changes to Browsey itself, use Node.js 20.9 or later on macOS or Linux.
 Run `npm ci` and `npm run check` from the repository root. For changes to
 browser behavior, also run `npm run test:browser` with a working Chromium
