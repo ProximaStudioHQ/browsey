@@ -450,3 +450,50 @@ test("echoed form values mask matching lines while preserving independent observ
   assert.equal(scrubPublicReceiptKnownValues(receipt, ["Order saved\nName"]).page_map.text, marker);
   assert.equal(receipt.page_map.text, text);
 });
+
+test("a value the page wraps over two lines hides the whole text", async () => {
+  const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
+  const receipt = { page_map: { text: "You typed blue\nberry\nOrder saved" } };
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["blue berry"]).page_map.text,
+    "[redacted-command-value]",
+  );
+  // Also when a shorter value already hides its first line.
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["blue", "blue berry"]).page_map.text,
+    "[redacted-command-value]",
+  );
+});
+
+test("typing a word that is part of the mask hides its own line and no other", async () => {
+  const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
+  const receipt = { page_map: { text: "Order form\nColor: red\nTotal: 5" } };
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["red"]).page_map.text,
+    "Order form\n[redacted-command-value]\nTotal: 5",
+  );
+  // The lines around a hidden one don't count as one value.
+  assert.equal(
+    scrubPublicReceiptKnownValues(receipt, ["red", "Order form Total: 5"]).page_map.text,
+    "Order form\n[redacted-command-value]\nTotal: 5",
+  );
+});
+
+test("labels from the page are scrubbed wherever they turn up, Browsey's own are kept", async () => {
+  const { scrubPublicReceiptKnownValues } = await import("../../src/core/commands.mjs");
+  const safe = scrubPublicReceiptKnownValues({
+    label: "timeout",
+    error: { label: "timeout" },
+    page: { elements: [{ role: "button", label: "Sign in as timeout" }, { role: "button", label: "2 guests" }] },
+  }, ["timeout", "2"]);
+  assert.deepEqual([safe.label, safe.error.label], ["timeout", "timeout"]);
+  assert.deepEqual(safe.page.elements.map(({ label }) => label), ["[redacted-command-value]", "2 guests"]);
+});
+
+test("a typed value counts as secret unless the caller says otherwise", () => {
+  const command = ["fill", "@e3", "kiln"];
+  assert.equal(validateCommandInput({ command, secret: false }).input.secret, false);
+  assert.equal(Object.hasOwn(validateCommandInput({ command }).input, "secret"), false);
+  assert.equal(Object.hasOwn(validateCommandInput({ command, secret: true }).input, "secret"), false);
+  assert.match(validateCommandInput({ command, secret: "no" }).message, /secret must be a boolean/);
+});

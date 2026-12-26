@@ -1,17 +1,25 @@
 import { applyEmulation } from "../providers/local/emulation.mjs";
 import { chromium } from "playwright-core";
-import { publicCommandSensitiveValues } from "../core/commands.mjs";
+import { publicCommandLogValues, publicCommandSensitiveValues } from "../core/commands.mjs";
 import { observePage } from "./native-observer.mjs";
 
+// A typed value counts as secret unless its step says `secret: false`.
 export function submittedValues(plan) {
   return [...new Set(plan.steps.flatMap(step => step.kind === "command"
-    ? publicCommandSensitiveValues(step.command)
-    : [step.action?.value]).filter(value => typeof value === "string" && value.length))];
+    ? (step.secret === false ? [] : publicCommandSensitiveValues(step.command))
+    : (step.action?.secret === false ? [] : [step.action?.value]))
+    .filter(value => typeof value === "string" && value.length))];
+}
+
+// `type` presses one key at a time, so the page can also log each beginning.
+export function typingValues(plan) {
+  return plan.steps.flatMap(step => step.kind === "command" && step.secret !== false
+    ? publicCommandLogValues(step.command).filter(value => typeof value !== "string") : []);
 }
 
 // One source owns the whole run. A mark delimits a step, while snapshot(0)
 // includes startup, between-step events, and the last assertion's observation.
-export function createVerificationObservation(plan, sensitiveValues) {
+export function createVerificationObservation(plan, sensitiveValues, typing = typingValues(plan)) {
   const requestChecks = [...plan.runChecks, ...plan.steps.flatMap(step => step.expects)].filter(check => check.kind === "request");
   const fieldChecks = requestChecks.filter(check => check.field);
   let source;
@@ -43,7 +51,8 @@ export function createVerificationObservation(plan, sensitiveValues) {
         throw new Error("Verification requires one initial blank page.");
       }
       page = pages[0];
-      source = observePage(page, { fieldChecks, requestChecks, sensitiveValues, target: plan.target });
+      source = observePage(page, { fieldChecks, requestChecks, sensitiveValues,
+        typingValues: typing, target: plan.target });
       if (plan.viewport) await page.setViewportSize(plan.viewport);
       if (plan.emulation) await applyEmulation(page, plan.viewport, plan.emulation);
     },

@@ -12,8 +12,8 @@ const TOP_LEVEL_FIELDS = new Set([
 const ACTION_FIELDS = Object.freeze({
   navigate: new Set(["type", "url"]),
   click: new Set(["type", "target"]),
-  fill: new Set(["type", "target", "value"]),
-  select: new Set(["type", "target", "value"]),
+  fill: new Set(["type", "target", "value", "secret"]),
+  select: new Set(["type", "target", "value", "secret"]),
   check: new Set(["type", "target"]),
   uncheck: new Set(["type", "target"]),
 });
@@ -108,7 +108,15 @@ function normalizeAction(action) {
     if (typeof action.value !== "string") {
       return failure(`${action.type} value must be a string.`);
     }
-    return success({ type: action.type, target: target.value, value: action.value });
+    if (action.secret !== undefined && typeof action.secret !== "boolean") {
+      return failure(`${action.type} secret must be a boolean.`);
+    }
+    return success({
+      type: action.type,
+      target: target.value,
+      value: action.value,
+      ...(action.secret === false ? { secret: false } : {}),
+    });
   }
 
   return success({ type: action.type, target: target.value });

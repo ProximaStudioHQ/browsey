@@ -6,12 +6,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { LABEL } from "../core/labels.mjs";
+import { SESSION_TYPED_VALUES } from "../core/provider-context.mjs";
+import { publicCommandLogValues } from "../core/commands.mjs";
 import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
 import { evaluateChecks, needsMap, needsBefore, readState, scrubFacts } from "./checks.mjs";
 import { captureFailure, captureImage, captureObservation } from "./diagnostics.mjs";
-import { createVerificationObservation, observationCoverage, submittedValues } from "./observation.mjs";
+import { createVerificationObservation, observationCoverage, submittedValues, typingValues } from "./observation.mjs";
 import { PAGE_ASSERTION_KINDS } from "./page-assertions.mjs";
 import { outcomeCount } from "./suite.mjs";
 
@@ -22,11 +24,12 @@ export function defaultClient(options = {}) {
 export async function runPlan(plan, options = {}) {
   const client = options.client ?? defaultClient(options);
   const sensitiveValues = submittedValues(plan);
-  const observation = createVerificationObservation(plan, sensitiveValues);
+  const typing = typingValues(plan);
+  const observation = createVerificationObservation(plan, sensitiveValues, typing);
   const context = { ...options.context, [PAGE_INSTRUMENTATION]: observation };
-  const run = { client, context, observation, sensitiveValues,
+  const run = { client, context, observation, sensitiveValues, typing,
     baselineRoot: options.baselineRoot, projectChecks: options.projectChecks, target: plan.target,
-    sessionId: null, durations: [], before: null, after: null, report: null };
+    sessionId: null, typedInSession: null, durations: [], before: null, after: null, report: null };
   const steps = [];
   const evidenceRefs = [];
   let startFailure = null;
@@ -38,6 +41,7 @@ export async function runPlan(plan, options = {}) {
   try {
     const start = await client.start_session(buildStartInput(plan), context);
     run.sessionId = start.session_id ?? start.session?.session_id ?? null;
+    run.typedInSession = client[SESSION_TYPED_VALUES]?.(run.sessionId);
     collectEvidenceRefs(evidenceRefs, start);
     if (!start.ok) startFailure = start;
     context.signal?.throwIfAborted();
@@ -104,7 +108,9 @@ export async function runPlan(plan, options = {}) {
   const publicSteps = steps.map(step => ({
     ...step, receipt: safe(step.receipt), assertions: safe(step.assertions),
     ...(step.command && { command: [step.command[0], ...safe(step.command.slice(1))] }),
-    ...(step.action?.target && { action: { ...step.action, target: safe(step.action.target) } }),
+    ...(step.action && { action: { ...step.action,
+      ...(step.action.target && { target: safe(step.action.target) }),
+      ...(step.action.url && safe({ url: step.action.url })) } }),
     ...(step.observation_receipt && { observation_receipt: safe(step.observation_receipt) }),
     ...(step.preparation_receipt && { preparation_receipt: safe(step.preparation_receipt) }),
     ...(step.driver_error && { driver_error: safe(step.driver_error) }),
@@ -123,6 +129,19 @@ export async function runPlan(plan, options = {}) {
 function provedAction(receipt) {
   return receipt?.ok === true && receipt.action?.proof?.passed === true
     && ["completed", "not_needed"].includes(receipt.action.execution?.state);
+}
+
+// The browser can find that a value marked as ordinary went into a password
+// field. From then on the report, the observer and the screenshots hide it too,
+// along with the beginnings the page logged if it was typed key by key.
+function rememberPrivateValues({ sensitiveValues, typing, typedInSession }, step) {
+  const found = [...(typedInSession?.() ?? [])];
+  for (const value of found) {
+    if (!sensitiveValues.includes(value)) sensitiveValues.push(value);
+  }
+  if (step.kind === "command" && step.secret === false) {
+    typing.push(...publicCommandLogValues(step.command).filter(value => found.includes(value.typing)));
+  }
 }
 
 async function runStep(step, run) {
@@ -149,10 +168,15 @@ async function runStep(step, run) {
       phase = "dispatch";
       outcome = "uncertain";
       started = performance.now();
-      result.receipt = step.kind === "action"
-        ? await client.run_action({ session_id: sessionId, action: step.action, postcondition: step.postcondition,
-            ...(step.timeout_ms && { timeout_ms: step.timeout_ms }) }, context)
-        : await client.run_command({ session_id: sessionId, command: step.command }, context);
+      try {
+        result.receipt = step.kind === "action"
+          ? await client.run_action({ session_id: sessionId, action: step.action, postcondition: step.postcondition,
+              ...(step.timeout_ms && { timeout_ms: step.timeout_ms }) }, context)
+          : await client.run_command({ session_id: sessionId, command: step.command,
+              ...(step.secret === false && { secret: false }) }, context);
+      } finally {
+        rememberPrivateValues(run, step);
+      }
       result.duration_ms = Math.ceil(performance.now() - started);
       outcome = step.kind === "action" ? result.receipt.action?.execution?.state ?? "uncertain"
         : result.receipt.ok ? "completed" : "uncertain";

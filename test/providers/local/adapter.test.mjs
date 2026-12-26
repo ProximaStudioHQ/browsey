@@ -11,6 +11,7 @@ import {
   createSessionLeaseRuntimeContext,
   createStartRuntimeContext,
   createStopRuntimeContext,
+  createTypedValuesContext,
 } from "../../../src/core/provider-context.mjs";
 import { STATUS } from "../../../src/core/statuses.mjs";
 import { createLocalAdapter } from "../../../src/providers/local/index.mjs";
@@ -728,6 +729,49 @@ test("a failed value command keeps its echo redaction pending for the next evide
   assert.doesNotMatch(JSON.stringify(next), new RegExp(secret));
   assert.doesNotMatch(JSON.stringify(evidence.writes), new RegExp(secret));
   assert.match(JSON.stringify(next.evidence.console), /redacted-command-value/);
+});
+
+test("a value typed earlier in the session stays out of every later log", async () => {
+  const secret = "BROWSEY_LATER_LOG_CANARY_5c02";
+  const network = [];
+  const shell = createShell({}, { network });
+  const evidence = evidenceStore();
+  const adapter = createLocalAdapter({ runShell: shell });
+  const base = { idFactory: ids(), artifact_store: evidence.store };
+  const { session_id } = await adapter.start_session({}, base);
+  const context = createTypedValuesContext(base, () => [secret]);
+
+  for (const step of [1, 2, 3]) {
+    shell.consoleBuffer.push({ type: "log", text: `step ${step} sends ${JSON.stringify({ secret })}` });
+    network.splice(0, network.length, { url: `https://a.test/login?p=${secret}`, status: 200 });
+    const receipt = await adapter.run_command({ session_id, command: ["click", "#go"] }, context);
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.evidence.console.entries.length, 1);
+    assert.doesNotMatch(JSON.stringify([receipt, evidence.writes]), new RegExp(secret));
+  }
+});
+
+test("the log of a command that presses keys holds no beginning of what it typed", async () => {
+  for (const command of [
+    ["type", "#p", "Quillon-7731"],
+    ["keyboard", "type", "Quillon-7731"],
+  ]) {
+    const shell = createShell({}, {
+      consoleMessages: ["Q", "Qui", "Quillon-773"].map((text) => ({ type: "log", text: `now ${text}` })),
+    });
+    const evidence = evidenceStore();
+    const adapter = createLocalAdapter({ runShell: shell });
+    const context = { idFactory: ids(), artifact_store: evidence.store };
+    const { session_id } = await adapter.start_session({}, context);
+
+    const typing = await adapter.run_command({ session_id, command }, context);
+    assert.equal(typing.ok, true, JSON.stringify(typing));
+    assert.doesNotMatch(JSON.stringify([typing, evidence.writes]), /Qui/);
+
+    shell.consoleBuffer.push({ type: "log", text: "Quite something else" });
+    const later = await adapter.run_command({ session_id, command: ["click", "#go"] }, context);
+    assert.equal(later.evidence.console.entries[0].text, "Quite something else");
+  }
 });
 
 test("run_command open updates current_url and re-injects the observer", async () => {

@@ -27,6 +27,7 @@ import {
   getProviderContext,
   getSessionLeaseRuntimeContext,
   getStartRuntimeContext,
+  getTypedValues,
   getStopRuntimeContext,
   withoutOperationRuntimeContext,
 } from "../../core/provider-context.mjs";
@@ -40,7 +41,7 @@ import {
 import { validatePageMapInput } from "../../core/validation.mjs";
 import {
   denyFilterCommand,
-  publicCommandSensitiveValues,
+  publicCommandLogValues,
   summarizePublicCommandOutput,
 } from "../../core/commands.mjs";
 import {
@@ -583,7 +584,7 @@ export class LocalAdapter {
     const suppressRawEvidence = internalAction?.suppress_raw_evidence === true;
     const commandSensitiveValues = internalAction || session.instrumented
       ? []
-      : publicCommandSensitiveValues(input.command);
+      : publicCommandLogValues(input.command);
     for (const value of commandSensitiveValues) {
       session.pending_evidence_values.add(value);
     }
@@ -748,19 +749,22 @@ export class LocalAdapter {
         // unrecordable with an eval-injected observer). On every other step the
         // observer was primed before the command ran — the window is full.
         const captureWindow = command.verb === "open" ? "post-load" : "full";
-        const pendingEvidenceValues = [...session.pending_evidence_values];
+        const typedValues = [
+          ...session.pending_evidence_values,
+          ...getTypedValues(context),
+        ];
         const consoleEvidence = await this.#captureConsoleEvidence(
           session,
           input.timeout_ms,
           context,
-          pendingEvidenceValues,
+          typedValues,
         );
         const networkEvidence = await this.#captureNetworkEvidence(
           session,
           input.timeout_ms,
           context,
           captureWindow,
-          pendingEvidenceValues,
+          typedValues,
         );
         evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
         if (command.verb === "click") evidence.pointer ??= { on_target: null, tag: null };
@@ -1250,7 +1254,8 @@ export class LocalAdapter {
     // Once both accumulating native buffers were read successfully, every
     // entry that could contain an older submitted value has crossed this
     // provenance-aware redaction pass. Failed reads keep the values pending so
-    // a later successful delta cannot disclose them.
+    // a later successful delta cannot disclose them. What the page logs from now
+    // on is covered by the session's typed values, which the client passes along.
     if (messages.ok && pageErrors.ok) {
       session.pending_evidence_values.clear();
     }

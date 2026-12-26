@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LABEL } from "../../src/core/labels.mjs";
-import { getStartRuntimeContext } from "../../src/core/provider-context.mjs";
+import { SESSION_TYPED_VALUES, getStartRuntimeContext } from "../../src/core/provider-context.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
 import { runAdhoc } from "../../src/verify/adhoc.mjs";
 import { runPlan } from "../../src/verify/runner.mjs";
@@ -39,7 +39,7 @@ function createFakeClient(options = {}) {
       };
     },
     async run_command(input) {
-      calls.push(["run_command", input.command]);
+      calls.push(["run_command", input.command, ...(Object.hasOwn(input, "secret") ? [input.secret] : [])]);
       const verb = input.command[0];
       // A diagnostic screenshot (issued by the runner on step failure) is not a
       // plan step: it does not consume a step index or a canned report.
@@ -1122,4 +1122,94 @@ test("runPlan passes storage_state through the real validation pipeline to start
     "./fixtures/auth.storage.json",
     "validation whitelisted storage_state instead of stripping it",
   );
+});
+
+test("runPlan passes on that a command step's value is not a secret", async () => {
+  const client = createFakeClient();
+  const result = await runPlan(parseSuite({
+    suite: "search",
+    target: "http://localhost:3000",
+    steps: [
+      { command: ["fill", "#password", "hunter2"] },
+      { command: ["fill", "#search", "kiln"], secret: false },
+    ],
+  }), { client });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(client.calls.filter(([, command]) => command?.[0] === "fill"), [
+    ["run_command", ["fill", "#password", "hunter2"]],
+    ["run_command", ["fill", "#search", "kiln"], false],
+  ]);
+});
+
+test("the report doesn't repeat a typed value that a later step or check names", async () => {
+  const suite = (secret) => parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [
+      { command: ["fill", "#password", "hunter2"], ...secret },
+      { command: ["find", "text", "hunter2", "click"], expect: { text_visible: "Hello hunter2" } },
+      { command: ["find", "text", "hunter2", "click"] },
+    ],
+  });
+  const result = await runPlan(suite({}), { client: createFakeClient() });
+  assert.equal(result.ok, false);
+  assert.equal(result.steps[1].assertions[0].kind, "text_visible");
+  assert.equal(result.steps[2].skipped, true);
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+
+  const marked = await runPlan(suite({ secret: false }), { client: createFakeClient() });
+  assert.match(JSON.stringify(marked.steps[1]), /Hello hunter2/);
+});
+
+test("the report hides a value marked as ordinary when the browser found it private", async () => {
+  const client = createFakeClient();
+  client[SESSION_TYPED_VALUES] = () => () => new Set(["hunter2"]);
+  const result = await runPlan(parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [
+      { command: ["fill", "#password", "hunter2"], secret: false },
+      { command: ["find", "text", "hunter2", "click"] },
+    ],
+    expect: [{ no_console_errors: { ignore: "hunter2" } }],
+  }), { client });
+  assert.equal(result.steps.length, 2);
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+});
+
+test("the report hides a typed value in the address of a later navigate action", async () => {
+  const result = await runPlan(parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [
+      { command: ["fill", "#password", "hunter2"] },
+      { action: { type: "navigate", url: "http://localhost:3000/u/hunter2" } },
+      { action: { type: "navigate", url: "http://hunter2.example.com/" } },
+      { command: ["fill", "#search", "http"] },
+      { action: { type: "navigate", url: "http://localhost:3000/orders" } },
+    ],
+    expect: ["no_console_errors"],
+  }), { client: createFakeClient() });
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
+  assert.deepEqual(result.steps.filter(step => step.action).map(step => step.action.url), [
+    "http://localhost:3000/[redacted-command-value]",
+    "http://[redacted-command-value]",
+    "http://localhost:3000/orders",
+  ]);
+});
+
+test("the report hides a private value when the step that typed it throws", async () => {
+  const client = createFakeClient();
+  client[SESSION_TYPED_VALUES] = () => () => new Set(["hunter2"]);
+  client.run_command = async () => { throw new Error("lost the page after typing hunter2"); };
+  const result = await runPlan(parseSuite({
+    suite: "sign in",
+    target: "http://localhost:3000",
+    steps: [{ command: ["fill", "#password", "hunter2"], secret: false }],
+    expect: ["no_console_errors"],
+  }), { client });
+  assert.equal(result.ok, false);
+  assert.match(JSON.stringify(result), /redacted-command-value/);
+  assert.doesNotMatch(JSON.stringify(result), /hunter2/);
 });

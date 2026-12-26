@@ -76,6 +76,13 @@ printf '%s' '{"action":{"type":"fill","target":{"role":"textbox","name":"Email"}
   | ./node_modules/.bin/browsey action <session-id> --input - --json
 ```
 
+Browsey hides every typed value, and any later page text or URL that contains
+it, until the session ends. To read the result of ordinary input such as a
+search word, add `"secret": false` to that `fill` or `select` action, or pass
+`--not-secret` to `command`. Browsey ignores that while a password, one-time code
+or card field on the page holds text. It can't check frames from another site, so
+never do this for passwords, codes or tokens.
+
 A click must say how Browsey should prove the effect:
 
 ```sh
@@ -425,6 +432,9 @@ of the committed JSON:
 a variable that isn't set **fails fast** (exit 2) naming the missing
 variable(s), rather than silently running with a blank value. Write `$${VAR}`
 to emit a literal `${VAR}` without interpolating it.
+
+To assert on text that includes ordinary typed input, add `"secret": false` to
+that command step, or inside the `action` of an action step.
 
 ## Driving the browser (runtime)
 

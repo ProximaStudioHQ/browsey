@@ -5,11 +5,13 @@ import path from "node:path";
 import test from "node:test";
 
 import { createBrowsey } from "browsey";
-import { getInternalActionContext } from "../src/actions/internal-context.mjs";
+import { getInternalActionContext, scrubInternalActionValue } from "../src/actions/internal-context.mjs";
 import {
   getOperationRuntimeContext,
   getStartRuntimeContext,
   getStopRuntimeContext,
+  getTypedValues,
+  SESSION_TYPED_VALUES,
 } from "../src/core/provider-context.mjs";
 import {
   LABEL,
@@ -1338,6 +1340,201 @@ test("submitted values stay scrubbed from later receipts until session teardown"
   assert.match(later.page_map.scope.requested.name, /redacted-command-value/);
 });
 
+test("a page can't bring a submitted value back as the name of a button or field", async () => {
+  const typed = "succeeded";
+  const adapter = createReceiptAdapter();
+  adapter.run_command = async (input, context) => ({
+    ...createReceipt({
+      operation: "run_command",
+      ok: false,
+      session_id: input.session_id,
+      provider: "fake",
+      label: LABEL.POSTCONDITION_FAILED,
+      error: {
+        label: LABEL.POSTCONDITION_FAILED,
+        message: "Not there.",
+        details: { observed_elements: [{ ref: "e1", role: "button", label: `Sign in ${typed}` }] },
+      },
+    }, context),
+  });
+  adapter.page_map = async (input, context) => createReceipt({
+    operation: "page_map",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    page_map: {
+      elements: [{ ref: "e1", role: "button", label: `Sign in ${typed}`, kind: typed, status: typed }],
+    },
+  }, context);
+  const browsey = createBrowsey({ adapter });
+
+  const failed = await browsey.run_command(
+    { session_id: "bsn_1", command: ["fill", "#password", typed] },
+    { trace: false },
+  );
+  assert.equal(failed.error.label, LABEL.POSTCONDITION_FAILED);
+  assert.equal(failed.error.details.observed_elements[0].label, "[redacted-command-value]");
+
+  const later = await browsey.page_map({ session_id: "bsn_1" }, { trace: false });
+  assert.equal(later.status, "succeeded");
+  assert.equal(later.label, LABEL.TASK_SUCCEEDED);
+  assert.doesNotMatch(JSON.stringify(later.page_map), /succeeded/);
+
+  const short = createBrowsey({ adapter: { ...adapter, page_map: async (input, context) => createReceipt({
+    operation: "page_map",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    page_map: { elements: [{ ref: "e1", role: "button", label: "Book 12:30" }] },
+  }, context) } });
+  await short.run_command({ session_id: "bsn_2", command: ["fill", "#guests", "2"] }, { trace: false });
+  const guests = await short.page_map({ session_id: "bsn_2" }, { trace: false });
+  assert.equal(guests.page_map.elements[0].label, "Book 12:30");
+});
+
+test("a provider learns everything typed in the session, by command or by action", async () => {
+  const page = createEchoBrowsey("kiln glaze", () => '"browsey:no-private-text"');
+  const known = () => page.contexts.map((context) => getTypedValues(context)).at(-1);
+
+  await page.act();
+  await page.look();
+  assert.deepEqual(known(), ["kiln glaze"]);
+  await page.look();
+  assert.deepEqual(known(), ["kiln glaze"]);
+
+  const marked = createEchoBrowsey("kiln glaze", () => '"browsey:no-private-text"');
+  await marked.type("#search", { secret: false });
+  await marked.look();
+  assert.deepEqual(getTypedValues(marked.contexts.at(-1)), []);
+});
+
+// A page that repeats what was typed, and what Browsey's look at its private
+// fields finds after the typing.
+function createEchoBrowsey(typed, check, onType = () => {}) {
+  const adapter = createActionAdapter();
+  const contexts = [];
+  const url = `https://example.test/echo?q=${typed}`;
+  adapter.observe_action_state = async () => ({
+    ok: true,
+    state: {
+      ...actionObservation("https://example.test/start"),
+      elements: [{
+        ref: "e1",
+        role: "textbox",
+        label: "Search",
+        text: "Search",
+        value: "",
+        visible: true,
+        enabled: true,
+        checked: null,
+        observed: { visible: true, enabled: true, checked: false, value: true },
+      }],
+    },
+  });
+  adapter.run_command = async (input, context) => {
+    const looking = JSON.stringify(input.command).includes("browsey:no-private-text");
+    if (input.command.includes(typed)) onType();
+    const stdout = looking ? check(context) : "true";
+    return createReceipt({
+      operation: "run_command",
+      ok: stdout !== null,
+      session_id: input.session_id,
+      provider: "fake",
+      current_url: url,
+      output: { stdout: stdout ?? "", stderr: "", result: null, exit_code: 0, killed: false },
+    }, context);
+  };
+  adapter.page_map = async (input, context) => contexts.push(context) && createReceipt({
+    operation: "page_map",
+    ok: true,
+    session_id: input.session_id,
+    provider: "fake",
+    current_url: url,
+    page_map: { url, text: `page copied ${typed}`, elements: [], structure: [{ role: "region", name: `Results ${typed}` }] },
+  }, context);
+  const browsey = createBrowsey({ adapter });
+  return {
+    contexts,
+    type: (field, extra) => browsey.run_command(
+      { session_id: "bsn_1", command: ["fill", field, typed], ...extra },
+      { trace: false },
+    ),
+    act: (extra) => browsey.run_action(
+      {
+        session_id: "bsn_1",
+        action: { type: "fill", target: { role: "textbox", name: "Search" }, value: typed, ...extra },
+        timeout_ms: 2000,
+      },
+      { trace: false },
+    ),
+    look: () => browsey.page_map({ session_id: "bsn_1" }, { trace: false }),
+  };
+}
+
+test("a value typed with secret: false stays readable, unless it was typed as a secret before", async () => {
+  const typed = "kiln glaze";
+  const page = createEchoBrowsey(typed, () => '"browsey:no-private-text"\n');
+
+  const receipt = await page.type("#search", { secret: false });
+  assert.equal(new URL(receipt.current_url).searchParams.get("q"), typed);
+  const later = await page.look();
+  assert.equal(later.ok, true);
+  assert.doesNotMatch(JSON.stringify(later), /redacted/);
+  assert.equal(later.page_map.text, `page copied ${typed}`);
+
+  await page.type("#password");
+  await page.type("#search", { secret: false });
+  assert.equal((await page.look()).page_map.text, "[redacted-command-value]");
+});
+
+test("a word that also occurs in Browsey's own answer about private fields stays readable", async () => {
+  // The provider hides an action's sensitive values in what it returns.
+  const page = createEchoBrowsey("text", (context) => JSON.stringify(
+    scrubInternalActionValue("browsey:no-private-text", context),
+  ));
+  await page.type("#search", { secret: false });
+  assert.equal((await page.look()).page_map.text, "page copied text");
+});
+
+test("secret: false doesn't count once a private field holds text, or when that can't be seen", async () => {
+  for (const answer of ['"browsey:private-text"', "", "null", null]) {
+    const typed = "kiln glaze";
+    const page = createEchoBrowsey(typed, () => answer);
+    const receipt = await page.type("#e1", { secret: false });
+    assert.doesNotMatch(JSON.stringify(receipt), /kiln/, String(answer));
+    assert.doesNotMatch(JSON.stringify(await page.look()), /kiln/, String(answer));
+  }
+});
+
+test("secret: false doesn't count when typing or the look at private fields breaks off", async () => {
+  const typed = "kiln glaze";
+  const lookFails = createEchoBrowsey(typed, () => { throw new Error("The page went away."); });
+  await lookFails.type("#e1", { secret: false });
+  assert.doesNotMatch(JSON.stringify(await lookFails.look()), /kiln/);
+
+  const typingFails = createEchoBrowsey(
+    typed, () => '"browsey:private-text"', () => { throw new Error("Lost after typing."); },
+  );
+  await typingFails.type("#e1", { secret: false });
+  assert.doesNotMatch(JSON.stringify(await typingFails.look()), /kiln/);
+
+  for (const check of [
+    () => '"browsey:private-text"',
+    () => { throw new Error("The page went away."); },
+  ]) {
+    for (const breaksOff of [false, true]) {
+      let times = 0;
+      const action = createEchoBrowsey(typed, check, () => {
+        times += 1;
+        if (breaksOff) throw new Error("Lost after typing.");
+      });
+      await action.act({ secret: false }).catch(() => {});
+      assert.equal(times, 1);
+      assert.doesNotMatch(JSON.stringify(await action.look()), /kiln/);
+    }
+  }
+});
+
 test("read-only wait text is not remembered as a secret in later page maps", async () => {
   const expected = "ABCD public assertion";
   const adapter = createReceiptAdapter();
@@ -1581,4 +1778,36 @@ test("a late browser success cannot mask an expired command deadline", async () 
   }, { trace: false });
   assert.equal(receipt.label, "timeout");
   assert.match(receipt.retry_hint, /before repeating/);
+});
+
+test("the last trace of an expired session still leaves out what was typed", async () => {
+  const typed = "kiln glaze";
+  const adapter = createReceiptAdapter();
+  const events = [];
+  const context = {
+    artifact_store: { async appendTraceEvent(_traceId, event) { events.push(event); } },
+  };
+  const answer = adapter.run_command;
+  adapter.run_command = async (input, providerContext) => input.command[0] === "fill"
+    ? answer.call(adapter, input, providerContext)
+    : createReceipt({
+        operation: "run_command",
+        ok: false,
+        session_id: input.session_id,
+        provider: "fake",
+        label: LABEL.SESSION_EXPIRED,
+        error: { label: LABEL.SESSION_EXPIRED, message: "Gone." },
+      }, providerContext);
+  const browsey = createBrowsey({ adapter });
+  await browsey.run_command({ session_id: "bsn_1", command: ["fill", "#password", typed] }, context);
+  const typedInSession = browsey[SESSION_TYPED_VALUES]("bsn_1");
+
+  const expired = await browsey.run_command(
+    { session_id: " bsn_1 ", command: ["find", "text", typed, "click"] },
+    context,
+  );
+  assert.equal(expired.label, LABEL.SESSION_EXPIRED);
+  assert.equal(events.filter((event) => event.type === "command.end").length, 2);
+  assert.doesNotMatch(JSON.stringify(events), /kiln/);
+  assert.deepEqual([...typedInSession()], [typed]);
 });

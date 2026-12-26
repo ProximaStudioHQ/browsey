@@ -4,9 +4,14 @@ import {
   traceRoot,
   writeTraceEvent,
 } from "./artifacts.mjs";
+import { publicCommandSensitiveValues } from "./commands.mjs";
 import { createActionId, createTraceId } from "./ids.mjs";
-import { redactEvidenceString, redactPublicUrl } from "./evidence.mjs";
-import { getProviderContext } from "./provider-context.mjs";
+import {
+  containsKnownValueInAnyCase,
+  redactEvidenceString,
+  redactPublicUrl,
+} from "./evidence.mjs";
+import { getProviderContext, getTypedValues } from "./provider-context.mjs";
 import { getInternalActionContext } from "../actions/internal-context.mjs";
 
 const SENSITIVE_KEY_FRAGMENTS = Object.freeze([
@@ -92,9 +97,19 @@ function summarizeTraceInput(operation, input, context = {}) {
   if (operation === "run_prompt" && typeof input.goal === "string") {
     summary.goal = `[redacted:${input.goal.length}]`;
   }
-  return operation === "run_action"
-    ? scrubKnownActionTraceValues(summary, collectActionTraceValues(input, context))
-    : summary;
+  return scrubKnownTraceValues(summary, collectKnownTraceValues(operation, input, context));
+}
+
+// A later step, or a check, can name what was typed before. One or two letters
+// are left alone, because they would blank out nearly every step.
+function collectKnownTraceValues(operation, input, context) {
+  return [
+    ...(operation === "run_action"
+      ? collectActionTraceValues(input, context)
+      : publicCommandSensitiveValues(input.command)
+        .filter((value) => value.length >= 3 && !/^\[redacted(?::\d+)?\]$/.test(value))),
+    ...getTypedValues(context).filter((value) => value.length >= 3),
+  ];
 }
 
 function collectActionTraceValues(input, context = {}) {
@@ -116,46 +131,28 @@ function collectStringLeaves(value) {
   return [];
 }
 
-function scrubKnownActionTraceValues(value, sensitiveValues, key = "") {
+function scrubKnownTraceValues(value, sensitiveValues, key = "") {
   if (sensitiveValues.length === 0) return value;
   if (typeof value === "string") {
-    if (["kind", "label", "operation", "provider", "role", "session_id", "status", "type"]
+    if (["kind", "operation", "provider", "role", "session_id", "type"]
       .includes(key)) return value;
     if (/^\[redacted(?::\d+)?\]$/.test(value)) return value;
-    return decodedTraceContainsAny(value, sensitiveValues)
+    return containsKnownValueInAnyCase(value, sensitiveValues)
       ? "[redacted-action-value]"
       : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubKnownActionTraceValues(item, sensitiveValues, key));
+    return value.map((item) => scrubKnownTraceValues(item, sensitiveValues, key));
   }
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
       Object.entries(value).map(([childKey, childValue]) => [
         childKey,
-        scrubKnownActionTraceValues(childValue, sensitiveValues, childKey),
+        scrubKnownTraceValues(childValue, sensitiveValues, childKey),
       ]),
     );
   }
   return value;
-}
-
-function decodedTraceContainsAny(value, sensitiveValues) {
-  const candidates = [String(value)];
-  let decoded = candidates[0];
-  for (let count = 0; count < 3; count += 1) {
-    const next = decoded
-      .replaceAll("+", " ")
-      .replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => (
-        Buffer.from(encoded.replaceAll("%", ""), "hex").toString("utf8")
-      ));
-    if (next === decoded) break;
-    candidates.push(next);
-    decoded = next;
-  }
-  return sensitiveValues.some((secret) => candidates.some((candidate) => (
-    candidate.toLowerCase().includes(secret.toLowerCase())
-  )));
 }
 
 function redactTraceValue(value, key = "", options = {}) {

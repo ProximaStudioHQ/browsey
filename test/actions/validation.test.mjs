@@ -411,3 +411,14 @@ test("rejects invalid envelopes, unions, metadata, and postconditions", () => {
     assertInvalid(input);
   }
 });
+
+test("fill and select can say that their value is not a secret", () => {
+  const check = (action) => validateRunActionInput({
+    session_id: "bsn_1", action, postcondition: { kind: action.type === "click" ? "url_changed" : "none" },
+  });
+  const target = { role: "textbox", name: "Search" };
+  assert.equal(check({ type: "fill", target, value: "kiln", secret: false }).input.action.secret, false);
+  assert.equal(Object.hasOwn(check({ type: "fill", target, value: "kiln" }).input.action, "secret"), false);
+  assert.equal(check({ type: "select", target, value: "kiln", secret: "no" }).ok, false);
+  assert.equal(check({ type: "click", target, secret: false }).ok, false);
+});

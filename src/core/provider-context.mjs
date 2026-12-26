@@ -3,6 +3,7 @@ const OPERATION_RUNTIME_CONTEXT = Symbol("browsey.operation-runtime-context");
 const SESSION_LEASE_RUNTIME_CONTEXT = Symbol("browsey.session-lease-runtime-context");
 const START_RUNTIME_CONTEXT = Symbol("browsey.start-runtime-context");
 const STOP_RUNTIME_CONTEXT = Symbol("browsey.stop-runtime-context");
+const TYPED_VALUES_CONTEXT = Symbol("browsey.typed-values-context");
 
 export function createProviderContext(context = {}, provider) {
   const normalizedProvider = normalizeNonEmptyString(provider);
@@ -121,6 +122,20 @@ export function getStopRuntimeContext(context = {}) {
     return null;
   }
   return runtime;
+}
+
+// A client method for reports about a session. It returns a function that says
+// what was typed so far, also after the session has ended.
+export const SESSION_TYPED_VALUES = Symbol("browsey.session_typed_values.v1");
+
+// What was typed in the session so far, so that providers and traces can keep it
+// out of what they save. `read` is asked each time, because it grows.
+export function createTypedValuesContext(context = {}, read = () => []) {
+  return writeInternalRecord(context, TYPED_VALUES_CONTEXT, read);
+}
+
+export function getTypedValues(context = {}) {
+  return [...(readInternalRecord(context, TYPED_VALUES_CONTEXT)?.() ?? [])];
 }
 
 function writeInternalRecord(context, symbol, value) {

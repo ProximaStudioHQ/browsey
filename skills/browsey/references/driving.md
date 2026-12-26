@@ -136,6 +136,17 @@ and command arguments such as passwords, headers, storage state, and CDP URLs.
 Page text and screenshots can still contain application or user data, so treat
 evidence as sensitive unless the target application is known to be public.
 
+A typed value counts as a secret: for the rest of the session, any page text,
+URL, or name of a button or field that contains it comes back as
+`[redacted-command-value]`, and Browsey's logs leave it out. When the value is
+ordinary input, such as a search word or a chat message whose result you need to
+read, say so on that step: `"secret": false` in a `fill` or `select` action or
+in the `run_command` body, or `--not-secret` on the CLI `command`. Never do this
+for passwords, codes, tokens or card details. A value that was typed as a secret
+earlier in the session stays hidden. Browsey ignores the mark while a password,
+one-time code or card field on the page holds text, but it can't check frames
+from another site.
+
 `screenshot` preserves the old no-option capture and also accepts typed
 `detail` (`low`, `standard`, `high`), viewport/element/region/full-page target,
 PNG/JPEG format, JPEG quality, and annotation controls. Detail is a
