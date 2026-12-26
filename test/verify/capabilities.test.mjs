@@ -183,13 +183,17 @@ test("a request can outlast a step that claims nothing about requests, but not t
     assert.ok(waits.some(wait => wait > 500), "a claim waits for its requests");
     waits.length = 0;
   }
-  for (const gap of [{ step: { ...pending, reason: "event_limit" } }, { step: { ...pending, running: [] } },
+  for (const gap of [{ step: { ...pending, reason: "event_limit" } }, { step: { ...pending, dropped: 1 } },
+    { step: { ...pending, capture_window: "partial" } }, { step: { ...pending, running: [] } },
+    { step: { ...pending, running: "GET /slow" } }, { step: { ...pending, running: [null] } },
     { console: { watched: false, reason: "event_limit" } }]) {
     assert.equal((await run(gap)).steps[0].ok, false, JSON.stringify(gap));
   }
 
-  const typed = await run({ command: ["fill", "#name", "canary-15"], step: { ...pending, running: [{ ...slow, url: "https://app.test/canary-15" }] } });
-  assert.equal(typed.ok, true);
+  const named = { ...pending, running: [{ ...slow, url: "https://app.test/canary-15" }] };
+  const typed = await run({ command: ["fill", "#name", "canary-15"], step: named, end: named });
+  assert.equal(typed.steps[0].ok, true);
+  assert.equal(typed.coverage.network.running.length, 1);
   assert.ok(!JSON.stringify(typed).includes("canary-15"));
 
   let reads = 0;
