@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A typed password no longer appears in answers, logs, traces, captures or suite reports when a page repeats it in the name of a button, in its console or in another encoding. Ordinary input can be marked with `"secret": false` or `--not-secret`.
+- Reading one part of a page no longer lists the words of a link, button or heading twice.
 - Evidence follows `BROWSEY_HOME`, large piped `inspect --json` output is no longer cut short, and commands work when Browsey is reached through a linked folder.
 - Added project setup with a real browser check, a profile-save evaluation and a standalone trial.
 - Added a GitHub Actions check for consumer projects and isolated simultaneous screenshot captures.
