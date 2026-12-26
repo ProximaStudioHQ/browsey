@@ -71,4 +71,4 @@ To save a copy, add `--out ./first-look.png` to the screenshot command. Choose a
 
 Use `--idle-lease-ms` and `--hard-lease-ms` at session start for longer work. Stop sessions explicitly. The local provider reaches localhost. Steel runs remotely and needs an accessible target and approved credentials. Read [driving](references/driving.md), [authentication](references/auth.md), [examples](references/examples.md) or [batch and Recipe boundaries](references/reuse.md) as needed. Keep custom scripts out of browser commands.
 
-When Browsey itself fails, preserve a minimal redacted reproducer, version, doctor output and expected versus observed behavior for the project issue tracker. Separate tool failures from application defects.
+When Browsey itself fails, preserve a minimal redacted reproducer, version, doctor output and expected versus observed behavior for the [issue tracker](https://github.com/ProximaStudioHQ/browsey/issues). Separate tool failures from application defects.
