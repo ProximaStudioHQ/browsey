@@ -362,14 +362,14 @@ A suite has one `target` URL and a non-empty array of `steps`. Browsey opens the
 the requested viewport, session startup fails instead of silently using its
 default size.
 
-- **Suite-level `expect`** can check the final DOM, slowest action or session-wide request and console evidence. The observer covers a single page's browser-reported HTTP(S) traffic. Popups, service workers, lost events, overflow and unfinished requests can invalidate coverage. WebSocket messages and future timers are outside the window.
+- **Suite-level `expect`** can check the final DOM, slowest action or session-wide request and console evidence. The observer covers a single page's browser-reported HTTP(S) traffic. Popups, service workers, lost events, overflow and requests that never finish can invalidate coverage. WebSocket messages and future timers are outside the window.
 - **Step `expect`** takes one assertion or an array. `text_visible`,
   `url_contains`, `visible`, `gone`, `checked`, and others map a bare value
   to their primary arg (`{ "text_visible": "Welcome" }`).
 - **Typed action steps** use the same action and proof contract as
   `browsey action`. A click therefore cannot pass merely because the browser
   driver accepted it; its declared outcome must be observed.
-- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost, truncated or unfinished observation fails the suite.
+- A verification listener attaches before the first navigation and spans typed actions. The result includes per-channel coverage. Lost or truncated observation fails the suite, and so does a request that is still running at the end. A step that makes no claim about requests can pass while one is running. Its `coverage.network.running` lists it.
 - **Command steps** remain the explicit low-level rail. When they declare a
   state assertion, Browsey reads fresh page state before deciding the step.
 - Verification stops after the first failed step. Later dependent steps are

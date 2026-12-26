@@ -399,6 +399,7 @@ function formatSummary(result) {
     for (const assertion of step.assertions ?? []) {
       lines.push(...formatAssertion(assertion));
     }
+    lines.push(...formatRunning(step.coverage, "      "));
     if (step.failure_screenshot) {
       lines.push(`      screenshot: ${formatEvidenceRef(step.failure_screenshot)}`);
     }
@@ -435,6 +436,7 @@ function formatSummary(result) {
       const coverage = result.coverage?.[channel];
       if (!coverage?.complete) lines.push(`  ${channel} observation incomplete: ${coverage?.reason ?? "unavailable"}`);
     }
+    lines.push(...formatRunning(result.coverage, "    "));
   }
   if (result.failure?.details) lines.push(`  suite details: ${formatEvidenceRef(result.failure.details)}`);
   if (result.failure?.screenshot) lines.push(`  screenshot: ${formatEvidenceRef(result.failure.screenshot)}`);
@@ -453,6 +455,11 @@ function formatSummary(result) {
   lines.push(`Overall: ${result.ok ? "PASS" : "FAIL"}`);
   lines.push("");
   return lines.map(redactEvidenceString).join("\n");
+}
+
+function formatRunning(coverage, indent) {
+  return (coverage?.network?.running ?? []).map(({ method, url, status }) =>
+    `${indent}still running: ${method} ${url}${status ? ` (answered ${status})` : ""}`);
 }
 
 function formatAssertion(assertion) {

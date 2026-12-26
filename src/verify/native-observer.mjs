@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { redactEvidenceString, redactKnownValues } from "../core/evidence.mjs";
 
 const MAX_JSON_BYTES = 64 * 1024;
-const DRAIN_MS = 500;
+export const DRAIN_MS = 500;
 const ISSUE_LEVELS = new Set(["warning", "warn", "error", "assert"]);
 
 export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], typingValues = [],
@@ -136,7 +136,8 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
     return { entries, watched: !reason, capture_window: since ? "step" : "session",
       ...(reason ? { reason } : {}), ...(dropped ? { dropped } : {}) };
   }
-  const pending = () => network.some(record => record.entry.state === "pending" || record.reading);
+  const unfinished = record => record.entry.state === "pending" || record.reading;
+  const pending = () => network.some(unfinished);
   return {
     mark: () => sequence,
     async snapshot(since = 0, drainMs = DRAIN_MS) {
@@ -150,11 +151,14 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
           ...(record.entry.error && { error: clean(record.entry.error) }) }));
       const issues = console.filter(record => record.last > since).map(({ entry }) =>
         ({ ...entry, text: clean(entry.text) }));
+      // Name them even when they began before this window.
+      const running = network.filter(unfinished).map(({ entry: { method, url, status } }) => ({ method, url: clean(url), status }));
       const missing = fault || networkFault || (!mainDocumentObserved && "initial_navigation_unobserved")
         || (networkDropped && "event_limit") || (pending() && "pending_requests");
       return {
         network: { ...channel(requestEntries, missing, networkDropped, since),
-          failing: requestEntries.filter(entry => entry.state === "failed" || entry.status >= 400) },
+          failing: requestEntries.filter(entry => entry.state === "failed" || entry.status >= 400),
+          ...(running.length && { running }) },
         console: { ...channel(issues, fault || (consoleDropped && "event_limit"), consoleDropped, since), issues },
       };
     },

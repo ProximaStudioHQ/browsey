@@ -73,13 +73,18 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
           for (const [name, issues] of [["network", "failing"], ["console", "issues"]]) {
             const block = report[name];
             if (!block || !Array.isArray(block.entries) || !Array.isArray(block[issues])
-                || block.entries.length > 256 || block[issues].length > 256) throw new Error();
+                || block.entries.length > 256 || block[issues].length > 256
+                || (block.running !== undefined && !namedRequests(block.running))) throw new Error();
             // Validate the scope independently of a provider's watched flag.
             // In particular, a complete final step cannot attest to startup.
             const expectedWindow = since === 0 ? "session" : "step";
-            const gap = (reason === "step_boundary_unavailable" && reason) || block.reason || (block.dropped && "event_limit")
-              || (![expectedWindow, "full"].includes(block.capture_window) && "partial_window")
-              || (name === "network" && block.entries.some(event => event.state === "pending") && "pending_requests");
+            // A step can be allowed to end with requests running, so any other
+            // gap must win over that one.
+            const gap = (reason === "step_boundary_unavailable" && reason)
+              || (block.reason !== "pending_requests" && block.reason) || (block.dropped && "event_limit")
+              || (![expectedWindow, "full"].includes(block.capture_window) && "partial_window") || block.reason
+              || (name === "network" && (block.running?.length > 0 || block.entries.some(event => event.state === "pending"))
+                && "pending_requests");
             if (gap || block.watched !== true) {
               report[name] = { ...block, watched: false, reason: gap || "unwatched" };
             }
@@ -101,6 +106,11 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
 // Apply these on the blank tab so the first request and the app's startup
 // code see the chosen environment. Retain the CDP session for the page lifetime.
 
+function namedRequests(running) {
+  return Array.isArray(running) && running.length <= 256
+    && running.every(request => typeof request?.method === "string" && typeof request.url === "string");
+}
+
 export function observationCoverage(report) {
   function channel(block) {
     return {
@@ -111,7 +121,7 @@ export function observationCoverage(report) {
       ...(block?.dropped ? { dropped: block.dropped } : {}),
     };
   }
-  const network = channel(report?.network);
+  const network = { ...channel(report?.network), ...(report?.network?.running && { running: report.network.running }) };
   const console = channel(report?.console);
   return { complete: network.complete && console.complete, network, console };
 }
