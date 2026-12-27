@@ -61,6 +61,7 @@ test("exact text requires visible content and a visible embedding frame", { skip
     res.setHeader("Content-Type", "text/html");
     res.end(`<!doctype html><title>Status</title><link rel="icon" href="data:,">
       <p id="dim" style="opacity:.5">Saved</p>
+      <div id="cleared"></div><span id="empty"></span><span id="gone" hidden></span>
       <p id="overflow" style="height:0">Saved</p>
       <p id="transparent" style="opacity:0">Saved</p>
       <div style="opacity:0"><p id="child">Saved</p>
@@ -75,9 +76,12 @@ test("exact text requires visible content and a visible embedding frame", { skip
   const text = (selector, frame) => ({ element_text: { selector, equals: "Saved", ...(frame && { frame }) } });
   const accepted = [
     text("#dim"), text("#overflow"), text("b", "#shown"),
+    { element_text: { selector: "#cleared", equals: "" } },
+    { element_text: { selector: "#empty", equals: "" } },
     { element_count: { frame: "#hidden", selector: "b", equals: 1 } },
   ];
   const hidden = [
+    { element_text: { selector: "#gone", equals: "" } },
     text("#transparent"), text("#child"), text("#scaled"),
     text("b", "#clear"), text("b", "#hidden"), text("b", "#small"), text("i", "#shown"),
   ];

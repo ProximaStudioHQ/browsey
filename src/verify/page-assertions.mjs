@@ -98,8 +98,10 @@ function checkDom(a) {
       const hasArea = box => box.width > 0 && box.height > 0;
       const hidden = () => result(false, "visible text", "hidden");
       if (!visible(el) || (frame && (!visible(frame) || !hasArea(frame.getBoundingClientRect())))) return hidden();
+      // An empty status can have no height after its message is cleared.
+      actual = el.innerText;
       const bounds = el.getBoundingClientRect();
-      if (!hasArea(bounds)) {
+      if (actual && !hasArea(bounds)) {
         // Text may visibly overflow an empty box. A zero scale collapses
         // both the box and its contents.
         const style = getComputedStyle(el);
@@ -108,7 +110,6 @@ function checkDom(a) {
         range.selectNodeContents(el);
         if (!hasArea(range.getBoundingClientRect())) return hidden();
       }
-      actual = el.innerText;
     }
     if (a.kind === "element_value" && el.matches("input,textarea,select")) actual = el.value;
     if (a.kind === "attribute_equals") actual = el.getAttribute(a.attribute);
