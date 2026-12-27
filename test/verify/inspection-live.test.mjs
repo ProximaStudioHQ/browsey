@@ -99,6 +99,57 @@ test("exact text requires visible content and a visible embedding frame", { skip
   assert.equal(result.cleanup.ok, true);
 });
 
+test("element_text rejects invisible words inside a visible message without editing its text", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Messages</title><link rel="icon" href="data:,">
+      <p id="deep"><span style="opacity:0"><b>Saved</b></span></p>
+      <p id="mixed"><span style="opacity:0">Not </span>Saved</p>
+      <p id="clear"><span style="color:transparent">Saved</span></p>
+      <p id="fill"><span style="-webkit-text-fill-color:transparent">Saved</span></p>
+      <p id="filter"><span style="filter:opacity(0)"><b>Saved</b></span></p>
+      <p id="modern"><span style="color:oklch(60% .15 20 / 0)">Saved</span></p>
+      <p id="gradient"><span style="background:linear-gradient(red,blue);background-clip:text;color:transparent">Saved</span></p>
+      <p id="dim"><span style="opacity:.5">Record</span><br><b>saved</b></p>
+      <p id="override" style="color:transparent"><span style="color:red">Saved</span></p>
+      <p id="excluded"><i hidden style="opacity:0">Old</i><i style="opacity:0"> </i>Saved</p>
+      <details id="folded"><summary>Saved</summary><i style="opacity:0">Draft</i></details>
+      <p id="icon"><i style="opacity:0">&#8203;</i>Saved</p>
+      <p id="contents"><span style="display:contents">Sa</span>ved</p>
+      <iframe id="preview" srcdoc="<p><b style='opacity:0'>Saved</b></p>"></iframe>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const text = (selector, equals = "Saved") => ({ element_text: { selector, equals } });
+  const accepted = [
+    text("#dim", "Record\nsaved"), text("#override"), text("#excluded"), text("#contents"),
+    text("#folded"), text("#icon", "\u200bSaved"),
+  ];
+  const hidden = [
+    text("#deep"), text("#clear"), text("#fill"), text("#filter"), text("#modern"),
+    text("#mixed", "Not Saved"), text("#mixed"),
+    { element_text: { frame: "#preview", selector: "p", equals: "Saved" } },
+  ];
+  const result = await runAdhoc({
+    target: "http://127.0.0.1:" + server.address().port,
+    steps: [{ expect: [...accepted, ...hidden, text("#gradient")] }],
+  });
+  const checks = result.steps[0].assertions;
+  assert.equal(checks.length, accepted.length + hidden.length + 1);
+  assert.ok(checks.slice(0, accepted.length).every(check => check.ok), JSON.stringify(checks));
+  for (const check of checks.slice(accepted.length, -1)) {
+    assert.equal(check.ok, false, JSON.stringify(check));
+    assert.equal(check.details.observed, "hidden");
+    assert.doesNotMatch(JSON.stringify(check), /Not Saved/);
+  }
+  assert.equal(checks.at(-1).ok, false);
+  assert.equal(checks.at(-1).details.reason, "text_paint");
+  assert.match(checks.at(-1).message, /screenshot_matches/);
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.cleanup.ok, true);
+});
+
 test("layout checks distinguish escaped controls, clipped controls and collapsed boxes", { skip: live }, async t => {
   const { runAdhoc } = await import("browsey/verify");
   const server = createServer((req, res) => {
