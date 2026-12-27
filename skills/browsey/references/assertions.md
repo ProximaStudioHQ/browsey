@@ -44,9 +44,11 @@ A step may declare `within_ms` (0–10000) alongside `expect` to poll unmet expe
 
 ## Coverage and evidence limits
 
-The built-in observer follows one application page and its HTTP(S) requests, including navigations and subresources, from before the first navigation until the final snapshot. Console evidence covers warnings, errors, assertions and uncaught exceptions. Each channel retains up to 256 events. The observer waits up to 500 ms for in-flight activity at a snapshot, or the remaining sampling budget for a step with a positive `within_ms`. A lost connection, additional application page, site service worker, evicted evidence, or a request still running after that wait at the end of the run makes the run fail.
+The built-in observer follows one application page from before the first navigation until the final snapshot. It retains up to 2,048 HTTP(S) requests, including the document and subresources, and 256 console warnings, errors, assertions or uncaught exceptions. Exceeding either limit fails the run with `event_limit`. A lost connection, additional application page or site service worker also prevents complete coverage.
 
-A step can end while a request is running, so a suite can check a loading state or a cancel button. The step can pass only if its `expect` has no `request`, `no_failed_requests` or `project_check`. Those need every request to have finished. The step lists what was running in `coverage.network.running`, and in `running` in brief JSON. Such a step waits at most 500 ms for requests, even with a longer `within_ms`, and then checks the page again until its deadline.
+At startup, at the end of the run and on steps with `request`, `no_failed_requests` or `project_check`, Browsey waits up to two seconds for in-flight requests to finish. It continues immediately when none are pending. A positive `within_ms` on a step replaces that default with the remaining step budget. If a save takes longer, check whether it persisted before repeating it. For future runs, set a suitable budget on the step that triggers the request, for example `{"click":"#save","within_ms":5000,"expect":{"request":{"method":"POST","path":"/save","status":200,"count":1}}}`.
+
+Other steps can check a loading state or a cancel button while a request runs. They wait at most 500 ms per observation, even with a longer `within_ms`, and list unfinished requests in `coverage.network.running` or `running` in brief JSON. Every request must finish by the final snapshot.
 
 Chrome sends no end event for an open stream, or for an answer with `Cache-Control: no-store` that the page never reads. A page that leaves one of those open fails at the end of the run.
 

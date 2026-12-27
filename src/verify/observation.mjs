@@ -1,7 +1,7 @@
 import { applyEmulation } from "../providers/local/emulation.mjs";
 import { chromium } from "playwright-core";
 import { publicCommandLogValues, publicCommandSensitiveValues } from "../core/commands.mjs";
-import { observePage } from "./native-observer.mjs";
+import { EVENT_LIMITS, observePage } from "./native-observer.mjs";
 
 // A typed value counts as secret unless its step says `secret: false`.
 export function submittedValues(plan) {
@@ -73,7 +73,7 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
           for (const [name, issues] of [["network", "failing"], ["console", "issues"]]) {
             const block = report[name];
             if (!block || !Array.isArray(block.entries) || !Array.isArray(block[issues])
-                || block.entries.length > 256 || block[issues].length > 256
+                || block.entries.length > EVENT_LIMITS[name] || block[issues].length > EVENT_LIMITS[name]
                 || (block.running !== undefined && !namedRequests(block.running))) throw new Error();
             // Validate the scope independently of a provider's watched flag.
             // In particular, a complete final step cannot attest to startup.
@@ -107,7 +107,7 @@ export function createVerificationObservation(plan, sensitiveValues, typing = ty
 // code see the chosen environment. Retain the CDP session for the page lifetime.
 
 function namedRequests(running) {
-  return Array.isArray(running) && running.length <= 256
+  return Array.isArray(running) && running.length <= EVENT_LIMITS.network
     && running.every(request => typeof request?.method === "string" && typeof request.url === "string");
 }
 

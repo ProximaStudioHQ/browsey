@@ -5,11 +5,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { redactEvidenceString, redactKnownValues } from "../core/evidence.mjs";
 
 const MAX_JSON_BYTES = 64 * 1024;
-export const DRAIN_MS = 500;
+// A single navigation can fetch hundreds of styles, scripts and images.
+// Collection and snapshot validation must agree on what fits in each channel.
+export const EVENT_LIMITS = Object.freeze({ network: 2048, console: 256 });
+const REQUEST_DRAIN_MS = 2000;
 const ISSUE_LEVELS = new Set(["warning", "warn", "error", "assert"]);
 
 export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], typingValues = [],
-  limit = 256, target } = {}) {
+  limit, target } = {}) {
   const context = page.context();
   const browser = context.browser();
   const byRequest = new WeakMap();
@@ -33,7 +36,8 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
   }
   function store(list, item) {
     list.push(item);
-    if (list.length <= limit) return;
+    const capacity = limit ?? (list === network ? EVENT_LIMITS.network : EVENT_LIMITS.console);
+    if (list.length <= capacity) return;
     list.shift();
     if (list === network) networkDropped++;
     else consoleDropped++;
@@ -140,7 +144,7 @@ export function observePage(page, { fieldChecks = [], requestChecks = [], sensit
   const pending = () => network.some(unfinished);
   return {
     mark: () => sequence,
-    async snapshot(since = 0, drainMs = DRAIN_MS) {
+    async snapshot(since = 0, drainMs = REQUEST_DRAIN_MS) {
       const deadline = performance.now() + drainMs;
       // Drain in-flight work until the deadline. A long poll, dropped event or
       // detached listener makes absence unprovable and fails this window.

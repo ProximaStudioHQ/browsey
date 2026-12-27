@@ -177,6 +177,14 @@ test("a request can outlast a step that claims nothing about requests, but not t
   assert.equal(unfinished.ok, false, "a request that never finishes fails the run");
   assert.deepEqual(unfinished.coverage.network.running, [slow]);
 
+  waits.length = 0;
+  const short = await run({ step: { ...pending, capture_window: "step" },
+    expect: { request: { path: "/slow", status: 200 } }, within_ms: 100 });
+  assert.equal(short.ok, false);
+  assert.match(short.steps[0].assertions[0].message, /within_ms/);
+  assert.ok(waits.some(ms => ms > 0 && ms <= 100), "a short step budget overrides the network default");
+  waits.length = 0;
+
   for (const claim of ["no_failed_requests", { request: { path: "/slow", count: 0 } }, { project_check: { name: "fine" } }]) {
     const [step] = (await run({ expect: [{ text_visible: "Loading" }, claim], within_ms: 900 })).steps;
     assert.deepEqual([step.ok, step.failure.phase], [false, "observation"], JSON.stringify(claim));

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Verification now retains up to 2,048 requests per run. Network checks wait up to two seconds by default for in-flight requests to finish. Loading-state checks keep their shorter wait.
 - A typed password no longer appears in answers, logs, traces, captures or suite reports when a page repeats it in the name of a button, in its console or in another encoding. Ordinary input can be marked with `"secret": false` or `--not-secret`.
 - A suite can check a page while a request is running, for example a loading state or a cancel button. A running request no longer fails a step that makes no claim about requests. The step lists it, and the run still fails unless every request has finished by the end.
 - Reading one part of a page no longer lists the words of a link, button or heading twice.
