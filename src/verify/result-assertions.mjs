@@ -4,6 +4,7 @@ import { LABEL } from "../core/labels.mjs";
 
 export const RESULT_ASSERTION_KINDS = ["request", "action_duration", "project_check"];
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const FIELD_UNAVAILABLE = new Set(["cross_origin", "encoded_response", "unreadable_response"]);
 const RESTRICTED = /password|secret|token|cookie|authorization|api.?key|__proto__|constructor|prototype/i;
 
 export function validateResultAssertion(a) {
@@ -74,19 +75,34 @@ export function evaluateRequest(check, { report, fieldChecks, requestChecks, tar
   });
   const matches = candidates.filter(entry => entry.started_in_window !== false && (!check.method || entry.method === check.method));
   const index = fieldChecks.indexOf(check);
-  const satisfying = matches.filter(entry => (
+  const eligible = matches.filter(entry => (
     (check.status === undefined || entry.status === check.status)
     && (check.failed === undefined || Boolean(entry.error || entry.state === "failed" || entry.status >= 400) === check.failed)
-    && (!check.field || entry.fields?.some(proof => proof.check_index === index && proof.matched === true))
   ));
+  const fieldMatch = entry => entry.fields?.find(proof => proof.check_index === index)?.matched ?? null;
+  const satisfying = check.field ? eligible.filter(entry => fieldMatch(entry) === true) : eligible;
   const enough = check.count === undefined ? satisfying.length > 0 : satisfying.length === check.count;
   const ok = enough && (check.max_duration_ms === undefined || matches.every(entry =>
     Number.isFinite(entry.duration_ms) && entry.duration_ms <= check.max_duration_ms));
   const { kind, equals: _equals, ...expected } = check;
   // Field values (including the expected value) stay private. The native
   // collector retains an equality proof for this particular assertion.
-  return verdict(kind, ok, "Observed requests did not satisfy the declared conditions.", ok ? { matched_requests: satisfying.length } : {
-    expected, matched_requests: satisfying.length, observed: candidates.slice(-5).map(({ method, status, duration_ms, error, fields }) =>
-      ({ method, status, duration_ms, ...(error ? { error } : {}), ...(check.field ? { field_matched: fields?.find(item => item.check_index === index)?.matched ?? null } : {}) })),
+  let message = "Observed requests did not satisfy the declared conditions.";
+  if (check.field && eligible.length && eligible.every(entry => fieldMatch(entry) === null)) {
+    if (eligible.every(entry => entry.field_unavailable === "cross_origin")) {
+      message = "Cannot check JSON fields on cross-origin responses. Check the request metadata or the resulting page state.";
+    } else if (eligible.every(entry => entry.field_unavailable === "encoded_response")) {
+      message = "Cannot check JSON fields on compressed or encoded responses. Use an uncompressed response or check the resulting page state.";
+    } else {
+      message = "Could not inspect the response field. It requires readable same-origin JSON up to 64 KiB.";
+    }
+  }
+  return verdict(kind, ok, message, ok ? { matched_requests: satisfying.length } : {
+    expected, matched_requests: satisfying.length, observed: candidates.slice(-5).map(entry => ({
+      method: entry.method, status: entry.status, duration_ms: entry.duration_ms,
+      ...(entry.error && { error: entry.error }),
+      ...(check.field && { field_matched: fieldMatch(entry) }),
+      ...(check.field && FIELD_UNAVAILABLE.has(entry.field_unavailable) && { field_unavailable: entry.field_unavailable }),
+    })),
   });
 }

@@ -87,3 +87,91 @@ test("a suite can check a loading state, and a request that never ends fails the
   const claim = await verify("claim", [{ click: "#slow", expect: [status("Loading"), "no_failed_requests"] }], "--json");
   assert.equal(JSON.parse(claim.stdout).steps[0].ok, false, "a claim about requests needs them all to finish");
 });
+
+test("a save and the final page must agree even when the status changes before the response", {
+  skip: process.env.BROWSEY_LOCAL_E2E !== "1" && "set BROWSEY_LOCAL_E2E=1 for real Chromium",
+}, async t => {
+  const writes = [], painted = [];
+  const app = createServer((req, res) => {
+    if (req.url === "/save") {
+      writes.push(res);
+      return;
+    }
+    if (req.url.startsWith("/painted/")) {
+      // The app sends its rendered text before the server can acknowledge the write.
+      painted.push(decodeURIComponent(req.url.slice("/painted/".length)));
+      writes.at(-1).end("ok");
+      return res.end("ok");
+    }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Save</title><link rel="icon" href="data:,">
+      <button id="save">Save</button><p id="status">Ready</p><script>
+      document.querySelector("#save").onclick = () => {
+        const status = document.querySelector("#status");
+        const rollback = location.pathname === "/rollback";
+        status.textContent = rollback ? "Saved" : "Saving";
+        fetch("/save", { method: "POST" }).then(r => r.text());
+        setTimeout(() => {
+          status.textContent = rollback ? "Rejected" : "Saved";
+          requestAnimationFrame(() => fetch("/painted/" + status.innerText).then(r => r.text()));
+        }, 1100);
+      };</script>`);
+  });
+  await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { app.close(resolve); app.closeAllConnections(); }));
+  const request = { request: { method: "POST", path: "/save", status: 200, count: 1 } };
+  for (const [scope, rollback] of [["suite", true], ["suite", false], ["step", true]]) {
+    const expect = [status("Saved"), request];
+    const result = await runAdhoc({
+      target: `http://127.0.0.1:${app.address().port}/${rollback ? "rollback" : "success"}`,
+      steps: [{ click: "#save", ...(scope === "step" && { expect, within_ms: 2000 }) }],
+      ...(scope === "suite" && { expect }),
+    });
+    assert.equal(result.coverage.complete, true);
+    assert.equal(result.cleanup.ok, true);
+    assert.equal(painted.at(-1), rollback ? "Rejected" : "Saved");
+    const checks = scope === "suite" ? result.runChecks : result.steps[0].assertions;
+    assert.equal(checks[1].ok, true);
+    assert.equal(checks[0].ok, !rollback, JSON.stringify(checks));
+    if (rollback) assert.equal(checks[0].details.observed, "Rejected");
+    assert.equal(result.ok, !rollback);
+  }
+  assert.deepEqual(painted, ["Rejected", "Saved", "Rejected"]);
+  assert.equal(writes.length, 3, "one write per run");
+});
+
+test("a pending save cannot consume the poll window for a delayed loading indicator", {
+  skip: process.env.BROWSEY_LOCAL_E2E !== "1" && "set BROWSEY_LOCAL_E2E=1 for real Chromium",
+}, async t => {
+  let saves = 0;
+  const app = createServer((req, res) => {
+    if (req.url === "/save") {
+      saves++;
+      return setTimeout(() => res.end("ok"), 950);
+    }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Save</title><link rel="icon" href="data:,">
+      <button id="save">Save</button><p id="status">Idle</p><script>
+      document.querySelector("#save").onclick = async () => {
+        const status = document.querySelector("#status");
+        setTimeout(() => { status.textContent = "Saving"; }, 150);
+        await fetch("/save", { method: "POST" }).then(res => res.text());
+        status.textContent = "Saved";
+      };</script>`);
+  });
+  await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { app.close(resolve); app.closeAllConnections(); }));
+  const result = await runAdhoc({
+    target: `http://127.0.0.1:${app.address().port}/`,
+    steps: [
+      { click: "#save", within_ms: 400, expect: status("Saving") },
+      { within_ms: 3000, expect: status("Saved") },
+    ],
+    expect: [{ request: { method: "POST", path: "/save", status: 200, count: 1 } }],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps[0].assertions));
+  assert.equal(result.steps[0].coverage.network.reason, "pending_requests");
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(saves, 1);
+});

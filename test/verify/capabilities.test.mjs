@@ -218,3 +218,73 @@ test("a request can outlast a step that claims nothing about requests, but not t
   assert.equal(later.ok, true, "the page is checked again while the request runs");
   assert.ok(waits.every(wait => wait === undefined || wait <= 500));
 });
+
+test("a request during a page-map read invalidates that read without losing earlier evidence", async () => {
+  const browser = client();
+  const requests = [{ method: "POST", url: "https://app.test/save", status: 200 }];
+  const marks = [];
+  let reads = 0;
+  browser.start_session = async (_, context) => {
+    context[PAGE_INSTRUMENTATION].bind({
+      mark: () => 17,
+      snapshot(since) {
+        const report = emptyWindow();
+        if (since) marks.push(since);
+        report.network.entries = requests.slice();
+        return report;
+      },
+    });
+    return { ok: true, session_id: "fixture" };
+  };
+  browser.page_map = async () => {
+    const text = ++reads === 1 ? "Saved" : "Rejected";
+    if (reads === 1) requests.push({ method: "GET", url: "https://app.test/refresh", status: 200 });
+    return { ok: true, page_map: { text, elements: [] } };
+  };
+  const result = await runPlan(parseSuite({ target: "https://app.test", steps: [{
+    command: ["press", "Enter"], expect: [
+      { text_visible: "Saved" }, { request: { path: "/save", count: 1 } }, { project_check: { name: "fresh" } },
+    ],
+  }] }), { client: browser, projectChecks: { fresh: facts => facts.page.text === "Rejected" && facts.network.length === 2 } });
+  assert.deepEqual(result.steps[0].assertions.map(check => check.ok), [false, true, true]);
+  assert.equal(result.steps[0].observation_receipt.page_map.text, "Rejected");
+  assert.ok(marks.length >= 2 && marks.every(mark => mark === 17));
+  assert.equal(result.ok, false);
+  assert.equal(browser.dispatched, 1);
+});
+
+test("an expired read budget or a lost event cannot certify a changing page", async () => {
+  for (const gap of ["network_changed_during_read", "event_limit"]) {
+    const browser = client();
+    let reads = 0;
+    browser.start_session = async (_, context) => {
+      context[PAGE_INSTRUMENTATION].bind({
+        mark: () => 1,
+        snapshot(since) {
+          const report = emptyWindow();
+          if (since && reads) {
+            report.network.entries.push({ method: "GET", url: "https://app.test/refresh", status: 200 });
+            if (gap === "event_limit") report.network.dropped = 1;
+          }
+          return report;
+        },
+      });
+      return { ok: true, session_id: "fixture" };
+    };
+    browser.page_map = async () => {
+      reads++;
+      if (gap === "network_changed_during_read") await new Promise(resolve => setTimeout(resolve, 20));
+      return { ok: true, page_map: { text: "Saved", elements: [] } };
+    };
+    const result = await runPlan(parseSuite({ target: "https://app.test", steps: [{
+      command: ["press", "Enter"], within_ms: gap === "event_limit" ? 500 : 5,
+      expect: [{ text_visible: "Saved" }, "no_failed_requests"],
+    }] }), { client: browser });
+    assert.equal(result.ok, false);
+    assert.equal(result.steps[0].coverage.network.reason, gap);
+    assert.equal(result.coverage.network.complete, false);
+    assert.equal(browser.dispatched, 1);
+    assert.equal(reads, 1);
+    assert.equal(result.cleanup.ok, true);
+  }
+});

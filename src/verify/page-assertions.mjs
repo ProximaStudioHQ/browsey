@@ -46,9 +46,13 @@ export async function evaluatePageAssertion(page, check, { baselineRoot } = {}) 
       } finally { await handle.dispose(); }
     }
     return await page.evaluate(checkDom, check);
-  } catch {
-    // Playwright errors can quote page data and CDP endpoints.
-    return { ok: false, message: "Page assertion could not read the required state.", details: { unavailable: true } };
+  } catch (error) {
+    // A navigation can replace the execution context or detach a handle
+    // between lookup and inspection. Never publish the Playwright error.
+    const firstLine = String(error?.message ?? "").split("\n", 1)[0];
+    const retryable = /Execution context was destroyed|Cannot find context with specified id|Element is not attached to the DOM/.test(firstLine);
+    return { ok: false, message: "Page assertion could not read the required state.",
+      details: { unavailable: true, retryable } };
   }
 }
 
@@ -68,7 +72,11 @@ function checkDom(a) {
     const frames = document.querySelectorAll(a.frame);
     root = frames.length === 1 && frames[0].localName === "iframe" ? frames[0].contentDocument : null;
     if (!root || root.readyState !== "complete" || root.URL === "about:blank") {
-      return { ok: false, message: "Expected one loaded same-origin iframe.", details: { unavailable: true, capability: "frame_document" } };
+      // A missing frame can mount later. Multiple matches, a non-frame
+      // element or an inaccessible document cannot establish a safe read.
+      const retryable = frames.length === 0 || Boolean(root);
+      return { ok: false, message: "Expected one loaded same-origin iframe.",
+        details: { unavailable: true, capability: "frame_document", retryable } };
     }
   }
   const matches = root.querySelectorAll(a.selector);
