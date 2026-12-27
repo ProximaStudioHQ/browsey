@@ -124,7 +124,13 @@ function checkDom(a) {
   }
   if (a.kind === "focused") return result(document.activeElement === el, true, document.activeElement === el);
   const box = el.getBoundingClientRect();
-  if (!box.width || !box.height) return result(false, "rendered box", null);
+  if (!box.width || !box.height) {
+    // A collapsed panel still has a layout box. display:none has none,
+    // even though getBoundingClientRect() returns zeros for both.
+    const measuredZero = a.kind === "element_box" && ((a.width === 0 && box.width === 0)
+      || (a.height === 0 && box.height === 0));
+    if (!measuredZero || !el.getClientRects().length) return result(false, "rendered box", null);
+  }
   if (a.kind === "hit_target") {
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     const hit = document.elementFromPoint(x, y);
@@ -159,7 +165,14 @@ function checkDom(a) {
   const style = getComputedStyle(el);
   if ((clips(style.overflowX) && el.scrollWidth > el.clientWidth + 1)
     || (clips(style.overflowY) && el.scrollHeight > el.clientHeight + 1)) return result(false, "unclipped", "own content clipped");
-  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+  // Absolute and fixed boxes escape overflow between the box and its
+  // containing block. A viewport-fixed control has no offset parent.
+  // Follow that jump even when the positioned box wraps the target.
+  const clipParent = node => {
+    const position = getComputedStyle(node).position;
+    return position === "fixed" || position === "absolute" ? node.offsetParent : node.parentElement;
+  };
+  for (let parent = clipParent(el); parent; parent = clipParent(parent)) {
     const parentStyle = getComputedStyle(parent);
     const bounds = parent.getBoundingClientRect();
     const x = bounds.left + parent.clientLeft, y = bounds.top + parent.clientTop;

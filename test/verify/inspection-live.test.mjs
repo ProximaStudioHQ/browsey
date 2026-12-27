@@ -99,6 +99,56 @@ test("exact text requires visible content and a visible embedding frame", { skip
   assert.equal(result.cleanup.ok, true);
 });
 
+test("layout checks distinguish escaped controls, clipped controls and collapsed boxes", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Layout</title><link rel="icon" href="data:,">
+      <style>
+        body { margin: 0 }
+        section { height: 40px; overflow: hidden }
+        button { top: 80px; width: 60px; height: 24px }
+      </style>
+      <section>
+        <button id="fixed" style="position:fixed;left:10px">Save</button>
+        <button id="abs" style="position:absolute;left:100px">Save</button>
+        <div style="position:fixed;top:80px;left:200px"><button id="nested">Save</button></div>
+      </section>
+      <section style="margin-top:100px;transform:translate(0)">
+        <button id="fixedClip" style="position:fixed">Save</button>
+      </section>
+      <section style="position:relative"><button id="absClip" style="position:absolute">Save</button></section>
+      <section><button id="flowClip" style="margin-top:80px">Save</button></section>
+      <div id="panel" style="height:0;overflow:hidden">Details</div>
+      <div id="rail" style="width:0;height:10px"></div>
+      <div id="hidden" hidden>Details</div>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const unclipped = selector => ({ not_clipped: { selector } });
+  const accepted = [
+    ...["#fixed", "#abs", "#nested"].flatMap(selector => [{ hit_target: { selector } }, unclipped(selector)]),
+    { element_box: { selector: "#panel", height: 0 } },
+    { element_box: { selector: "#rail", width: 0 } },
+  ];
+  const rejected = [
+    unclipped("#fixedClip"), unclipped("#absClip"), unclipped("#flowClip"),
+    { element_box: { selector: "#panel", height: 20 } },
+    { element_box: { selector: "#hidden", height: 0 } },
+    { element_box: { selector: "#missing", height: 0 } },
+    { in_viewport: { selector: "#panel" } },
+  ];
+  const result = await runAdhoc({
+    target: "http://127.0.0.1:" + server.address().port,
+    viewport: { width: 640, height: 480 },
+    steps: [{ expect: [...accepted, ...rejected] }],
+  });
+  const checks = result.steps[0].assertions;
+  assert.equal(checks.length, accepted.length + rejected.length);
+  checks.forEach((check, index) => assert.equal(check.ok, index < accepted.length, JSON.stringify(check)));
+  assert.equal(result.cleanup.ok, true);
+});
+
 test("named links, summaries, frame reads, accessible renames and resizing use real browser state", { skip: live }, async t => {
   const { runAdhoc } = await import("browsey/verify");
   const server = createServer((req, res) => {
