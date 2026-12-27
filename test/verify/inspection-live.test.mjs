@@ -93,3 +93,29 @@ test("named links, summaries, frame reads, accessible renames and resizing use r
   assert.equal(expanded(0), false);
   assert.equal(expanded(2), true);
 });
+
+test("a row can fit the viewport and still grow from 40 to 67 pixels", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Posts</title><link rel="icon" href="data:,">
+      <div class="list-item selected" style="height:${req.url === "/broken" ? 67 : 40}px">Morning</div>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const steps = [{ expect: [
+    "viewport_fit",
+    { element_box: { selector: ".list-item.selected", height: 40 } },
+  ] }];
+  for (const [route, height] of [["working", 40], ["broken", 67]]) {
+    const target = `http://127.0.0.1:${server.address().port}/${route}`;
+    const result = await runAdhoc({ target, steps });
+    assert.equal(result.cleanup.ok, true);
+    assert.equal(result.coverage.complete, true);
+    const [fit, row] = result.steps[0].assertions;
+    assert.equal(fit.ok, true);
+    assert.equal(row.ok, height === 40);
+    assert.deepEqual(row.details.observed, { height });
+    assert.equal(result.ok, height === 40);
+  }
+});

@@ -12,6 +12,7 @@ import { summarizeCommandForTrace } from "../core/traces.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
 import { evaluateChecks, needsMap, needsBefore, readState, scrubFacts } from "./checks.mjs";
+import { closeVerification } from "./cleanup.mjs";
 import { captureFailure, captureImage, captureObservation } from "./diagnostics.mjs";
 import { DRAIN_MS } from "./native-observer.mjs";
 import { createVerificationObservation, observationCoverage, submittedValues, typingValues } from "./observation.mjs";
@@ -83,17 +84,21 @@ export async function runPlan(plan, options = {}) {
       }
     }
   } catch (error) {
-    driverError = String(error?.message ?? error);
+    driverError ??= String(error?.message ?? error);
   } finally {
-    // Stop the provider-owned session first, then release our CDP client. A
-    // failed attach can still have allocated a Playwright connection.
-    // Never let the caller's aborted operation signal cancel teardown.
-    const { signal, ...cleanupContext } = context;
-    cleanup = await stopSessionWithRetry(client, run.sessionId, cleanupContext);
-    try { await observation.close(); }
-    catch { driverError ??= "Verification observer cleanup was not confirmed."; }
+    cleanup = await closeVerification(run);
+    if (cleanup.observer_error) driverError ??= cleanup.observer_error;
   }
   if (context.signal?.aborted) driverError ??= "Verification interrupted.";
+  return buildResult(plan, run, {
+    steps, runChecks, evidenceRefs, startFailure, driverError, failure, observationArtifact, cleanup,
+  });
+}
+
+function buildResult(plan, run, {
+  steps, runChecks, evidenceRefs, startFailure, driverError, failure, observationArtifact, cleanup,
+}) {
+  const { observation, sensitiveValues } = run;
   const observedRun = observationCoverage(run.report);
   const failedSteps = steps.filter(step => step.ok === false).length;
   const skippedSteps = steps.filter(step => step.skipped).length;
@@ -269,10 +274,14 @@ async function evaluateWindow(checks, state, since, steps = [], drainMs) {
 }
 
 async function diagnose(run, checks, fields) {
-  if (!run.after?.page_map && fields.screenshot !== false && run.sessionId) {
-    try { run.after = await readState(run.client, run.sessionId, run.context); } catch {}
+  const readMap = !run.after?.page_map && fields.screenshot !== false && run.sessionId;
+  if (readMap) {
+    // A failed diagnostic must not replace the original error or expose transport details.
+    run.after = await readState(run.client, run.sessionId, run.context).catch(() => null);
   }
-  return captureFailure({ state: run, checks, ...fields });
+  const failure = await captureFailure({ state: run, checks, ...fields });
+  if (readMap && !run.after?.page_map) failure.page_map_unavailable = true;
+  return failure;
 }
 
 function collectFailureRefs(refs, failure) {
@@ -340,53 +349,4 @@ function collectEvidenceRefs(refs, receipt) {
       refs.push({ step_operation: receipt.operation, kind: key, ...artifact });
     }
   }
-}
-
-// stop_session is idempotent across Browsey's provider contract, so one retry
-// is safe and bounded. The public result intentionally keeps only the fields an
-// agent can act on; raw provider output and thrown transport messages never
-// cross this boundary.
-export async function stopSessionWithRetry(client, sessionId, context = {}) {
-  let lastReceipt = null;
-
-  for (let attempts = 1; attempts <= 2; attempts += 1) {
-    try {
-      lastReceipt = await client.stop_session({ session_id: sessionId }, context);
-      if (lastReceipt?.ok === true) {
-        return cleanupSummary(lastReceipt, true, attempts);
-      }
-    } catch {
-      lastReceipt = null;
-    }
-  }
-
-  return cleanupSummary(lastReceipt, false, 2);
-}
-
-function cleanupSummary(receipt, ok, attempts) {
-  const label = publicString(receipt?.label ?? receipt?.error?.label)
-    ?? (ok ? LABEL.TASK_SUCCEEDED : LABEL.PROVIDER_FAILED);
-  const message = ok
-    ? null
-    : publicString(receipt?.error?.message)
-      ?? "Browser provider cleanup was not confirmed.";
-  const retryHint = ok
-    ? null
-    : publicString(receipt?.retry_hint)
-      ?? "Retry stop_session to finish cleanup.";
-
-  return {
-    ok,
-    attempted: true,
-    attempts,
-    label,
-    trace_id: publicString(receipt?.trace_id),
-    retry_hint: retryHint,
-    error: message,
-  };
-}
-
-function publicString(value) {
-  if (typeof value !== "string" || value.length === 0) return null;
-  return redactEvidenceString(value);
 }

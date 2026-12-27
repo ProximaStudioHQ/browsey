@@ -4,6 +4,7 @@ export function briefResult(run) {
   const ref = artifact => artifact?.ref?.path ?? artifact?.ref ?? artifact?.evidence_id ?? null;
   const failure = item => ({
     phase: item.phase, execution: item.outcome, reason: item.reason,
+    ...(item.page_map_unavailable && { page_map_unavailable: true }),
     details: ref(item.details), screenshot: ref(item.screenshot),
   });
   // Show a short expected/observed pair inline. Keep large lists, page
