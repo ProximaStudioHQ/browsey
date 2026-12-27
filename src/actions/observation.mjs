@@ -178,7 +178,7 @@ function readClosedObject(value, required, optional = []) {
 
   const output = {};
   for (const key of keys) {
-    const descriptor = descriptors[key];
+    const descriptor = Reflect.get(descriptors, key);
     if (!Object.hasOwn(descriptor, "value") || descriptor.enumerable !== true) {
       throw new TypeError();
     }

@@ -289,6 +289,7 @@ export function assertValidRecipe(value, options = {}) {
   const result = validateRecipe(value, options);
   if (result.ok) return result.value;
 
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError(
     result.errors[0]?.message ?? "Recipe validation failed.",
   );
@@ -1893,6 +1894,7 @@ function requireUrlComponentText(
     typeof value !== "string" ||
     (!options.allowEmpty && value.length === 0) ||
     value.length > maxLength ||
+    // oxlint-disable-next-line no-control-regex -- Reject ASCII controls and DEL in user input.
     /[\u0000-\u001f\u007f]/u.test(value) ||
     (options.pathSegment === true && /[/?#]/u.test(value))
   ) {
@@ -1909,6 +1911,7 @@ function validateFragmentPath(value, path, errors) {
   if (
     typeof value !== "string" ||
     value.length > 2_048 ||
+    // oxlint-disable-next-line no-control-regex -- Reject ASCII controls and DEL in user input.
     /[\u0000-\u001f\u007f?]/u.test(value)
   ) {
     addError(
@@ -2107,7 +2110,7 @@ function cloneJsonNode(value, path, depth, state) {
 
   const output = {};
   for (const key of keys) {
-    const descriptor = descriptors[key];
+    const descriptor = Reflect.get(descriptors, key);
     if (
       typeof key !== "string" ||
       !descriptor ||
@@ -2133,6 +2136,7 @@ function cloneJsonNode(value, path, depth, state) {
 }
 
 function graphError(path, code, message) {
+  /** @type {TypeError & { path?: string, code?: string }} */
   const error = new TypeError(message);
   error.path = path;
   error.code = code;

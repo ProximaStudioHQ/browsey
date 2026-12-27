@@ -41,6 +41,7 @@ const DEFAULT_EFFECTS = Object.freeze([
   "dialog",
 ]);
 
+/** @param {{ input?: object, provider?: string, context?: object }} [options] */
 export function createQueuedActionTimeoutReceipt({ input, provider, context } = {}) {
   const summary = createActionSummary(input);
   return failureReceipt({
@@ -55,6 +56,13 @@ export function createQueuedActionTimeoutReceipt({ input, provider, context } = 
   });
 }
 
+/**
+ * @param {{
+ *   input?: object, provider?: string, capabilities?: object, observe?: Function,
+ *   command?: Function, context?: object, deadline_at?: number, now?: () => number,
+ *   delay?: (ms: number) => Promise<void>, recordPhase?: Function, beforeDispatch?: Function,
+ * }} [options]
+ */
 export async function runActionTransaction({
   input,
   provider,
@@ -1022,7 +1030,7 @@ function failureReceipt({
   retry_hint = null,
   challenge = null,
   human_required = false,
-  status,
+  status = undefined,
   sensitive_values = [],
 }) {
   const safeChallenge = challenge ? sanitizeChallenge(challenge, label) : null;
@@ -1504,7 +1512,7 @@ function attestsMutationNotStarted(receipt) {
 }
 
 function safeLabel(label, fallback) {
-  return typeof label === "string" && LABELS.includes(label) ? label : fallback;
+  return typeof label === "string" && LABELS.some(candidate => candidate === label) ? label : fallback;
 }
 
 function safeRetryHint(value) {

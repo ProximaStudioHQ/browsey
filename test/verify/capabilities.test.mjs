@@ -156,8 +156,10 @@ test("a request can outlast a step that claims nothing about requests, but not t
       context[PAGE_INSTRUMENTATION].bind({ mark: () => 1, snapshot(since, drainMs) {
         const report = emptyWindow();
         waits.push(drainMs);
-        if (since) Object.assign(report.network, step) && Object.assign(report.console, console);
-        else if (started) Object.assign(report.network, end);
+        if (since) {
+          Object.assign(report.network, step);
+          Object.assign(report.console, console);
+        } else if (started) Object.assign(report.network, end);
         started = true;
         return report;
       } });

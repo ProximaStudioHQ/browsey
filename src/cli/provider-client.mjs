@@ -12,6 +12,7 @@ import { createBrowsey } from "../browsey.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { createSteelAdapter } from "../providers/steel/index.mjs";
 
+/** @param {{ headed?: boolean, provider?: string, env?: NodeJS.ProcessEnv }} [options] */
 export function createProviderClient({ headed, provider, env = process.env } = {}) {
   if (provider === "steel") {
     const apiKey = env.STEEL_API_KEY;

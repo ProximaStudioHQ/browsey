@@ -5,6 +5,11 @@ const LANE_NAMES = Object.freeze([
   "drift_repair",
 ]);
 
+/**
+ * @param {{
+ *   ground_truth?: unknown, lanes?: Record<string, Function>, usage?: object, now?: () => number,
+ * }} [options]
+ */
 export async function runRecipeBenchmark({
   ground_truth: groundTruth,
   lanes,

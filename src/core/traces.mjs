@@ -43,6 +43,7 @@ export const TRACE_EVENT = Object.freeze({
   PROVIDER_ERROR: "provider.error",
 });
 
+/** @param {{ action_id?: string, trace_id?: string, idFactory?: () => string }} [context] */
 export function createTraceContext(context = {}) {
   return {
     ...context,
@@ -77,7 +78,7 @@ export async function recordTraceEvent(context = {}, fields = {}) {
   };
 
   const result = await writeTraceEvent(context, traceId, event);
-  return { ...(result ?? {}), event };
+  return { ...result, event };
 }
 
 export { browseyRoot, traceFilePath, traceRoot };

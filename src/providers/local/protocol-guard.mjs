@@ -13,6 +13,12 @@ export const PROTOCOL_GUARD_CONTROL = Symbol.for(
   "browsey.protocol-read-only-guard-control",
 );
 
+/**
+ * @param {{
+ *   cdp_url?: string, allowed_hosts?: string[],
+ *   connectOverCDP?: (url: string) => Promise<import("playwright-core").Browser>,
+ * }} [options]
+ */
 export async function armProtocolReadOnlyGuard({
   cdp_url: cdpUrl,
   allowed_hosts: allowedHosts,
@@ -145,6 +151,7 @@ export async function armProtocolReadOnlyGuard({
   return Object.freeze({
     assertHealthy({ after_dispatch: afterDispatch = false } = {}) {
       if (state.complete && state.active && state.violation_kind === null) return;
+      /** @type {Error & { code?: string }} */
       const error = new Error(
         state.violation_kind === null
           ? "Protocol guard lost complete request interception."
@@ -534,6 +541,7 @@ function markViolation(state, kind) {
 }
 
 function unsupportedGuardError(message) {
+  /** @type {Error & { code?: string }} */
   const error = new Error(message);
   error.code = "UNSUPPORTED_CAPABILITY";
   return error;

@@ -329,6 +329,8 @@ test("redactKnownValues reads a value through every layer around it", () => {
   assert.equal(redactKnownValues(layered, [value]), "[redacted-command-value]");
   assert.equal(redactKnownValues(layered.slice(0, 30), [value]), layered.slice(0, 30));
   assert.doesNotMatch(
+    // Synthetic URL used to verify credential handling.
+    // secretlint-disable-next-line @secretlint/secretlint-rule-basicauth
     redactKnownValues({ url: "https://kiln:glaze@a.test/x" }, ["kiln:glaze"]).url,
     /kiln|glaze/,
   );

@@ -31,6 +31,12 @@ const CLOSED_REASON_CODES = new Set([
  * complete capture, promotion declaration, and generated Recipe have passed
  * validation.
  */
+/**
+ * @param {{
+ *   capture?: object, spec?: object,
+ *   recipeStore?: ReturnType<typeof import("./store.mjs").createFileRecipeStore>,
+ * }} [options]
+ */
 export async function promoteCapture({ capture, spec, recipeStore } = {}) {
   const captureId = captureIdFrom(capture);
   const reasons = [];
@@ -303,6 +309,7 @@ export async function promoteCapture({ capture, spec, recipeStore } = {}) {
     output_contract: promotion.value.output_contract,
   };
 
+  /** @type {typeof draft & { recipe_version: number, digest?: string }} */
   const validationCandidate = {
     ...draft,
     recipe_version: 1,

@@ -393,7 +393,7 @@ export class FirecrawlAdapter {
         receiptOutput,
       );
       if (!postcondition.ok) {
-        if (postcondition.observation_failed) {
+        if ("observation_failed" in postcondition && postcondition.observation_failed) {
           return postconditionObservationFailedReceipt(
             "run_command",
             session,
@@ -786,7 +786,7 @@ async function observeActionState(client, session, input, context) {
       };
     }
 
-    if (normalized.page_map.url_observed && normalized.page_map.url) {
+    if ("url_observed" in normalized.page_map && normalized.page_map.url_observed && normalized.page_map.url) {
       session.current_url = normalized.page_map.url;
     }
     return { ok: true, state: normalized.page_map };

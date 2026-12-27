@@ -164,7 +164,7 @@ test("eligible slots are stable and disclose structure without captured values",
   )));
   assert.ok(first.some((slot) => slot.component === "query" && slot.name === "date"));
   assert.ok(first.some((slot) => slot.component === "query" && slot.name === "players"));
-  assert.doesNotMatch(JSON.stringify(first), /pine-hills|2026-08-01|\"4\"/);
+  assert.doesNotMatch(JSON.stringify(first), /pine-hills|2026-08-01|"4"/);
   assert.ok(first.every((slot) => /^rsl_[a-f0-9]{24}$/.test(slot.slot_id)));
 });
 

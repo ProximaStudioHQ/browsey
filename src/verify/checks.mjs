@@ -89,6 +89,8 @@ export function scrubFacts(facts, sensitiveValues) {
 
 function unavailable(kind, capability) {
   const result = verdict(kind, false, "Required verification evidence is unavailable.", { capability, unavailable: true });
-  if (capability === "page_inspection" || capability.startsWith("project_check:")) result.label = LABEL.UNSUPPORTED_CAPABILITY;
+  if (capability === "page_inspection" || capability.startsWith("project_check:")) {
+    return { ...result, label: LABEL.UNSUPPORTED_CAPABILITY };
+  }
   return result;
 }

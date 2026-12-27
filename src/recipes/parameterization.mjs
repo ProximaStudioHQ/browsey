@@ -37,6 +37,7 @@ export function serializeRecipeInput(codec, value) {
     if (normalized.length === 0 || normalized.length > MAX_COMPONENT_TEXT) {
       throw new TypeError("component_text_v1 requires bounded non-empty text.");
     }
+    // oxlint-disable-next-line no-control-regex -- Reject ASCII controls and DEL in user input.
     if (/[\u0000-\u001f\u007f]/u.test(normalized)) {
       throw new TypeError("component_text_v1 rejects control characters and DEL.");
     }
@@ -121,6 +122,7 @@ export function enumerateEligibleRecipeSlots(recipe) {
   });
 }
 
+/** @param {{ source?: object, spec?: object }} [options] */
 export function deriveParameterizedRecipe({ source, spec } = {}) {
   const normalizedSource = assertValidRecipe(source);
   if (![1, 2].includes(normalizedSource.schema_version)) {
@@ -426,7 +428,7 @@ function structuredUrlFromLiteral(recipe, node, selectedById) {
   const parsed = new URL(node.url.literal);
   const slots = parsedLiteralSlots(recipe, node);
   const byLocator = new Map(slots.map((slot) => [
-    slot.component === "path"
+    "index" in slot
       ? `path:${slot.index}`
       : `${slot.component}:${slot.name}`,
     slot,
@@ -701,6 +703,7 @@ function requireText(value, label, maxLength) {
     typeof value !== "string" ||
     value.trim() === "" ||
     value.length > maxLength ||
+    // oxlint-disable-next-line no-control-regex -- Reject ASCII controls and DEL in user input.
     /[\u0000-\u001f\u007f]/u.test(value)
   ) {
     throw new TypeError(`${label} must be bounded non-empty text.`);
@@ -708,6 +711,7 @@ function requireText(value, label, maxLength) {
 }
 
 function invalidRecipeError(errors) {
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError(errors?.[0]?.message ?? "Parameterized Recipe is invalid.");
   error.code = "INVALID_RECIPE";
   error.errors = errors ?? [];
@@ -715,6 +719,7 @@ function invalidRecipeError(errors) {
 }
 
 function invalidInputError(errors) {
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError("Recipe inputs did not match the declared input schema.");
   error.code = "INVALID_RECIPE_INPUTS";
   error.errors = errors ?? [];

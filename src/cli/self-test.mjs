@@ -176,6 +176,7 @@ async function call(route, sessionId, operation, body, operations, signal) {
 
 function requireSuccess(receipt, name) {
   if (receipt?.ok === true) return;
+  /** @type {Error & { label?: string, trace_id?: string }} */
   const error = new Error(receipt?.error?.message ?? `${name} failed.`);
   error.label = receipt?.label ?? "self_test_failed";
   error.trace_id = receipt?.trace_id ?? null;
@@ -245,7 +246,7 @@ function createFixture() {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       server.removeListener("error", reject);
-      const port = server.address().port;
+      const port = /** @type {import("node:net").AddressInfo} */ (server.address()).port;
       resolve({
         url: `http://127.0.0.1:${port}`,
         close: () => new Promise((done) => server.close(done)),

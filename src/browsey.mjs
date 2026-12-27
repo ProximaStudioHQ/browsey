@@ -618,9 +618,7 @@ export class BrowseyClient {
               this.#executePointerBatchItem({
                 plan: validation.input.plan,
                 rawKey,
-                sessionId: validation.input.session_id,
                 deadlineAt,
-                traceContext,
                 internalCommand,
               }),
             deadline_at: deadlineAt,
@@ -693,6 +691,7 @@ export class BrowseyClient {
     }
   }
 
+  /** @param {{ session_id?: string, guards?: object[] }} [options] */
   async [ENTRY_GUARD_INSPECTOR]({ session_id: sessionId, guards } = {}, context = {}) {
     const traceContext = this.#traceContext(context, sessionId);
     const deadlineAt = this.#actionClock() + 30_000;
@@ -1112,9 +1111,7 @@ export class BrowseyClient {
   async #executePointerBatchItem({
     plan,
     rawKey,
-    sessionId,
     deadlineAt,
-    traceContext,
     internalCommand,
   }) {
     const proofs = [];

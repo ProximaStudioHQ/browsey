@@ -61,7 +61,9 @@ export async function transformScreenshot(data, options) {
   const outputHeight = Math.max(1, Math.floor(height * scale));
   const needsCrop = region !== null;
   const needsResize = outputWidth !== width || outputHeight !== height;
-  const sourceFormat = source.format === "jpg" ? "jpeg" : source.format;
+  /** @type {string} */
+  const inputFormat = source.format;
+  const sourceFormat = inputFormat === "jpg" ? "jpeg" : inputFormat;
   const needsEncode = sourceFormat !== options.format;
 
   let output = bytes;

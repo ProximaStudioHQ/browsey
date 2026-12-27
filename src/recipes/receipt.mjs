@@ -105,6 +105,7 @@ export function validateAcquisitionReceipt(value) {
 export function assertValidAcquisitionReceipt(value) {
   const result = validateAcquisitionReceipt(value);
   if (result.ok) return value;
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError(result.errors[0]);
   error.code = "INVALID_ACQUISITION_RECEIPT";
   error.errors = result.errors;

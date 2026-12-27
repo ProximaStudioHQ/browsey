@@ -257,6 +257,7 @@ function serializeEvidenceData(artifact) {
   return `${JSON.stringify(artifact.data ?? null, null, 2)}\n`;
 }
 
+/** @returns {BufferEncoding | undefined} */
 function writeFileEncoding(artifact) {
   return artifact.data instanceof Uint8Array ? undefined : "utf8";
 }
@@ -367,6 +368,7 @@ async function readRegularFile(filePath, maximumBytes) {
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maximumBytes) {
+      /** @type {Error & { code?: string }} */
       const error = new Error("Browsey evidence artifact exceeded its read limit.");
       error.code = "evidence_unavailable";
       throw error;

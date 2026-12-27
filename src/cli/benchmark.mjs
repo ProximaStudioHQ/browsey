@@ -117,7 +117,7 @@ async function main(args) {
       if (c.screenshot) console.log("  Screenshot  " + (c.screenshot_path ?? c.screenshot));
     }
     console.log(report.ok ? "\nDemo passed. One unchanged test caught the lost update and passed on both working forms."
-      : "Demo incomplete. " + (report.error ?? "One or more outcomes could not be verified."));
+      : "Demo incomplete. " + ("error" in report ? report.error : "One or more outcomes could not be verified."));
   }
   return report.ok ? 0 : 1;
 }

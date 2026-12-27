@@ -55,10 +55,12 @@ export function parseDomEntryGuardOutput(value) {
   return { ok: true, label: null, proofs };
 }
 
+/** @param {{ plan?: object, raw_key?: string }} [options] */
 export function buildDomItemExecutionCommand({ plan, raw_key: rawKey } = {}) {
   const checked = assertValidBatchPlan(plan);
   validateRawKey(rawKey);
   if (checked.policy.click_strategy !== "direct") {
+    /** @type {TypeError & { code?: string }} */
     const error = new TypeError(
       "The fixed DOM execution helper supports direct clicks only.",
     );
@@ -74,6 +76,7 @@ export function buildDomItemExecutionCommand({ plan, raw_key: rawKey } = {}) {
   return ["eval", "-b", encodeSource(executionSource(input))];
 }
 
+/** @param {{ plan?: object, raw_key?: string, step_id?: string }} [options] */
 export function buildDomPointerTargetCommand({
   plan,
   raw_key: rawKey,
@@ -90,6 +93,7 @@ export function buildDomPointerTargetCommand({
   }))];
 }
 
+/** @param {{ plan?: object, raw_key?: string, step_id?: string }} [options] */
 export function buildDomPointerProofCommand({
   plan,
   raw_key: rawKey,

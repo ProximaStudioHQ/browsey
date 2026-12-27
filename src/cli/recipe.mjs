@@ -331,7 +331,7 @@ async function readInput(parsed, operations) {
   let raw;
   if (parsed.input === "-") {
     raw = await operations.readStdin();
-  } else if (FILE_INPUT_COMMANDS.has(parsed.command) && !/^\s*[\[{]/.test(parsed.input)) {
+  } else if (FILE_INPUT_COMMANDS.has(parsed.command) && !/^\s*[{[]/.test(parsed.input)) {
     try {
       raw = await operations.readFile(parsed.input, "utf8");
     } catch {

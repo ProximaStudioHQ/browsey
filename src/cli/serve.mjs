@@ -155,6 +155,12 @@ export async function runServeCli(argv = [], deps = {}) {
  * on the same bounded, idempotent drain. The injected target/process/drain
  * arguments keep the ownership contract independently testable.
  */
+/**
+ * @param {{
+ *   server?: import("node:http").Server, signalTarget?: NodeJS.Process,
+ *   processLike?: NodeJS.Process, timeoutMs?: number, drain?: Function, stderr?: Function,
+ * }} [options]
+ */
 export function installServeSignalHandlers({
   server,
   signalTarget = process,

@@ -41,6 +41,12 @@ const CHALLENGE_LABELS = new Set([
   "human_required",
 ]);
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient, recipe?: object, inputs?: object,
+ *   context?: { now?: () => Date | string | number, idFactory?: () => string, trace?: boolean },
+ * }} [options]
+ */
 export async function replayRecipe({
   client,
   recipe,
@@ -81,7 +87,7 @@ export async function replayRecipe({
   let normalizedRecipe;
   try {
     normalizedRecipe = assertValidRecipe(recipe);
-  } catch (error) {
+  } catch {
     base.recipe = { id: null, version: null, digest: null };
     return finish(base, startedAt, clock, {
       ok: false,
@@ -165,6 +171,10 @@ export async function replayRecipe({
   let protocolGuardActivated = false;
   let provider = base.provider;
   let usefulAcquisition = false;
+  /** @type {{
+   *   ok: boolean, status: string, output: unknown, challenge?: object, human_required?: boolean,
+   *   failure: { node_id: string, node_index: number, label: string, message: string, retry_hint: string, details: object },
+   * }} */
   let terminal = null;
   const output = {};
   const proofs = [];
@@ -498,6 +508,12 @@ export function getReplayParameterValues(receipt) {
   return Array.isArray(values) ? values.map((entry) => ({ ...entry })) : [];
 }
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient, label?: string,
+ *   context?: { now?: () => Date | string | number, idFactory?: () => string, trace?: boolean },
+ * }} [options]
+ */
 export function failedActiveReplayReceipt({
   client,
   label = "recipe_inactive",

@@ -29,6 +29,8 @@ function fixture(options) {
 
 test("step and whole-session windows include startup, late responses, errors and exceptions", async () => {
   const { page, observer, request } = fixture({ sensitiveValues: ["opaque-private"] });
+  // Synthetic URL used to verify credential handling.
+  // secretlint-disable-next-line @secretlint/secretlint-rule-basicauth
   const late = request("https://user:pass@app.test/api?key=sensitive#private");
   const mark = observer.mark();
   late.finish();

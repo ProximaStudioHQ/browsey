@@ -22,7 +22,7 @@ async function bounded(work, timeoutMs) {
 export async function closeVerification({ client, sessionId, context, observation }) {
   // Never let a cancelled action prevent teardown. Close our CDP connection
   // even when the provider could not confirm that its session stopped.
-  const { signal, ...cleanupContext } = context;
+  const { signal: _signal, ...cleanupContext } = context;
   const stop = await stopSessionWithRetry(client, sessionId, cleanupContext);
   try {
     await bounded(observation.close(), OBSERVER_MS);

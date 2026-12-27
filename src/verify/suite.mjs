@@ -109,7 +109,7 @@ export function parseSuite(obj, { env = process.env } = {}) {
   const session = parseSession(interpolated.session);
   const runChecks = parseExpect(interpolated.expect, "suite-level expect");
   const steps = parseSteps(interpolated.steps);
-  if (emulation && steps.some(step => step.command?.[0].toLowerCase() === "set")) {
+  if (emulation && steps.some(step => "command" in step && step.command?.[0].toLowerCase() === "set")) {
     throw new SuiteError("Use a separate viewport run to preserve the declared emulation settings.");
   }
   const checkpoints = steps.map(step => step.checkpoint).filter(Boolean);

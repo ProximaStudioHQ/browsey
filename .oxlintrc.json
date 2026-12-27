@@ -1,0 +1,10 @@
+{
+  "env": { "node": true },
+  "rules": { "no-undef": "error" },
+  "overrides": [
+    {
+      "files": ["src/providers/local/pointer.mjs", "src/verify/diagnostics.mjs", "src/verify/page-assertions.mjs", "src/verify/visual.mjs"],
+      "env": { "browser": true, "node": true }
+    }
+  ]
+}

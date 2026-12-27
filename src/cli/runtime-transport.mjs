@@ -129,12 +129,14 @@ export function requestRuntime({
       reject(error);
     };
     const abort = () => {
+      /** @type {Error & { code?: string }} */
       const error = new Error("Browsey runtime request was aborted.");
       error.code = "ABORT_ERR";
       finishError(error);
     };
 
     request.setTimeout(timeoutMs, () => {
+      /** @type {Error & { code?: string }} */
       const error = new Error("Browsey runtime request timed out.");
       error.code = "ETIMEDOUT";
       finishError(error);
@@ -165,6 +167,7 @@ export function requestRuntime({
         }
         if ((response.statusCode ?? 500) >= 400) {
           const message = parsed?.error?.message ?? `Browsey runtime returned HTTP ${response.statusCode}.`;
+          /** @type {Error & { status_code?: number, code?: string }} */
           const error = new Error(message);
           error.status_code = response.statusCode;
           error.code = parsed?.error?.code;
@@ -207,6 +210,7 @@ export async function writeSessionRoute(sessionId, route, options = {}) {
 
 export function createRoutePersistenceError(cause) {
   const causeCode = normalizedPersistenceCauseCode(cause?.code);
+  /** @type {Error & { code?: string, cause_code?: string, public_message?: string }} */
   const error = new Error("Browsey could not persist its private session-routing record.");
   error.code = "route_persistence_failed";
   error.cause_code = causeCode;
@@ -636,6 +640,7 @@ async function waitForRuntime(socketPath, identity, options) {
     assertSafeToStart(status, identity);
     await delay(50);
   }
+  /** @type {Error & { code?: string }} */
   const error = new Error("Browsey runtime did not become ready before the startup deadline. Run browsey doctor and check logs/runtime-" + identity.provider + ".log under BROWSEY_HOME (default ~/.browsey).");
   error.code = "runtime_start_timeout";
   throw error;
@@ -823,6 +828,7 @@ async function waitForSignaledRuntimeExit(
     }
     await delay(50);
   }
+  /** @type {Error & { code?: string }} */
   const error = new Error("Browsey stale runtime did not exit before the startup deadline; refusing to replace it.");
   error.code = "runtime_start_timeout";
   throw error;
@@ -886,6 +892,7 @@ export function psProcessIdentity(pid, run = execFile) {
           return;
         }
         if (error && String(stderr ?? "").trim()) {
+          /** @type {Error & { code?: string }} */
           const problem = new Error("Local runtime identity check unavailable. This ps command cannot verify the process with -ww. No process will be signaled. Check local process permissions or use a separate BROWSEY_HOME.");
           problem.code = "runtime_identity_unavailable";
           reject(problem);
