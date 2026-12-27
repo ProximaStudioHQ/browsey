@@ -68,9 +68,11 @@ function checkDom(a) {
   // Keep the origin check and read in one browser turn. A missing,
   // cross-origin or still-loading frame cannot establish absence.
   let root = document;
+  let frame;
   if (a.frame) {
     const frames = document.querySelectorAll(a.frame);
-    root = frames.length === 1 && frames[0].localName === "iframe" ? frames[0].contentDocument : null;
+    frame = frames.length === 1 && frames[0].localName === "iframe" ? frames[0] : null;
+    root = frame?.contentDocument;
     if (!root || root.readyState !== "complete" || root.URL === "about:blank") {
       // A missing frame can mount later. Multiple matches, a non-frame
       // element or an inaccessible document cannot establish a safe read.
@@ -90,8 +92,24 @@ function checkDom(a) {
   if (["element_text", "element_value", "attribute_equals"].includes(a.kind)) {
     let actual;
     if (a.kind === "element_text") {
-      if (!el.checkVisibility({ visibilityProperty: true })) return result(false, "visible text", "hidden");
+      // The browser checks ancestors up to the document boundary. A frame
+      // can hide an otherwise visible document, so check its host as well.
+      const visible = node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+      const hasArea = box => box.width > 0 && box.height > 0;
+      const hidden = () => result(false, "visible text", "hidden");
+      if (!visible(el) || (frame && (!visible(frame) || !hasArea(frame.getBoundingClientRect())))) return hidden();
+      // An empty status can have no height after its message is cleared.
       actual = el.innerText;
+      const bounds = el.getBoundingClientRect();
+      if (actual && !hasArea(bounds)) {
+        // Text may visibly overflow an empty box. A zero scale collapses
+        // both the box and its contents.
+        const style = getComputedStyle(el);
+        if ((!bounds.width && style.overflowX !== "visible") || (!bounds.height && style.overflowY !== "visible")) return hidden();
+        const range = root.createRange();
+        range.selectNodeContents(el);
+        if (!hasArea(range.getBoundingClientRect())) return hidden();
+      }
     }
     if (a.kind === "element_value" && el.matches("input,textarea,select")) actual = el.value;
     if (a.kind === "attribute_equals") actual = el.getAttribute(a.attribute);
@@ -106,7 +124,13 @@ function checkDom(a) {
   }
   if (a.kind === "focused") return result(document.activeElement === el, true, document.activeElement === el);
   const box = el.getBoundingClientRect();
-  if (!box.width || !box.height) return result(false, "rendered box", null);
+  if (!box.width || !box.height) {
+    // A collapsed panel still has a layout box. display:none has none,
+    // even though getBoundingClientRect() returns zeros for both.
+    const measuredZero = a.kind === "element_box" && ((a.width === 0 && box.width === 0)
+      || (a.height === 0 && box.height === 0));
+    if (!measuredZero || !el.getClientRects().length) return result(false, "rendered box", null);
+  }
   if (a.kind === "hit_target") {
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
     const hit = document.elementFromPoint(x, y);
@@ -141,7 +165,14 @@ function checkDom(a) {
   const style = getComputedStyle(el);
   if ((clips(style.overflowX) && el.scrollWidth > el.clientWidth + 1)
     || (clips(style.overflowY) && el.scrollHeight > el.clientHeight + 1)) return result(false, "unclipped", "own content clipped");
-  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+  // Absolute and fixed boxes escape overflow between the box and its
+  // containing block. A viewport-fixed control has no offset parent.
+  // Follow that jump even when the positioned box wraps the target.
+  const clipParent = node => {
+    const position = getComputedStyle(node).position;
+    return position === "fixed" || position === "absolute" ? node.offsetParent : node.parentElement;
+  };
+  for (let parent = clipParent(el); parent; parent = clipParent(parent)) {
     const parentStyle = getComputedStyle(parent);
     const bounds = parent.getBoundingClientRect();
     const x = bounds.left + parent.clientLeft, y = bounds.top + parent.clientTop;
