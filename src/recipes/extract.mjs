@@ -3,6 +3,7 @@ import { validateExtractionNode } from "./schema.mjs";
 const PAGE_MAP_ITEM_LIMIT = 1_000;
 const PAGE_MAP_STRING_LIMIT = 16_384;
 
+/** @param {{ node?: object, page_map?: object }} [options] */
 export function extractPageMap({ node, page_map: pageMap } = {}) {
   const checkedNode = validateExtractionNode(node);
   if (!checkedNode.ok) {

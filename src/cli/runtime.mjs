@@ -91,6 +91,7 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       try {
         await operations.removeSessionRoute(outcome.remove_route);
       } catch {
+        /** @type {Error & { code?: string, label?: string, trace_id?: string, retry_hint?: string }} */
         const error = new Error(
           "The browser session reached a terminal state, but Browsey could not remove its routing record.",
         );
@@ -660,7 +661,7 @@ async function readBatchInput(input, operations) {
   let raw;
   if (input === "-") {
     raw = await operations.readStdin();
-  } else if (/^\s*[\[{]/.test(input)) {
+  } else if (/^\s*[{[]/.test(input)) {
     raw = input;
   } else {
     try {
@@ -766,6 +767,7 @@ function errorResult({ label, code, message, trace_id = null, retry_hint = null 
 }
 
 function usageError(message) {
+  /** @type {Error & { usage?: boolean, code?: string, label?: string }} */
   const error = new Error(message);
   error.usage = true;
   error.code = "usage_error";
@@ -774,6 +776,7 @@ function usageError(message) {
 }
 
 function sessionNotTrackedError(sessionId) {
+  /** @type {Error & { code?: string, label?: string, retry_hint?: string }} */
   const error = new Error(`Session ${sessionId} is not tracked by this Browsey installation (BROWSEY_HOME=${browseyHome()}). Use the same BROWSEY_HOME and package as session start, then run browsey session list.`);
   error.code = "session_not_found";
   error.label = LABEL.SESSION_EXPIRED;

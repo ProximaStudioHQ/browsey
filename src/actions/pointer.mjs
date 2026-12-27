@@ -1,6 +1,14 @@
 const MIN_STEPS = 4;
 const MAX_STEPS = 16;
 
+/** @typedef {{ x: number, y: number, width: number, height: number }} Bounds */
+
+/**
+ * @param {{
+ *   start_bounds?: Bounds, end_bounds?: Bounds, steps?: number, random?: () => number,
+ *   viewport?: { width: number, height: number },
+ * }} [options]
+ */
 export function createCubicPointerPath({
   start_bounds: startBounds,
   end_bounds: endBounds,
@@ -80,6 +88,13 @@ export function createCubicPointerPath({
   return points;
 }
 
+/**
+ * @param {{
+ *   start_bounds?: Bounds, target_bounds?: Bounds, steps?: number, random?: () => number,
+ *   viewport?: { width: number, height: number }, move?: Function, recheck?: Function,
+ *   down?: Function, up?: Function,
+ * }} [options]
+ */
 export async function dispatchPacedPointerClick({
   start_bounds: startBounds,
   target_bounds: targetBounds,

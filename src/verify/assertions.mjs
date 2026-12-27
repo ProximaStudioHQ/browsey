@@ -72,7 +72,7 @@ export function evaluateAssertion(assertion = { kind: "none" }, state = {}) {
 
 // A target, in contrast to a text search, must match an entire descriptor.
 // A checkbox named "Unsubscribe" cannot stand in for "Subscribe".
-function evaluateMapTarget({ kind, target }, map) {
+function evaluateMapTarget({ kind, target = undefined }, map) {
   const normalize = text => String(text ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const wanted = normalize(target);
   const matches = item => [item.label, item.text, item.role, item.ref,

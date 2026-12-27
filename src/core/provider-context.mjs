@@ -19,6 +19,10 @@ export function getProviderContext(context = {}) {
   return normalizeNonEmptyString(provider);
 }
 
+/**
+ * @param {object} [context]
+ * @param {{ signal?: AbortSignal }} [options]
+ */
 export function createOperationRuntimeContext(context = {}, { signal } = {}) {
   if (!isAbortSignalLike(signal)) {
     throw new TypeError("Browsey operation runtime is invalid.");
@@ -46,6 +50,10 @@ export function withoutOperationRuntimeContext(context = {}) {
   return copy;
 }
 
+/**
+ * @param {object} [context]
+ * @param {{ idle_ms?: number, hard_ms?: number }} [options]
+ */
 export function createSessionLeaseRuntimeContext(
   context = {},
   { idle_ms, hard_ms } = {},
@@ -80,6 +88,10 @@ export function getSessionLeaseRuntimeContext(context = {}) {
   return runtime;
 }
 
+/**
+ * @param {object} [context]
+ * @param {{ session_id?: string }} [options]
+ */
 export function createStartRuntimeContext(context = {}, { session_id } = {}) {
   const normalizedSessionId = normalizeNonEmptyString(session_id);
   if (!normalizedSessionId) {
@@ -100,6 +112,10 @@ export function getStartRuntimeContext(context = {}) {
   return runtime;
 }
 
+/**
+ * @param {object} [context]
+ * @param {{ signal?: AbortSignal, deadline_at?: number }} [options]
+ */
 export function createStopRuntimeContext(
   context = {},
   { signal, deadline_at } = {},

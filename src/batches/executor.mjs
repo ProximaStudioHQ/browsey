@@ -23,6 +23,15 @@ const CHALLENGE_LABELS = new Set([
   "human_required",
 ]);
 
+/**
+ * @param {{
+ *   plan?: object, session_id?: string, provider?: string, trace_id?: string, action_id?: string,
+ *   ledger_store?: ReturnType<typeof import("./ledger-store.mjs").createFileBatchLedgerStore>,
+ *   observe?: Function, inspect_guards?: Function, discover?: Function, execute_item?: Function,
+ *   execute_pointer_item?: Function, deadline_at?: number,
+ *   context?: { clock?: () => number, idFactory?: () => string, delay?: (ms: number) => Promise<void>, random?: () => number },
+ * }} [options]
+ */
 export async function executeBatch({
   plan,
   session_id: sessionId,

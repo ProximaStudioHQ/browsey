@@ -101,6 +101,7 @@ export function validateBatchPlan(value) {
 export function assertValidBatchPlan(value) {
   const result = validateBatchPlan(value);
   if (result.ok) return result.value;
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError(
     result.errors[0]?.message ?? "Batch Plan validation failed.",
   );
@@ -544,10 +545,7 @@ function cloneNode(value, path, depth, seen, budget) {
     const descriptors = Object.getOwnPropertyDescriptors(value);
     const keys = Reflect.ownKeys(descriptors);
     budget.keys += keys.length;
-    if (
-      keys.some((key) => typeof key !== "string") ||
-      budget.keys > GRAPH_LIMITS.maxKeys
-    ) {
+    if (!keys.every((key) => typeof key === "string") || budget.keys > GRAPH_LIMITS.maxKeys) {
       throw graphError(path);
     }
     const output = {};
@@ -584,6 +582,7 @@ function canonicalJson(value) {
 }
 
 function graphError(path) {
+  /** @type {TypeError & { path?: string }} */
   const error = new TypeError("invalid graph");
   error.path = path;
   return error;

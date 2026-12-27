@@ -18,6 +18,13 @@ import { summarizeCommandForTrace } from "../core/traces.mjs";
 const STEP_BUDGET_RETRY_HINT =
   "Increase max_steps or narrow the goal, then run the prompt again.";
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient,
+ *   input?: { session_id: string, goal: string, max_steps: number, allowed_commands?: string[] },
+ *   brain?: Function, trace?: object,
+ * }} [options]
+ */
 export async function runPromptLoop({ client, input, brain, trace = {} } = {}) {
   const sessionId = input.session_id;
   const goal = input.goal;

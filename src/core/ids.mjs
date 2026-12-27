@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 
 const NON_ID_CHARS = /[^a-z0-9]/gi;
 
+/**
+ * @param {string} prefix
+ * @param {() => string} [idFactory]
+ */
 export function createId(prefix, idFactory = randomUUID) {
   const token = String(idFactory()).replace(NON_ID_CHARS, "").toLowerCase();
   return `${prefix}_${token}`;

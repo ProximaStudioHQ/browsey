@@ -111,6 +111,12 @@ export function createCaptureDocument(input = {}) {
   };
 }
 
+/**
+ * @param {{
+ *   capture_id?: string, sequence?: number, operation?: string, provider?: string,
+ *   session_id?: string, idFactory?: () => string, now?: () => Date | string | number,
+ * }} [options]
+ */
 export function createCaptureReservation({
   capture_id: captureId,
   sequence,
@@ -153,6 +159,20 @@ export function createCaptureReservation({
   };
 }
 
+/**
+ * @typedef {{
+ *   provider?: string, ok?: boolean, session_id?: string, trace_id?: string, action_id?: string,
+ *   status?: string, label?: string, current_url?: string, action?: { proof?: object }, evidence?: unknown,
+ * }} CaptureReceipt
+ */
+
+/**
+ * @param {{
+ *   capture_id?: string, operation?: string, input?: { session_id?: string },
+ *   receipt?: CaptureReceipt, provider?: string, capture_metadata?: object,
+ *   typed_values?: string[], now?: () => Date | string | number,
+ * }} [options]
+ */
 export function createCaptureRecord({
   capture_id: captureId,
   operation,

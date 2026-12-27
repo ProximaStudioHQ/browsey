@@ -198,6 +198,7 @@ export function validateBatchReceipt(value) {
 export function assertValidBatchReceipt(value) {
   const result = validateBatchReceipt(value);
   if (result.ok) return value;
+  /** @type {TypeError & { code?: string }} */
   const error = new TypeError(result.errors[0]);
   error.code = "INVALID_BATCH_RECEIPT";
   throw error;

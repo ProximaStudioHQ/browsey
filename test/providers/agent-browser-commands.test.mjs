@@ -529,7 +529,7 @@ test("public page maps use a complete source and active surfaces require a modal
   assert.equal(PAGE_MAP_SNAPSHOT_COMMAND, "agent-browser --json snapshot --urls");
   assert.doesNotMatch(PAGE_MAP_SNAPSHOT_COMMAND, /(?:^|\s)-d(?:\s|$)/);
   assert.match(ACTIVE_SURFACE_SNAPSHOT_COMMAND, /:modal/);
-  assert.match(ACTIVE_SURFACE_SNAPSHOT_COMMAND, /\[aria-modal=\"true\"\]/);
+  assert.match(ACTIVE_SURFACE_SNAPSHOT_COMMAND, /\[aria-modal="true"\]/);
 });
 
 test("action-mode normalization retains hidden refs and explicitly preserves unknown facts", () => {

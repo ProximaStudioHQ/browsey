@@ -45,7 +45,7 @@ export function createFileCaptureStore(options = {}) {
   const root = captureRoot(options);
   const limits = Object.freeze({
     ...CAPTURE_LIMITS,
-    ...(options.limits ?? {}),
+    ...options.limits,
   });
   const now = options.now;
   const lockTimeoutMs = normalizeNonNegativeInteger(

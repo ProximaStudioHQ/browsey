@@ -168,6 +168,11 @@ async function runStep(step, run) {
   const { client, sessionId, context, observation } = run;
   const state = { ...run, before: null, after: null, durations: [] };
   let mark;
+  /** @type {ReturnType<typeof stepSummary> & {
+   *   ok: boolean, skipped: boolean, duration_ms?: number, driver_error?: string,
+   *   preparation_receipt?: { ok: boolean }, coverage?: ReturnType<typeof observationCoverage>,
+   *   image?: Awaited<ReturnType<typeof captureImage>>, failure?: Awaited<ReturnType<typeof diagnose>>,
+   * }} */
   const result = { ...stepSummary(step), skipped: false, ok: false };
   let phase = "preparation";
   let outcome = "not_attempted";

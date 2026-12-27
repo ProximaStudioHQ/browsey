@@ -65,7 +65,7 @@ export async function runVerifyCli(argv = [], deps = {}) {
   const stderr = deps.stderr ?? ((s) => process.stderr.write(s));
 
   const parsedArgs = parseArgs(argv);
-  if (!parsedArgs.ok) {
+  if ("error" in parsedArgs) {
     stderr(`${parsedArgs.error}\n\n${USAGE}`);
     return EXIT.USAGE;
   }
@@ -183,7 +183,7 @@ async function discoverSuites(root) {
   return files.sort();
 }
 
-function validateGate(plan, { requireOutcome, noIgnores, targetOrigin }, projectChecks) {
+function validateGate(plan, { requireOutcome = false, noIgnores = false, targetOrigin = null }, projectChecks) {
   // Bind the intended starting page to the app whose readiness we checked.
   // This is a configuration check, not an outbound network policy.
   if (targetOrigin && new URL(plan.target).origin !== targetOrigin) {
@@ -225,6 +225,11 @@ function resolvePlanProjectPaths(plan, projectRoot) {
 }
 
 function parseArgs(argv) {
+  /** @type {{
+   *   ok: true, help: boolean, headed: boolean, json: boolean, path: string, provider: string,
+   *   brief?: boolean, targetOrigin?: string, expectedSha256?: string, expectedSuites?: number,
+   *   noIgnores?: boolean, requireOutcome?: boolean, checks?: string,
+   * }} */
   const args = { ok: true, help: false, headed: false, json: false, path: null, provider: "local" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -528,7 +533,7 @@ async function main() {
   // stop in-flight work, while the normal session cleanup gets its own budget.
   const controller = new AbortController();
   let interrupted;
-  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  for (const [signal, code] of /** @type {const} */ ([["SIGINT", 130], ["SIGTERM", 143]])) {
     process.once(signal, () => {
       interrupted ??= code;
       controller.abort(new Error("Verification interrupted. Reconcile any dispatched write before retrying."));

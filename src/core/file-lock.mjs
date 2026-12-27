@@ -39,6 +39,10 @@ export async function releaseOwnedFileLock(lockPath, owner) {
  * Reclaim a lock only after two matching stale observations. Owner release is
  * still checked separately because the stale process may resume later.
  */
+/**
+ * @param {string} lockPath
+ * @param {{ staleMs?: number, now?: () => number }} [options]
+ */
 export async function reclaimStaleFileLock(
   lockPath,
   { staleMs, now = Date.now } = {},

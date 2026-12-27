@@ -91,14 +91,14 @@ export function validateStartSessionInput(input = {}, context = {}, options = {}
   const metadata = normalizeObject(input.metadata, {}, "metadata");
   if (!metadata.ok) return invalid("start_session", metadata.message, context);
 
-  for (const [field, requested, capability] of [
+  for (const [field, requested, capability] of /** @type {const} */ ([
     ["url", url.value !== null, "initial_url"],
     ["profile_key", profileKey.value !== null, "profile_key"],
     ["storage_state", storageState.value !== null, "storage_state"],
     ["viewport", viewport.value !== null, "viewport"],
     ["live_view", liveView.value === true, "live_view"],
     ["network_policy", networkPolicy !== null, "network_policy"],
-  ]) {
+  ])) {
     if (requested && startOptions?.[capability] !== true) {
       return unsupported(
         "start_session",

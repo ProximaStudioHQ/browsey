@@ -23,7 +23,7 @@ mkdir -p "$runtime/bin" "$work/deps"
 cp "$root/package.json" "$root/package-lock.json" "$work/deps/"
 # Never ship the builder's node_modules, global npm configuration, Git files,
 # user browser cache or a browser profile. npm pack is the product allowlist.
-(cd "$work/deps" && npm ci --ignore-scripts --no-audit --no-fund --include=optional)
+(cd "$work/deps" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --include=optional)
 mv "$work/deps/node_modules" "$modules"
 rm -f "$modules/.package-lock.json"
 package="$(cd "$root" && npm pack --ignore-scripts --silent --pack-destination "$work")"

@@ -1,3 +1,4 @@
+/** @param {new (message: string) => Error} [ValidationError] */
 export function parseEmulation(input, viewport, ValidationError = TypeError) {
   if (input === undefined) return null;
   const rules = {

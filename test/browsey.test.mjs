@@ -57,14 +57,6 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function waitFor(check, message = "condition was not reached") {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.fail(message);
-}
-
 function actionObservation(url) {
   return {
     url,

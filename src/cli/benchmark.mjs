@@ -116,8 +116,9 @@ async function main(args) {
       console.log(c.suite_passed ? "  PASS" : "  BUG CAUGHT  Expected On, found Off.");
       if (c.screenshot) console.log("  Screenshot  " + (c.screenshot_path ?? c.screenshot));
     }
+    const error = "error" in report ? report.error : null;
     console.log(report.ok ? "\nDemo passed. One unchanged test caught the lost update and passed on both working forms."
-      : "Demo incomplete. " + (report.error ?? "One or more outcomes could not be verified."));
+      : "Demo incomplete. " + (error ?? "One or more outcomes could not be verified."));
   }
   return report.ok ? 0 : 1;
 }

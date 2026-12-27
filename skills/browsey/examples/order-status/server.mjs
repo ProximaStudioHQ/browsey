@@ -36,8 +36,8 @@ export async function startOrderFixture({ broken = false, port = 0 } = {}) {
     }
     res.writeHead(404).end();
   });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", resolve); });
-  return { url: "http://127.0.0.1:" + server.address().port + "/",
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", () => resolve()); });
+  return { url: "http://127.0.0.1:" + /** @type {import("node:net").AddressInfo} */ (server.address()).port + "/",
     close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
 }
 

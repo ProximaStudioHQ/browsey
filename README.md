@@ -85,7 +85,7 @@ Use a separate Browsey checkout on macOS or Linux with Git, npm and Node.js 20.9
 ```sh
 git clone https://github.com/ProximaStudioHQ/browsey.git
 cd browsey
-npm ci
+npm ci --omit=dev
 ./bin/browsey doctor
 ./bin/browsey benchmark
 ```
@@ -173,7 +173,7 @@ The example opens an order dialog, moves focus with Tab, clicks Approve, checks 
 From this source checkout with Node 20.9+ and npm, run the following commands. All test traffic targets disposable loopback fixtures.
 
 ```sh
-npm ci
+npm ci --omit=dev
 ./node_modules/.bin/playwright-core install chromium
 ./bin/browsey doctor
 BROWSEY_LOCAL_E2E=1 node --test --test-concurrency=1 test/verify/*live*.test.mjs
@@ -210,7 +210,13 @@ tooling. Changes limited to those files have no public commit. Author dates
 refer to the original work. The rewritten commits have new IDs. Historical
 versions in the [changelog](CHANGELOG.md) refer to the earlier repository.
 
-Run `npm ci` and `npm run check` for the deterministic suite. The separate
+Contributors need Node.js 22.18 or newer for the development tools. The
+runtime still supports Node.js 20.9 and newer. Run `npm ci` and `npm run check`
+to scan the working tree for secrets, lint JavaScript, type-check the toolkit,
+action, scripts and examples, and run the deterministic tests.
+
+Run a single check with `npm run check:secrets`, `npm run lint`,
+`npm run typecheck` or `npm test`. The separate
 `npm run test:browser` command requires local Chromium. Use synthetic records
 for examples and inspect evidence for sensitive data before sharing it. See [the contributor guide](AGENTS.md) for project conventions.
 

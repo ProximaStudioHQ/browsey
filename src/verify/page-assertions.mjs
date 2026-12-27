@@ -2,6 +2,11 @@ import { compareScreenshot } from "./visual.mjs";
 import { PAGE_ASSERTION_KINDS, validatePageAssertion } from "./page-assertion-schema.mjs";
 export { PAGE_ASSERTION_KINDS, validatePageAssertion };
 
+/**
+ * @param {import("playwright-core").Page} page
+ * @param {object} check
+ * @param {{ baselineRoot?: string }} [options]
+ */
 export async function evaluatePageAssertion(page, check, { baselineRoot } = {}) {
   validatePageAssertion(check);
   try {
@@ -18,7 +23,7 @@ export async function evaluatePageAssertion(page, check, { baselineRoot } = {}) 
       if (result.details.unavailable) return result;
       // Ask Playwright for computed accessible names. Placeholder text or
       // textContent alone cannot establish that a control is labelled.
-      const roles = ["button", "link", "textbox", "checkbox", "combobox", "radio", "searchbox"];
+      const roles = /** @type {const} */ (["button", "link", "textbox", "checkbox", "combobox", "radio", "searchbox"]);
       const counts = await Promise.all(roles.map(role => page.getByRole(role, { name: "", exact: true }).count()));
       for (const [i, count] of counts.entries()) {
         if (count && result.details.rules.length < 10) result.details.rules.push("unnamed-" + roles[i]);
@@ -153,7 +158,7 @@ function basicAccessibility() {
   for (const el of elements) {
     let rule;
     if (el.id && ids.has(el.id)) rule = "duplicate-id";
-    else if (el.tabIndex > 0) rule = "positive-tabindex";
+    else if ("tabIndex" in el && Number(el.tabIndex) > 0) rule = "positive-tabindex";
     else if (el.matches("img:not([alt]):not([role=presentation]):not([role=none])") && !el.closest("[hidden],[aria-hidden=true]")) rule = "img-alt";
     if (el.id) ids.add(el.id);
     if (rule) { total++; if (rules.length < 10) rules.push(rule); }

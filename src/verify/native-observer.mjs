@@ -11,6 +11,13 @@ export const EVENT_LIMITS = Object.freeze({ network: 2048, console: 256 });
 const REQUEST_DRAIN_MS = 2000;
 const ISSUE_LEVELS = new Set(["warning", "warn", "error", "assert"]);
 
+/**
+ * @param {import("playwright-core").Page} page
+ * @param {{
+ *   fieldChecks?: object[], requestChecks?: object[], sensitiveValues?: string[],
+ *   typingValues?: string[], limit?: number, target?: string,
+ * }} [options]
+ */
 export function observePage(page, { fieldChecks = [], requestChecks = [], sensitiveValues = [], typingValues = [],
   limit, target } = {}) {
   const context = page.context();

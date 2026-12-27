@@ -49,7 +49,7 @@ export async function startProfile(version) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return {
-    url: "http://127.0.0.1:" + server.address().port,
+    url: "http://127.0.0.1:" + /** @type {import("node:net").AddressInfo} */ (server.address()).port,
     audit,
     close: () => new Promise((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());

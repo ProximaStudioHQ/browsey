@@ -82,7 +82,7 @@ export function evaluateRequest(check, { report, fieldChecks, requestChecks, tar
   const enough = check.count === undefined ? satisfying.length > 0 : satisfying.length === check.count;
   const ok = enough && (check.max_duration_ms === undefined || matches.every(entry =>
     Number.isFinite(entry.duration_ms) && entry.duration_ms <= check.max_duration_ms));
-  const { kind, equals, ...expected } = check;
+  const { kind, equals: _equals, ...expected } = check;
   // Field values (including the expected value) stay private. The native
   // collector retains an equality proof for this particular assertion.
   return verdict(kind, ok, "Observed requests did not satisfy the declared conditions.", ok ? { matched_requests: satisfying.length } : {

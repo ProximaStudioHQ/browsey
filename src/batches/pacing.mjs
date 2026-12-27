@@ -19,6 +19,12 @@ export function chooseInterItemDelay(policy, random = Math.random) {
   return min + Math.min(max - min, Math.floor(sample * (max - min + 1)));
 }
 
+/**
+ * @param {{
+ *   policy?: object, delay?: (ms: number) => Promise<void>, random?: () => number,
+ *   deadline_at?: number, clock?: () => number,
+ * }} [options]
+ */
 export async function paceBetweenItems({
   policy,
   delay = defaultDelay,
@@ -48,6 +54,7 @@ function assertPacingDeadline(deadlineAt, clock, requiredMs) {
     now >= deadlineAt ||
     requiredMs > deadlineAt - now
   ) {
+    /** @type {Error & { code?: string }} */
     const error = new Error("The batch deadline expired during inter-item pacing.");
     error.code = "BATCH_DEADLINE_EXCEEDED";
     throw error;

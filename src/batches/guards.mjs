@@ -20,6 +20,7 @@ const CHALLENGE_LABELS = new Set([
 // guard inspection as Batch Plans without exposing provider eval commands.
 export const ENTRY_GUARD_INSPECTOR = Symbol("browsey.entry_guard_inspector.v1");
 
+/** @param {{ guards?: object[], observe?: Function, inspect?: Function }} [options] */
 export async function evaluateEntryGuards({
   guards = [],
   observe,
@@ -179,6 +180,7 @@ function safeLabel(value) {
 }
 
 function typedError(code, message, errors) {
+  /** @type {TypeError & { code?: string, errors?: unknown[] }} */
   const error = new TypeError(message);
   error.code = code;
   if (errors) error.errors = errors;

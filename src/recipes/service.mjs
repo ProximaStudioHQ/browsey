@@ -13,6 +13,14 @@ import {
   getDerivationBaselineValues,
 } from "./parameterization.mjs";
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient,
+ *   captureStore?: ReturnType<typeof import("../capture/store.mjs").createFileCaptureStore>,
+ *   recipeStore?: ReturnType<typeof import("./store.mjs").createFileRecipeStore>,
+ *   idFactory?: () => string, now?: () => Date | string | number,
+ * }} [options]
+ */
 export function createRecipeService({
   client,
   captureStore,
@@ -37,6 +45,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ capture_id?: string }} [options] */
     async getCapture({ capture_id: captureId } = {}) {
       const capture = await captureStore.read(captureId);
       return {
@@ -46,6 +55,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ capture_id?: string }} [options] */
     async finishCapture({ capture_id: captureId } = {}) {
       const capture = await captureStore.finalize(captureId);
       return {
@@ -59,6 +69,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ capture_id?: string, abandon?: boolean }} [options] */
     async deleteCapture({ capture_id: captureId, abandon = false } = {}) {
       const deleted = await captureStore.delete(captureId, { abandon });
       return {
@@ -69,6 +80,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ capture_id?: string, spec?: object }} [options] */
     async promote({ capture_id: captureId, spec } = {}) {
       const capture = await captureStore.read(captureId);
       return promoteCapture({ capture, spec, recipeStore });
@@ -83,6 +95,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ recipe_id?: string, version?: number, eligible_inputs?: boolean }} [options] */
     async inspectRecipe({
       recipe_id: recipeId,
       version,
@@ -110,6 +123,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ recipe_id?: string, version?: number, spec?: object }} [options] */
     async deriveRecipe({
       recipe_id: recipeId,
       version,
@@ -137,6 +151,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ recipe_id?: string, version?: number }} [options] */
     async recipeTool({ recipe_id: recipeId, version } = {}) {
       const inspected = version === undefined
         ? await recipeStore.inspect(recipeId)
@@ -148,6 +163,7 @@ export function createRecipeService({
       };
     },
 
+    /** @param {{ recipe_id?: string, version?: number, inputs?: object }} [options] */
     async validateRecipeVersion({
       recipe_id: recipeId,
       version,
@@ -180,6 +196,12 @@ export function createRecipeService({
       };
     },
 
+    /**
+     * @param {{
+     *   recipe_id?: string, version?: number, validation_id?: string,
+     *   expected_active_version?: number,
+     * }} [options]
+     */
     async activateRecipe({
       recipe_id: recipeId,
       version,
@@ -195,6 +217,7 @@ export function createRecipeService({
       return lifecycleResult("recipe_activated", recipeId, version, registry);
     },
 
+    /** @param {{ recipe_id?: string, inputs?: object }} [options] */
     async replayActive({ recipe_id: recipeId, inputs = {} } = {}) {
       let inspected;
       try {
@@ -216,6 +239,12 @@ export function createRecipeService({
       });
     },
 
+    /**
+     * @param {{
+     *   recipe_id?: string, version?: number, validation_id?: string,
+     *   expected_active_version?: number,
+     * }} [options]
+     */
     async rollbackRecipe({
       recipe_id: recipeId,
       version,
@@ -231,6 +260,7 @@ export function createRecipeService({
       return lifecycleResult("recipe_rolled_back", recipeId, version, registry);
     },
 
+    /** @param {{ recipe_id?: string, expected_active_version?: number }} [options] */
     async retireRecipe({
       recipe_id: recipeId,
       expected_active_version: expectedActiveVersion,

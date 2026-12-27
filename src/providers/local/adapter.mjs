@@ -16,7 +16,6 @@ import {
   createErrorReceipt,
   createReceipt,
   createCommandRejectedReceipt,
-  createUnsupportedCapabilityReceipt,
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
 import { evaluatePostcondition } from "../../core/postconditions.mjs";
@@ -656,11 +655,7 @@ export class LocalAdapter {
         input.timeout_ms,
         context,
         command,
-        {
-          ...(internalAction?.trace_command
-            ? { trace_command: internalAction.trace_command }
-            : {}),
-        },
+        internalAction?.trace_command ? { trace_command: internalAction.trace_command } : {},
       );
       let receiptOutput =
         command.evidence_kind === "screenshot"
@@ -788,7 +783,7 @@ export class LocalAdapter {
         receiptOutput,
       );
       if (!postcondition.ok) {
-        if (postcondition.observation_failed) {
+        if ("observation_failed" in postcondition && postcondition.observation_failed) {
           return postconditionObservationFailedReceipt(
             "run_command",
             session,
@@ -1408,7 +1403,7 @@ export class LocalAdapter {
         };
       }
 
-      if (normalized.page_map.url_observed && normalized.page_map.url) {
+      if ("url_observed" in normalized.page_map && normalized.page_map.url_observed && normalized.page_map.url) {
         session.current_url = normalized.page_map.url;
       }
       return { ok: true, state: normalized.page_map };

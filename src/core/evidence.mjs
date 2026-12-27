@@ -38,6 +38,12 @@ export async function writeEvidenceArtifact(context = {}, input = {}) {
   };
 }
 
+/**
+ * @param {{
+ *   evidence_id?: string, trace_id?: string, action_id?: string, session_id?: string,
+ *   kind?: string, name?: string, content_type?: string, data?: unknown, metadata?: object,
+ * }} [input]
+ */
 export function createEvidenceArtifact(input = {}, context = {}) {
   if (!input || typeof input !== "object") {
     throw new TypeError("Browsey evidence artifact input must be an object.");
@@ -157,7 +163,8 @@ function redactKnownValuesFromUrl(value, sensitiveValues) {
   if (holdsValue(decodePercentBytes(url.pathname))) {
     url.pathname = "/[redacted-command-value]";
   }
-  for (const [name, parameter] of [...url.searchParams.entries()]) {
+  // Updating a repeated key can change the live iterator.
+  for (const [name, parameter] of Array.from(url.searchParams)) {
     if (holdsValue(parameter)) {
       url.searchParams.set(name, "[redacted-command-value]");
     }
@@ -421,6 +428,7 @@ function sanitizePublicEvidenceTree(value) {
 
 function sanitizePublicEvidenceReference(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return null;
+  /** @type {{ evidence_id?: string }} */
   const evidenceId = nullablePublicEvidenceId("evidence_id", value.evidence_id);
   const candidate = typeof value.ref === "string"
     ? value.ref

@@ -37,6 +37,12 @@ export const SYSTEM_PROMPT = [
   "command unchanged. Emit done as soon as the goal is satisfied.",
 ].join("\n");
 
+/**
+ * @param {{
+ *   baseURL?: string, apiKey?: string, model?: string, headers?: Record<string, string>,
+ *   fetch?: typeof fetch, temperature?: number, maxTokens?: number,
+ * }} [options]
+ */
 export function createOpenAICompatibleBrain({
   baseURL = DEFAULT_BASE_URL,
   apiKey,

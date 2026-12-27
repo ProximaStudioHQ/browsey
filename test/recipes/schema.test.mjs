@@ -135,6 +135,8 @@ test("validateRecipe rejects unknown fields, unknown node kinds, duplicate IDs a
 test("validateRecipe enforces safe persisted URL literals", () => {
   for (const url of [
     "file:///tmp/private",
+    // Synthetic URL used to verify credential handling.
+    // secretlint-disable-next-line @secretlint/secretlint-rule-basicauth
     "https://user:pass@example.test/golf",
     "https://example.test/golf?token=secret",
     "https://example.test/golf?value=secret",

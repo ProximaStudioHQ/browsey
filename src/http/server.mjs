@@ -65,6 +65,18 @@ export function hasIdleRuntime(server) {
   return status.active_session_count === 0 && status.active_request_count === 0;
 }
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient,
+ *   recipeService?: ReturnType<typeof import("../recipes/service.mjs").createRecipeService>,
+ *   recipes?: boolean, apiKey?: string, brain?: Function, artifactStore?: object,
+ *   insecure?: boolean, log?: Function, idleLeaseMs?: number, hardLeaseMs?: number,
+ *   maxIdleLeaseMs?: number, maxHardLeaseMs?: number, reapIntervalMs?: number,
+ *   stopTimeoutMs?: number, drainTimeoutMs?: number, runtimeProvider?: string,
+ *   runtimeBuildIdentity?: string, runtimeConfigurationIdentity?: string,
+ *   runtimeOwnerToken?: string, onSessionOwned?: Function, onSessionReleased?: Function,
+ * }} [options]
+ */
 export function createHttpServer({
   client,
   recipeService,
@@ -148,7 +160,7 @@ export function createHttpServer({
         signal,
         health,
         onSessionOwned,
-      }), { signal: caller.signal }).catch((error) => {
+      }), { signal: caller.signal }).catch(() => {
       // Handlers are written not to throw; this is a last-resort guard so a
       // programming error becomes a clean 500 rather than a hung socket. The
       // error message is intentionally generic and never logged (it could echo
@@ -241,7 +253,7 @@ async function handleRequest({
     if (!params) continue;
     pathMatched = true;
     if (route.method !== method) continue;
-    const result = await route.handler({
+    const request = {
       req,
       params,
       client,
@@ -253,7 +265,8 @@ async function handleRequest({
       health,
       captureId: capture.captureId,
       onSessionOwned,
-    });
+    };
+    const result = await route.handler(request);
     if (result.binary) {
       sendBinary(res, result.status, result.binary);
     } else {
@@ -1041,6 +1054,7 @@ const MAX_BINARY_EVIDENCE_BYTES = 20 * 1024 * 1024;
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const bodyTooLarge = () => {
+      /** @type {Error & { code?: string }} */
       const error = new Error("Request body exceeds the size limit.");
       error.code = "body_too_large";
       return error;

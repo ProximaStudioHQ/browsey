@@ -13,6 +13,14 @@ export const DEFAULT_DRAIN_TIMEOUT_MS = 15 * 1000;
 
 const MAX_EXPIRED_SESSION_HINTS = 1_000;
 
+/**
+ * @param {{
+ *   client?: import("../browsey.mjs").BrowseyClient, idleLeaseMs?: number, hardLeaseMs?: number,
+ *   maxIdleLeaseMs?: number, maxHardLeaseMs?: number, reapIntervalMs?: number,
+ *   stopTimeoutMs?: number, now?: () => number, setTimer?: typeof setTimeout,
+ *   clearTimer?: typeof clearTimeout, onSessionReleased?: Function,
+ * }} [options]
+ */
 export function createSessionLifecycle({
   client,
   idleLeaseMs = DEFAULT_SESSION_IDLE_LEASE_MS,
@@ -182,6 +190,10 @@ export function createSessionLifecycle({
     return { owned: sessions.has(sessionId), cleanup };
   }
 
+  /**
+   * @param {Function} operation
+   * @param {{ signal?: AbortSignal }} [options]
+   */
   async function runRequest(operation, { signal } = {}) {
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort(signal?.reason);
@@ -253,7 +265,7 @@ export function createSessionLifecycle({
     if (options.reason !== undefined) input.reason = options.reason;
     if (options.timeout_ms !== undefined) input.timeout_ms = options.timeout_ms;
     const context = {
-      ...(options.context ?? {}),
+      ...options.context,
       ...(options.signal ? { signal: options.signal } : {}),
     };
 

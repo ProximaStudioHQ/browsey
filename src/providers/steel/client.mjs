@@ -14,6 +14,10 @@ const DEFAULT_CONNECT_BASE = "wss://connect.steel.dev";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 export class SteelClientError extends Error {
+  /**
+   * @param {string} message
+   * @param {{ status?: number, cleanup_uncertain?: boolean }} [options]
+   */
   constructor(message, { status, cleanup_uncertain = false } = {}) {
     super(message);
     this.name = "SteelClientError";
@@ -105,6 +109,15 @@ async function safeJson(res) {
   }
 }
 
+/**
+ * @param {typeof fetch} fetchImpl
+ * @param {string} url
+ * @param {RequestInit} init
+ * @param {number} timeoutMs
+ * @param {{
+ *   signal?: AbortSignal, consume?: Function, cleanupUncertainOnTransportFailure?: boolean,
+ * }} [options]
+ */
 async function request(
   fetchImpl,
   url,

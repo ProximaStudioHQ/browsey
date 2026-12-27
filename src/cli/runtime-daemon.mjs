@@ -141,7 +141,6 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
         cleanupPath,
         statPath,
         readPath,
-        claimPathCleanup,
         releasePathCleanup,
       });
       const final = {
@@ -338,7 +337,6 @@ async function cleanupFailedStartup({
     cleanupPath,
     statPath,
     readPath,
-    claimPathCleanup,
     releasePathCleanup,
   });
 }
@@ -476,6 +474,7 @@ async function safeUnlink(filePath) {
 }
 
 function usageError(message) {
+  /** @type {Error & { exit_code?: number }} */
   const error = new Error(message);
   error.exit_code = EXIT.USAGE;
   return error;
