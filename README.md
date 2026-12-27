@@ -96,10 +96,10 @@ If the diagnostic reports a missing browser, install Chromium with `./node_modul
 
 ## Set up a project
 
-From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/88486a9396c918ad1a962c8baf1bb42c945e024e).
+From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/7ae7d7685f63c8827d2df080088f2a043d88cf17).
 
 ```sh
-npm install -D github:ProximaStudioHQ/browsey#88486a9396c918ad1a962c8baf1bb42c945e024e && ./node_modules/.bin/browsey setup
+npm install -D github:ProximaStudioHQ/browsey#7ae7d7685f63c8827d2df080088f2a043d88cf17 && ./node_modules/.bin/browsey setup
 ```
 
 Setup creates or reuses `.browsey/config.json`, looks for a local browser and downloads Chromium only if needed. It saves a form on a disposable page and checks the result. Once that works, give your agent a flow to test in your app.
