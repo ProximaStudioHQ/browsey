@@ -68,7 +68,11 @@ function checkDom(a) {
     const frames = document.querySelectorAll(a.frame);
     root = frames.length === 1 && frames[0].localName === "iframe" ? frames[0].contentDocument : null;
     if (!root || root.readyState !== "complete" || root.URL === "about:blank") {
-      return { ok: false, message: "Expected one loaded same-origin iframe.", details: { unavailable: true, capability: "frame_document" } };
+      // A missing frame can mount later. Multiple matches, a non-frame
+      // element or an inaccessible document cannot establish a safe read.
+      const retryable = frames.length === 0 || Boolean(root);
+      return { ok: false, message: "Expected one loaded same-origin iframe.",
+        details: { unavailable: true, capability: "frame_document", retryable } };
     }
   }
   const matches = root.querySelectorAll(a.selector);

@@ -119,3 +119,38 @@ test("a row can fit the viewport and still grow from 40 to 67 pixels", { skip: l
     assert.equal(result.ok, height === 40);
   }
 });
+
+test("a delayed frame can finish loading but a missing frame cannot prove absence", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  let opens = 0;
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "text/html");
+    if (req.url === "/editor") {
+      opens++;
+      return res.end("<h1>Draft</h1>");
+    }
+    res.end(`<!doctype html><title>Editor</title><link rel="icon" href="data:,">
+      <button id="open">Open</button><script>
+      document.querySelector("#open").onclick = () => setTimeout(() => {
+        const frame = document.createElement("iframe");
+        frame.id = "editor";
+        document.body.append(frame);
+        setTimeout(() => { frame.src = "/editor"; }, 200);
+      }, 700);</script>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const result = await runAdhoc({
+    target: `http://127.0.0.1:${server.address().port}/`,
+    steps: [
+      { click: "#open", within_ms: 5000, expect: { element_text: { frame: "#editor", selector: "h1", equals: "Draft" } } },
+      { within_ms: 150, expect: { element_count: { frame: "#missing", selector: "h1", equals: 0 } } },
+    ],
+  });
+  assert.equal(result.steps[0].ok, true, JSON.stringify(result.steps[0].assertions));
+  assert.equal(opens, 1);
+  assert.equal(result.steps[1].assertions[0].details.capability, "frame_document");
+  assert.equal(result.steps[1].ok, false);
+  assert.equal(result.ok, false);
+  assert.equal(result.cleanup.ok, true);
+});
