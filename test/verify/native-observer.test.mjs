@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { observePage } from "../../src/verify/native-observer.mjs";
+import { EVENT_LIMITS, observePage } from "../../src/verify/native-observer.mjs";
 import { submittedValues, typingValues } from "../../src/verify/observation.mjs";
 import { evaluateRequest } from "../../src/verify/result-assertions.mjs";
 import { parseSuite } from "../../src/verify/suite.mjs";
@@ -94,6 +94,26 @@ test("read only the explicitly asserted small same-origin JSON and publish only 
   assert.ok(evaluateRequest(field, { report, target, fieldChecks: [field] }).ok);
   assert.ok(!JSON.stringify(report).includes("canary"));
   assert.ok(!JSON.stringify(report).includes("ready"));
+});
+
+test("a busy session keeps earlier failures and fails closed at the network limit", async () => {
+  const { observer, request, page } = fixture();
+  request("https://app.test/first", { status: 503 }).finish();
+  // The initial document and failed request already occupy two slots.
+  for (let i = 2; i < EVENT_LIMITS.network; i++) request().finish();
+  const full = await observer.snapshot();
+  assert.equal(full.network.watched, true);
+  assert.equal(full.network.entries.length, EVENT_LIMITS.network);
+  assert.deepEqual(full.network.failing.map(item => item.status), [503]);
+
+  request().finish();
+  const over = await observer.snapshot();
+  assert.equal(over.network.watched, false);
+  assert.equal(over.network.reason, "event_limit");
+  assert.equal(over.network.dropped, 1);
+  assert.equal(over.console.watched, true);
+  for (let i = 0; i <= EVENT_LIMITS.console; i++) page.emit("pageerror", new Error("noisy page"));
+  assert.equal((await observer.snapshot()).console.reason, "event_limit");
 });
 
 test("a dropped event, a pending request, a popup and lost CDP each invalidate clean evidence", async () => {

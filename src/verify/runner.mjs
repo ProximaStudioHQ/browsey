@@ -14,7 +14,6 @@ import { PAGE_INSTRUMENTATION } from "../providers/page-instrumentation.mjs";
 import { evaluateChecks, needsMap, needsBefore, readState, scrubFacts } from "./checks.mjs";
 import { closeVerification } from "./cleanup.mjs";
 import { captureFailure, captureImage, captureObservation } from "./diagnostics.mjs";
-import { DRAIN_MS } from "./native-observer.mjs";
 import { createVerificationObservation, observationCoverage, submittedValues, typingValues } from "./observation.mjs";
 import { PAGE_ASSERTION_KINDS } from "./page-assertions.mjs";
 import { outcomeCount } from "./suite.mjs";
@@ -158,6 +157,7 @@ function rememberPrivateValues({ sensitiveValues, typing, typedInSession }, step
 // about requests. Its result names the request, and the run still fails unless
 // every request has finished by the end.
 const REQUEST_CLAIMS = new Set(["request", "no_failed_requests", "project_check"]);
+const LOADING_STATE_DRAIN_MS = 500;
 const claimsRequests = step => step.expects.some(check => REQUEST_CLAIMS.has(check.kind));
 function observed(step, { complete, console, network }) {
   return complete || (console.complete && network.reason === "pending_requests"
@@ -234,14 +234,17 @@ async function runStep(step, run) {
 // original mark: an error or network request cannot disappear between polls.
 async function observeExpectations(step, state, result, mark, ready) {
   const deadline = performance.now() + (step.within_ms ?? 0);
+  const needsRequests = claimsRequests(step);
   for (;;) {
     state.context.signal?.throwIfAborted();
     if (step.checkpoint || needsMap(step.expects)) {
       state.after = await readState(state.client, state.sessionId, state.context);
       result.observation_receipt = state.after.receipt;
     }
-    const left = Math.max(0, deadline - performance.now());
-    const drainMs = !step.within_ms ? undefined : claimsRequests(step) ? left : Math.min(left, DRAIN_MS);
+    // Request checks use the observer's default unless the step sets a budget.
+    // Keep loading states and cancel buttons reachable while a request runs.
+    const left = step.within_ms ? Math.max(0, deadline - performance.now()) : undefined;
+    const drainMs = needsRequests ? left : Math.min(left ?? Infinity, LOADING_STATE_DRAIN_MS);
     result.assertions = await evaluateWindow(step.expects, state, mark, [], drainMs);
     result.coverage = observationCoverage(state.report);
     const failures = result.assertions.filter(check => !check.ok);

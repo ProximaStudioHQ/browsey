@@ -6,9 +6,43 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runAdhoc } from "../../src/verify/adhoc.mjs";
 
 const cli = fileURLToPath(new URL("../../bin/browsey", import.meta.url));
 const status = equals => ({ element_text: { selector: "#status", equals } });
+
+test("a slow save on an image-heavy page runs once and retains the whole request history", {
+  skip: process.env.BROWSEY_LOCAL_E2E !== "1" && "set BROWSEY_LOCAL_E2E=1 for real Chromium",
+}, async t => {
+  let saves = 0;
+  const images = Array.from({ length: 300 }, (_, i) => `<img src="/image/${i}">`).join("");
+  const app = createServer((req, res) => {
+    if (req.url === "/save") {
+      saves++;
+      return setTimeout(() => res.end("saved"), 800);
+    }
+    if (req.url.startsWith("/image/")) {
+      res.setHeader("Content-Type", "image/svg+xml");
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Gallery</title><link rel="icon" href="data:,">
+      <button id="save" onclick="fetch('/save',{method:'POST'}).then(r => r.text())">Save</button>${images}`);
+  });
+  await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { app.close(resolve); app.closeAllConnections(); }));
+  const result = await runAdhoc({
+    target: `http://127.0.0.1:${app.address().port}/`,
+    steps: [{ click: "#save", expect: { request: { method: "POST", path: "/save", status: 200, count: 1 } } }],
+    expect: ["no_failed_requests", { request: { path: "/image/0", status: 200 } },
+      { request: { path: "/image/299", status: 200 } }],
+  });
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.coverage.network.events, 302);
+  assert.equal(saves, 1);
+  assert.equal(result.ok, true, JSON.stringify(result.summary));
+});
 
 test("a suite can check a loading state, and a request that never ends fails the run", {
   skip: process.env.BROWSEY_LOCAL_E2E !== "1" && "set BROWSEY_LOCAL_E2E=1 for real Chromium",

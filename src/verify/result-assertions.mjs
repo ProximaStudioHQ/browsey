@@ -58,7 +58,10 @@ export function verdict(kind, ok, message, details = {}) {
 export function evaluateRequest(check, { report, fieldChecks, requestChecks, target }) {
   const channel = report.network;
   if (channel?.watched !== true) {
-    return verdict(check.kind, false, "Request observation was incomplete.", { watcher_inactive: true, reason: channel?.reason });
+    const message = channel?.reason === "pending_requests" && channel.capture_window === "step"
+      ? "Requests were still running. Check the outcome before repeating a write. Use within_ms to allow more time."
+      : "Request observation was incomplete.";
+    return verdict(check.kind, false, message, { watcher_inactive: true, reason: channel?.reason });
   }
   const origin = check.origin ?? new URL(target).origin;
   const route = requestChecks?.indexOf(check);
