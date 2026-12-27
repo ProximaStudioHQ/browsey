@@ -406,6 +406,12 @@ function parsedLiteralSlots(recipe, node) {
   return slots;
 }
 
+/**
+ * @returns {{
+ *   slot_id: string, node_id: string, component: "path" | "query" | "fragment_query",
+ *   index?: number, name?: string, allowed_codecs: string[], value: string,
+ * }}
+ */
 function slotRecord(recipe, node, fields) {
   const locator = fields.component === "path"
     ? `${fields.component}:${fields.index}`
@@ -428,7 +434,7 @@ function structuredUrlFromLiteral(recipe, node, selectedById) {
   const parsed = new URL(node.url.literal);
   const slots = parsedLiteralSlots(recipe, node);
   const byLocator = new Map(slots.map((slot) => [
-    "index" in slot
+    slot.component === "path"
       ? `path:${slot.index}`
       : `${slot.component}:${slot.name}`,
     slot,

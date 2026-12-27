@@ -428,6 +428,7 @@ function sanitizePublicEvidenceTree(value) {
 
 function sanitizePublicEvidenceReference(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return null;
+  /** @type {{ evidence_id?: string }} */
   const evidenceId = nullablePublicEvidenceId("evidence_id", value.evidence_id);
   const candidate = typeof value.ref === "string"
     ? value.ref
@@ -473,7 +474,7 @@ function sanitizePublicEvidenceReference(value) {
       : {}),
   };
   return ref === null &&
-    typeof evidenceId.evidence_id !== "string"
+    typeof output.evidence_id !== "string"
     ? null
     : {
       ...output,

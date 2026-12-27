@@ -4,7 +4,7 @@ const INTERNAL_ACTION = Symbol("browsey.internal_action");
  * @template {Record<string, unknown>} T
  * @param {T} [context]
  */
-export function createInternalActionContext(context, options = {}) {
+export function createInternalActionContext(context = /** @type {T} */ ({}), options = {}) {
   const sensitiveValues = Array.isArray(options.sensitive_values)
     ? options.sensitive_values.filter((value) => typeof value === "string" && value !== "")
     : [];

@@ -545,12 +545,11 @@ function cloneNode(value, path, depth, seen, budget) {
     const descriptors = Object.getOwnPropertyDescriptors(value);
     const keys = Reflect.ownKeys(descriptors);
     budget.keys += keys.length;
-    if (budget.keys > GRAPH_LIMITS.maxKeys) {
+    if (!keys.every((key) => typeof key === "string") || budget.keys > GRAPH_LIMITS.maxKeys) {
       throw graphError(path);
     }
     const output = {};
     for (const key of keys) {
-      if (typeof key !== "string") throw graphError(path);
       const descriptor = descriptors[key];
       if (!dataDescriptor(descriptor) || descriptor.enumerable !== true) {
         throw graphError(`${path}.${String(key)}`);
