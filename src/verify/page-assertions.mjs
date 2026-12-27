@@ -192,6 +192,10 @@ function checkDom(a) {
   function checkTextRuns(hidden, hasArea) {
     const walker = root.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const range = root.createRange();
+    // Slotted text inherits paint from the slot. Follow the rendered path
+    // through open shadow roots without changing which text innerText reads.
+    const parent = node => node.assignedSlot ?? node.parentElement
+      ?? (node.parentNode?.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? node.parentNode.host : null);
     const checked = new Set();
     let count = 0;
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
@@ -201,7 +205,7 @@ function checkDom(a) {
 
       // Ignore text outside the rendered layout, including closed details.
       // A display:contents wrapper can contribute text without its own box.
-      const owner = text.parentElement;
+      const owner = parent(text);
       const style = getComputedStyle(owner);
       if (style.visibility !== "visible" || style.contentVisibility === "hidden") continue;
       if (style.display !== "contents" && !owner.checkVisibility()) continue;
@@ -211,7 +215,7 @@ function checkDom(a) {
       if (!Array.from(rects).some(hasArea)) return hidden();
 
       // A descendant cannot override zero opacity on a containing box.
-      for (let box = owner; box && !checked.has(box); box = box.parentElement) {
+      for (let box = owner; box && !checked.has(box); box = parent(box)) {
         const css = getComputedStyle(box);
         if (css.display !== "contents" && (css.opacity === "0" || /\bopacity\(0\)/.test(css.filter))) return hidden();
         checked.add(box);
@@ -219,7 +223,9 @@ function checkDom(a) {
       // Chromium serializes a zero-alpha fill as rgba(..., 0) or a
       // modern color function ending in / 0). Honor explicit fill overrides.
       if (/^rgba\(.+, 0\)$| \/ 0\)$/.test(style.webkitTextFillColor || style.color)) {
-        if (style.backgroundClip === "text" || style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0) {
+        let paint = owner;
+        while (paint && getComputedStyle(paint).backgroundClip !== "text") paint = parent(paint);
+        if (paint || style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0) {
           return { ok: false, message: "Text uses a transparent fill with other paint. Use screenshot_matches to verify it.",
             details: { unavailable: true, retryable: true, reason: "text_paint" } };
         }

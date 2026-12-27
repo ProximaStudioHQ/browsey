@@ -38,7 +38,7 @@ Native CSS selectors address the main document. For `element_count`, `element_te
 
 For `element_text`, select the element that carries the message. Browsey compares its exact `innerText` and checks the words inside it, including nested spans. If “Not” is fully transparent in “Not saved”, the container fails checks for both “Not saved” and “saved”. Browsey never drops words to make an expectation match. An opacity of zero on an ancestor or the embedding frame also hides the message. Translucent text and visible text that overflows a zero-height box can pass. Use `equals: ""` to check that a visible status has cleared.
 
-The check inspects up to 10,000 text nodes. For a larger container, select the specific label. Text scaled to zero or drawn with a fully transparent fill fails. If a gradient, stroke or shadow draws the letters instead, use `screenshot_matches` to verify the pixels.
+The check inspects up to 10,000 text nodes. For a larger container, select the specific label. Text scaled to zero or drawn with a fully transparent fill fails. Browsey follows accessible slots in open shadow roots. It cannot inspect private styles inside a closed shadow root. Use `screenshot_matches` when a gradient, stroke or shadow draws the letters, or when contrast, clipping or an overlay could hide them.
 
 A step may declare `within_ms` (0–10000) alongside `expect` to poll unmet expectations within a bounded retry window. Each poll reuses the original event mark. A mismatch in observed console/network failures or a lost observer ends the step. For an absence check, first wait for the application to reach the state at which absence matters.
 
