@@ -55,6 +55,46 @@ test("static inspection catches occlusion, clipping, overflow and unnamed contro
   assert.ok(checks.at(-1).details.rules.includes("unnamed-button"));
 });
 
+test("exact text requires visible content and a visible embedding frame", { skip: live }, async t => {
+  const { runAdhoc } = await import("browsey/verify");
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><title>Status</title><link rel="icon" href="data:,">
+      <p id="dim" style="opacity:.5">Saved</p>
+      <p id="overflow" style="height:0">Saved</p>
+      <p id="transparent" style="opacity:0">Saved</p>
+      <div style="opacity:0"><p id="child">Saved</p>
+        <iframe id="clear" srcdoc="<b>Saved</b>"></iframe></div>
+      <div style="transform:scale(0)"><p id="scaled">Saved</p></div>
+      <iframe id="hidden" style="visibility:hidden" srcdoc="<b>Saved</b>"></iframe>
+      <iframe id="small" style="transform:scale(0)" srcdoc="<b>Saved</b>"></iframe>
+      <iframe id="shown" srcdoc="<b>Saved</b><i style='opacity:0'>Saved</i>"></iframe>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const text = (selector, frame) => ({ element_text: { selector, equals: "Saved", ...(frame && { frame }) } });
+  const accepted = [
+    text("#dim"), text("#overflow"), text("b", "#shown"),
+    { element_count: { frame: "#hidden", selector: "b", equals: 1 } },
+  ];
+  const hidden = [
+    text("#transparent"), text("#child"), text("#scaled"),
+    text("b", "#clear"), text("b", "#hidden"), text("b", "#small"), text("i", "#shown"),
+  ];
+  const result = await runAdhoc({
+    target: "http://127.0.0.1:" + server.address().port,
+    steps: [{ expect: [...accepted, ...hidden] }],
+  });
+  const checks = result.steps[0].assertions;
+  assert.equal(checks.length, accepted.length + hidden.length);
+  assert.ok(checks.slice(0, accepted.length).every(check => check.ok), JSON.stringify(checks));
+  for (const check of checks.slice(accepted.length)) {
+    assert.equal(check.ok, false, JSON.stringify(check));
+    assert.equal(check.details.observed, "hidden");
+  }
+  assert.equal(result.cleanup.ok, true);
+});
+
 test("named links, summaries, frame reads, accessible renames and resizing use real browser state", { skip: live }, async t => {
   const { runAdhoc } = await import("browsey/verify");
   const server = createServer((req, res) => {

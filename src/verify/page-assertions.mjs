@@ -68,9 +68,11 @@ function checkDom(a) {
   // Keep the origin check and read in one browser turn. A missing,
   // cross-origin or still-loading frame cannot establish absence.
   let root = document;
+  let frame;
   if (a.frame) {
     const frames = document.querySelectorAll(a.frame);
-    root = frames.length === 1 && frames[0].localName === "iframe" ? frames[0].contentDocument : null;
+    frame = frames.length === 1 && frames[0].localName === "iframe" ? frames[0] : null;
+    root = frame?.contentDocument;
     if (!root || root.readyState !== "complete" || root.URL === "about:blank") {
       // A missing frame can mount later. Multiple matches, a non-frame
       // element or an inaccessible document cannot establish a safe read.
@@ -90,7 +92,22 @@ function checkDom(a) {
   if (["element_text", "element_value", "attribute_equals"].includes(a.kind)) {
     let actual;
     if (a.kind === "element_text") {
-      if (!el.checkVisibility({ visibilityProperty: true })) return result(false, "visible text", "hidden");
+      // The browser checks ancestors up to the document boundary. A frame
+      // can hide an otherwise visible document, so check its host as well.
+      const visible = node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+      const hasArea = box => box.width > 0 && box.height > 0;
+      const hidden = () => result(false, "visible text", "hidden");
+      if (!visible(el) || (frame && (!visible(frame) || !hasArea(frame.getBoundingClientRect())))) return hidden();
+      const bounds = el.getBoundingClientRect();
+      if (!hasArea(bounds)) {
+        // Text may visibly overflow an empty box. A zero scale collapses
+        // both the box and its contents.
+        const style = getComputedStyle(el);
+        if ((!bounds.width && style.overflowX !== "visible") || (!bounds.height && style.overflowY !== "visible")) return hidden();
+        const range = root.createRange();
+        range.selectNodeContents(el);
+        if (!hasArea(range.getBoundingClientRect())) return hidden();
+      }
       actual = el.innerText;
     }
     if (a.kind === "element_value" && el.matches("input,textarea,select")) actual = el.value;
