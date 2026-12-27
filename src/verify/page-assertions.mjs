@@ -100,6 +100,10 @@ function checkDom(a) {
       if (!visible(el) || (frame && (!visible(frame) || !hasArea(frame.getBoundingClientRect())))) return hidden();
       // An empty status can have no height after its message is cleared.
       actual = el.innerText;
+      if (actual) {
+        const failure = checkTextRuns(hidden, hasArea);
+        if (failure) return failure;
+      }
       const bounds = el.getBoundingClientRect();
       if (actual && !hasArea(bounds)) {
         // Text may visibly overflow an empty box. A zero scale collapses
@@ -182,6 +186,53 @@ function checkDom(a) {
     }
   }
   return result(true, "unclipped", "unclipped");
+
+  // This runs inside page.evaluate. Preserve native innerText exactly.
+  // Dropping invisible words could turn "Not saved" into a passing "saved".
+  function checkTextRuns(hidden, hasArea) {
+    const walker = root.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = root.createRange();
+    // Slotted text inherits paint from the slot. Follow the rendered path
+    // through open shadow roots without changing which text innerText reads.
+    const parent = node => node.assignedSlot ?? node.parentElement
+      ?? (node.parentNode?.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? node.parentNode.host : null);
+    const checked = new Set();
+    let count = 0;
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (++count > 10000) return { ok: false, message: "Select a smaller text container.",
+        details: { unavailable: true, reason: "text_node_limit" } };
+      if (!/[^\s\p{Default_Ignorable_Code_Point}]/u.test(text.nodeValue)) continue;
+
+      // Ignore text outside the rendered layout, including closed details.
+      // A display:contents wrapper can contribute text without its own box.
+      const owner = parent(text);
+      const style = getComputedStyle(owner);
+      if (style.visibility !== "visible" || style.contentVisibility === "hidden") continue;
+      if (style.display !== "contents" && !owner.checkVisibility()) continue;
+      range.selectNodeContents(text);
+      const rects = range.getClientRects();
+      if (!rects.length) continue;
+      if (!Array.from(rects).some(hasArea)) return hidden();
+
+      // A descendant cannot override zero opacity on a containing box.
+      for (let box = owner; box && !checked.has(box); box = parent(box)) {
+        const css = getComputedStyle(box);
+        if (css.display !== "contents" && (css.opacity === "0" || /\bopacity\(0\)/.test(css.filter))) return hidden();
+        checked.add(box);
+      }
+      // Chromium serializes a zero-alpha fill as rgba(..., 0) or a
+      // modern color function ending in / 0). Honor explicit fill overrides.
+      if (/^rgba\(.+, 0\)$| \/ 0\)$/.test(style.webkitTextFillColor || style.color)) {
+        let paint = owner;
+        while (paint && getComputedStyle(paint).backgroundClip !== "text") paint = parent(paint);
+        if (paint || style.textShadow !== "none" || parseFloat(style.webkitTextStrokeWidth) > 0) {
+          return { ok: false, message: "Text uses a transparent fill with other paint. Use screenshot_matches to verify it.",
+            details: { unavailable: true, retryable: true, reason: "text_paint" } };
+        }
+        return hidden();
+      }
+    }
+  }
 }
 
 // Deliberately small document checks. Named roles/labels use Playwright's
