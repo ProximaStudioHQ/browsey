@@ -5,6 +5,8 @@ import test from "node:test";
 import { LABEL } from "../../src/core/labels.mjs";
 import { SESSION_TYPED_VALUES, getStartRuntimeContext } from "../../src/core/provider-context.mjs";
 import { createReceipt } from "../../src/core/receipts.mjs";
+import { PAGE_INSTRUMENTATION } from "../../src/providers/page-instrumentation.mjs";
+import { briefResult } from "../../src/verify/brief.mjs";
 import { runAdhoc } from "../../src/verify/adhoc.mjs";
 import { runPlan } from "../../src/verify/runner.mjs";
 import { parseSuite } from "../../src/verify/suite.mjs";
@@ -493,6 +495,59 @@ test("runPlan preserves an empty replacement value in a bounded suite fill", asy
     ["fill", "@search", ""],
   );
   assert.deepEqual(result.steps[0].command, ["fill", "@search", "[redacted]"]);
+});
+
+for (const blocked of ["provider", "observer"]) {
+  test(`runPlan fails without waiting forever for the ${blocked}`, { timeout: 2000 }, async t => {
+    const client = createFakeClient();
+    const timers = [];
+    // Only accelerate the teardown timers. The test timeout guards a missing deadline.
+    const schedule = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+      timers.push(ms);
+      return schedule(fn, 0, ...args);
+    });
+    let stops = 0;
+    let closes = 0;
+    const stuck = new Promise(() => {});
+    client.start_session = async (_input, context) => {
+      context[PAGE_INSTRUMENTATION].bind({
+        mark: () => 1, snapshot: emptyWindow,
+        dispose() {
+          closes++;
+          if (blocked === "observer") return stuck;
+        },
+      });
+      return { ok: true, session_id: "bsn_fake" };
+    };
+    client.stop_session = async () => {
+      stops++;
+      return blocked === "provider" ? stuck : { ok: true };
+    };
+    const target = "http://localhost:3000";
+    const result = await runAdhoc({ target, steps: [{ open: target }] }, { client });
+    assert.equal(result.steps[0].ok, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.cleanup.ok, false);
+    assert.equal(result.summary.cleanup_failed, true);
+    assert.match(result.cleanup.error, /timed out/);
+    assert.equal(result.cleanup.label, blocked === "provider" ? LABEL.TIMEOUT : LABEL.CLEANUP_FAILED);
+    assert.equal(stops, 1, "never overlap a pending stop with a retry");
+    assert.equal(closes, 1, "always attempt observer disposal");
+    assert.deepEqual(timers, [31_000, 5_000]);
+  });
+}
+
+test("diagnostic page-map loss is visible without masking the failed command", async () => {
+  const client = createFakeClient({ failCommands: new Set([0]) });
+  client.page_map = async () => { throw new Error("private transport details"); };
+  const target = "http://localhost:3000";
+  const result = await runAdhoc({ target, steps: [{ open: target }] }, { client });
+  assert.equal(result.steps[0].receipt.label, LABEL.ACTION_FAILED);
+  assert.equal(result.steps[0].failure.page_map_unavailable, true);
+  assert.equal(briefResult(result).steps[0].page_map_unavailable, true);
+  assert.doesNotMatch(JSON.stringify(result), /private transport details/);
+  assert.equal(result.cleanup.ok, true);
 });
 
 test("runPlan retries one unconfirmed cleanup and remains green when the retry confirms it", async () => {

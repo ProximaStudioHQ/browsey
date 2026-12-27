@@ -11,6 +11,7 @@ Before implementation, save a small table with the requirement, test data, actio
 | Wrong order or duplicate write | Start pending, open the named dialog and approve once | Exactly one POST to the correct path, status 200, correct JSON field, approved status after reload | Return 503 while showing the same optimistic confirmation |
 | Cancellation submits | Open on a narrow screen, press Escape | Dialog gone, focus restored, order pending, zero approval requests through the final check | Submit when Escape is pressed |
 | A protected action is offered | Seed a read-only test identity | Check the denied state and control count after loading completes | Use the approver identity |
+| A row has a required height | Select a post at the specified viewport | For a 40 px row, use `{"element_box":{"selector":".list-item.selected","height":40}}`. A taller row can still pass `viewport_fit`. | Increase the row height to 67 px |
 | Layout blocks interaction | Use the narrowest supported viewport, keyboard and reduced motion | Focus order, viewport fit, readable text, usable hit point and a reviewed image | Overlay the button or clip its parent |
 | Recovery loses input | Return a recoverable error, correct the form and submit once | Error message, retained value, enabled retry, then a fresh successful read | Clear the form on error |
 

@@ -22,7 +22,7 @@ import process from "node:process";
 import { createBrowsey } from "../browsey.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
-import { stopSessionWithRetry } from "../verify/runner.mjs";
+import { stopSessionWithRetry } from "../verify/cleanup.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const USAGE = `Usage:

@@ -30,7 +30,7 @@ The saved test passed twice on the working app and caught the wrong count twice 
 <details>
 <summary><strong>How did that compare with Playwright?</strong></summary>
 
-Claude Code used Haiku 5.5 at medium effort to build a React blog in each setup. The Playwright tests caught all eight faults. The Browsey suites missed a layout change. We froze the saved tests and planted one fault at a time. The table shows the eight faults we could score across all setups.
+Claude Code used Haiku 5.5 at medium effort to build a React blog in each setup. The Playwright tests caught all eight faults. The Browsey suites missed a layout change. They checked that the page fit the viewport, but none measured row height. We froze the saved tests and planted one fault at a time. The table shows the eight faults we could score across all setups.
 
 | Change we made | No browser library | Playwright project | Requested Browsey suites |
 | --- | --- | --- | --- |
@@ -43,6 +43,8 @@ Claude Code used Haiku 5.5 at medium effort to build a React blog in each setup.
 | Typing in search has no effect | Missed | Caught | Caught |
 | Rows grow from 40 to 67 pixels | Missed | Caught | Missed |
 | **Caught on both replays** | **2/8** | **8/8** | **7/8** |
+
+A [separate Chromium test](test/verify/inspection-live.test.mjs) now shows how to catch the miss. Both rows fit the viewport. An `element_box` check for a 40-pixel row rejects the 67-pixel version. The scores above use the original suites.
 
 The last column isolates the Browsey suites from a supplemental run that explicitly requested them. Haiku also used Playwright in that project. Its Playwright checks caught all eight, including the layout change. We excluded creating and editing posts because the original grader already failed those checks on two unmodified apps. The eight faults share one app design. They cannot establish a general detection rate.
 
@@ -94,10 +96,10 @@ If the diagnostic reports a missing browser, install Chromium with `./node_modul
 
 ## Set up a project
 
-From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/2ee183b0ae9eb95c503db34b7a8057a5a80c34b2).
+From an npm project on macOS or Linux with Node.js 20.9 or newer, install the [tested toolkit revision](https://github.com/ProximaStudioHQ/browsey/commit/d60dff82ab08bf0752b32fcbc9eabc71b06a1fd7).
 
 ```sh
-npm install -D github:ProximaStudioHQ/browsey#2ee183b0ae9eb95c503db34b7a8057a5a80c34b2 && ./node_modules/.bin/browsey setup
+npm install -D github:ProximaStudioHQ/browsey#d60dff82ab08bf0752b32fcbc9eabc71b06a1fd7 && ./node_modules/.bin/browsey setup
 ```
 
 Setup creates or reuses `.browsey/config.json`, looks for a local browser and downloads Chromium only if needed. It saves a form on a disposable page and checks the result. Once that works, give your agent a flow to test in your app.
@@ -216,6 +218,6 @@ for examples and inspect evidence for sensitive data before sharing it. See [the
 
 ---
 
-<img src="docs/images/mark.svg" width="18" alt=""> **Browsey Agent Toolkit** was created by Yusuf Khan at [Proxima Studio](https://github.com/ProximaStudioHQ). [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
+<img src="docs/images/mark.svg" width="18" alt=""> **Browsey Agent Toolkit** was created by [Yusuf Khan](https://github.com/yusuf-jkhan1) at [Proxima Studio](https://github.com/ProximaStudioHQ). [Yusuf’s commits](https://github.com/ProximaStudioHQ/browsey/commits/main/?author=yusuf-jkhan1) · [MIT license](LICENSE) · [Changelog](CHANGELOG.md)
 
 Third-party software retains its own licenses.
