@@ -4,6 +4,7 @@ import { LABEL } from "../core/labels.mjs";
 
 export const RESULT_ASSERTION_KINDS = ["request", "action_duration", "project_check"];
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const FIELD_UNAVAILABLE = new Set(["cross_origin", "encoded_response", "unreadable_response"]);
 const RESTRICTED = /password|secret|token|cookie|authorization|api.?key|__proto__|constructor|prototype/i;
 
 export function validateResultAssertion(a) {
@@ -101,6 +102,7 @@ export function evaluateRequest(check, { report, fieldChecks, requestChecks, tar
       method: entry.method, status: entry.status, duration_ms: entry.duration_ms,
       ...(entry.error && { error: entry.error }),
       ...(check.field && { field_matched: fieldMatch(entry) }),
+      ...(check.field && FIELD_UNAVAILABLE.has(entry.field_unavailable) && { field_unavailable: entry.field_unavailable }),
     })),
   });
 }

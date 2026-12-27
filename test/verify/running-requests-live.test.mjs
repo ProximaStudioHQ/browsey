@@ -139,3 +139,39 @@ test("a save and the final page must agree even when the status changes before t
   assert.deepEqual(painted, ["Rejected", "Saved", "Rejected"]);
   assert.equal(writes.length, 3, "one write per run");
 });
+
+test("a pending save cannot consume the poll window for a delayed loading indicator", {
+  skip: process.env.BROWSEY_LOCAL_E2E !== "1" && "set BROWSEY_LOCAL_E2E=1 for real Chromium",
+}, async t => {
+  let saves = 0;
+  const app = createServer((req, res) => {
+    if (req.url === "/save") {
+      saves++;
+      return setTimeout(() => res.end("ok"), 950);
+    }
+    res.setHeader("content-type", "text/html");
+    res.end(`<!doctype html><title>Save</title><link rel="icon" href="data:,">
+      <button id="save">Save</button><p id="status">Idle</p><script>
+      document.querySelector("#save").onclick = async () => {
+        const status = document.querySelector("#status");
+        setTimeout(() => { status.textContent = "Saving"; }, 150);
+        await fetch("/save", { method: "POST" }).then(res => res.text());
+        status.textContent = "Saved";
+      };</script>`);
+  });
+  await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { app.close(resolve); app.closeAllConnections(); }));
+  const result = await runAdhoc({
+    target: `http://127.0.0.1:${app.address().port}/`,
+    steps: [
+      { click: "#save", within_ms: 400, expect: status("Saving") },
+      { within_ms: 3000, expect: status("Saved") },
+    ],
+    expect: [{ request: { method: "POST", path: "/save", status: 200, count: 1 } }],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps[0].assertions));
+  assert.equal(result.steps[0].coverage.network.reason, "pending_requests");
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(saves, 1);
+});

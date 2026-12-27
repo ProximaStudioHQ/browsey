@@ -17,7 +17,7 @@ With a viewport, `emulation` accepts `reducedMotion` (`reduce` or `no-preference
 | Assertion | Example argument | What must be observed |
 | --- | --- | --- |
 | `request` | `{"path":"/api/order/42","method":"POST","status":200}` | One request matches the exact pathname and declared fields. Origin defaults to the target's origin. Supply an explicit HTTP(S) `origin` for an external API. |
-| `request` with `field`, `equals` | `{"path":"/api/order/42","field":"order.state","equals":"approved"}` | A matching same-origin JSON response contained that scalar. On failure, `field_matched: false` means absent or unequal, and `null` means no comparison was possible. For compressed or cross-origin responses, check request metadata and the resulting page state. |
+| `request` with `field`, `equals` | `{"path":"/api/order/42","field":"order.state","equals":"approved"}` | A matching same-origin JSON response contained that scalar. On failure, `field_matched: false` means absent or unequal, and `null` means no comparison was possible. If `field_unavailable` is `encoded_response` or `cross_origin`, check request metadata and the resulting page state. |
 | `request` with `failed` or `max_duration_ms` | `{"path":"/api/order/42","method":"GET","max_duration_ms":300}` | By default at least one matching request must occur. Set `count` for an exact metadata match count, including zero. Every matching path/method must meet the duration budget. `failed:true` matches transport failures and HTTP 400 or above. |
 | `no_failed_requests`, `no_console_errors` | Bare kind, or `{"ignore":"^GET https://app[.]test/metrics 503$"}` | No matching HTTP/transport failure, or no warning, error, console assertion, or uncaught exception. An optional regular expression filters known issues after coverage is checked. Use a narrow pattern with a reviewed reason. Brief and full results report ignored counts. With `--require-outcome`, begin each exception with `^`. Invalid, empty-matching and simple catch-all patterns are rejected at parse time. Review each exception against the event file. A broad expression such as `^GET .*` can still hide unrelated failures. |
 | `action_duration` | `{"max_ms":1500}` | Wall time from invoking the typed action through its successful proof, including target resolution and browser round trips. At suite scope this checks the slowest proved action. |
@@ -38,7 +38,7 @@ Native CSS selectors address the main document. For `element_count`, `element_te
 
 A step may declare `within_ms` (0–10000) alongside `expect` to poll unmet expectations within a bounded retry window. Each poll reuses the original event mark. A mismatch in observed console/network failures or a lost observer ends the step. For an absence check, first wait for the application to reach the state at which absence matters.
 
-If an iframe appears after a click, set `within_ms` on that step. Browsey retries the read while the frame is missing or loading. It clicks only once. Inaccessible or ambiguous frames fail the check.
+If an iframe appears after a click, set `within_ms` on that step. Browsey retries the read while the frame is missing or loading. It can also retry a read interrupted by navigation or replacement of an element. It clicks only once. Inaccessible or ambiguous frames fail the check.
 
 ## Existing page-map checks
 
@@ -52,7 +52,7 @@ At startup, at the end of the run and on steps with `request`, `no_failed_reques
 
 Final checks and steps that check requests read the page after pending requests finish. If more requests arrive during that read, Browsey reads the page again within the same budget. A page that keeps changing during the read can fail with `network_changed_during_read`. For example, if “Saved” changes to “Rejected” before a response arrives, an HTTP 200 cannot make a final `element_text` check for “Saved” pass.
 
-Other steps can check a loading state or a cancel button while a request runs. They wait at most 500 ms per observation, even with a longer `within_ms`, and list unfinished requests in `coverage.network.running` or `running` in brief JSON. Every request must finish by the final snapshot.
+Other steps can check a loading state or a cancel button while a request runs. With a positive `within_ms` they poll the page without waiting for requests to finish. Otherwise they wait up to 500 ms. Unfinished requests appear in `coverage.network.running` or `running` in brief JSON. Every request must finish by the final snapshot.
 
 Chrome sends no end event for an open stream, or for an answer with `Cache-Control: no-store` that the page never reads. A page that leaves one of those open fails at the end of the run.
 

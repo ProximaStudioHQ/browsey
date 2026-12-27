@@ -203,11 +203,11 @@ test("request fields distinguish unreadable responses from mismatches without ex
   const check = { kind: "request", path: "/save", method: "POST", status: 200, field: "state", equals: "expected-canary" };
   const data = '{"state":"actual-canary"}';
   const headers = { "content-length": String(data.length), "content-type": "application/json" };
-  for (const [origin, encoding, expectedMessage] of [
-    ["https://api.test", "identity", /cross-origin/i],
-    ["https://app.test", "gzip", /compressed|encoded/i],
-    ["https://app.test", "br", /compressed|encoded/i],
-    ["https://app.test", "identity", /did not satisfy/i],
+  for (const [origin, encoding, expectedMessage, reason] of [
+    ["https://api.test", "identity", /cross-origin/i, "cross_origin"],
+    ["https://app.test", "gzip", /compressed|encoded/i, "encoded_response"],
+    ["https://app.test", "br", /compressed|encoded/i, "encoded_response"],
+    ["https://app.test", "identity", /did not satisfy/i, undefined],
   ]) {
     const field = { ...check, origin };
     const fieldChecks = [field];
@@ -220,6 +220,7 @@ test("request fields distinguish unreadable responses from mismatches without ex
     assert.equal(response.reads(), readable ? 1 : 0);
     assert.equal(result.ok, false);
     assert.equal(result.details.observed[0].field_matched, readable ? false : null);
+    assert.equal(result.details.observed[0].field_unavailable, reason);
     assert.match(result.message, expectedMessage);
     assert.doesNotMatch(JSON.stringify([result, report]), /expected-canary|actual-canary/);
   }

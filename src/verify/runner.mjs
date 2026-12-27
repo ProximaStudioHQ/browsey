@@ -240,12 +240,14 @@ async function runStep(step, run) {
 async function observeExpectations(step, state, result, mark, ready) {
   const deadline = performance.now() + (step.within_ms ?? 0);
   const needsRequests = claimsRequests(step.expects);
+  // When polling for UI state, don't spend the poll window waiting for
+  // the very request that will make a loading indicator disappear.
+  const pageDrainMs = step.within_ms ? 0 : LOADING_STATE_DRAIN_MS;
   for (;;) {
     state.context.signal?.throwIfAborted();
     // Request checks use the observer's default unless the step sets a budget.
-    // Keep loading states and cancel buttons reachable while a request runs.
     const left = step.within_ms ? Math.max(0, deadline - performance.now()) : undefined;
-    const drainMs = needsRequests ? left : Math.min(left ?? Infinity, LOADING_STATE_DRAIN_MS);
+    const drainMs = needsRequests ? left : pageDrainMs;
     result.assertions = await evaluateWindow(step.expects, state, mark, { drainMs, checkpoint: Boolean(step.checkpoint) });
     if (state.after) result.observation_receipt = state.after.receipt;
     result.coverage = observationCoverage(state.report);
@@ -254,7 +256,8 @@ async function observeExpectations(step, state, result, mark, ready) {
     if (!ready || !observed(step, result.coverage) || !failures.length || remaining <= 0) return;
     if (failures.some(check => (check.details?.unavailable && !check.details.retryable)
       || ["no_console_errors", "no_failed_requests", "action_duration"].includes(check.kind))) return;
-    await delay(Math.min(75, remaining));
+    // Leave room for another sample even in a short remaining window.
+    await delay(Math.min(75, Math.max(5, remaining / 2)));
     if (performance.now() >= deadline) return;
   }
 }
