@@ -20,6 +20,7 @@
 import process from "node:process";
 
 import { createBrowsey } from "../browsey.mjs";
+import { localStore, recordingWarnings } from "./records.mjs";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { createLocalAdapter } from "../providers/local/index.mjs";
 import { stopSessionWithRetry } from "../verify/cleanup.mjs";
@@ -106,18 +107,20 @@ export async function runInspectCli(argv = [], deps = {}) {
   // inspectPage never throws: driver errors come back as { ok:false, error },
   // and cleanup is confirmed (with one safe retry) before success is reported.
   let inspection;
+  const warnings = recordingWarnings(args.json, stderr);
   try {
-    inspection = await inspectPage(createClient(), args);
+    inspection = await inspectPage(createClient(), args, warnings.notify);
   } catch (error) {
     inspection = { ok: false, error: errorMessage(error) };
   }
 
   if (!inspection.ok) {
-    if (args.json && inspection.cleanup?.ok === false) {
+    if (args.json && (inspection.cleanup?.ok === false || warnings.fields.recording_warnings)) {
       stdout(`${JSON.stringify(redactEvidenceData({
         ok: false,
         error: inspection.error,
         cleanup: inspection.cleanup,
+        ...warnings.fields,
       }), null, 2)}\n`);
       return EXIT.FAILED;
     }
@@ -133,7 +136,7 @@ export async function runInspectCli(argv = [], deps = {}) {
     // embeds raw receipt material (final URL, page text, element values,
     // console/network entries) that can carry tokens or credentials.
     // Deep-redact with the canonical key-aware redactor before stdout.
-    stdout(`${JSON.stringify(redactEvidenceData(inspection.result), null, 2)}\n`);
+    stdout(`${JSON.stringify(redactEvidenceData({ ...inspection.result, ...warnings.fields }), null, 2)}\n`);
   } else {
     stdout(formatReport(inspection.result));
   }
@@ -198,11 +201,12 @@ function parseArgs(argv) {
 // page_map -> optional screenshot. stop_session ALWAYS runs once a session id
 // is known, even when a step fails or throws; unconfirmed cleanup is part of
 // the result instead of being swallowed.
-async function inspectPage(client, args) {
+async function inspectPage(client, args, notify) {
   const lifecycle = { sessionId: null };
-  const inspection = await inspectWork(client, args, lifecycle);
+  const context = { artifact_store: await localStore(undefined, { notify }) };
+  const inspection = await inspectWork(client, args, lifecycle, context);
   const cleanup = lifecycle.sessionId
-    ? await stopSessionWithRetry(client, lifecycle.sessionId, {})
+    ? await stopSessionWithRetry(client, lifecycle.sessionId, context)
     : skippedCleanup();
 
   if (inspection.result) inspection.result.cleanup = cleanup;
@@ -219,9 +223,9 @@ async function inspectPage(client, args) {
   return { ...inspection, cleanup };
 }
 
-async function inspectWork(client, args, lifecycle) {
+async function inspectWork(client, args, lifecycle, context) {
   try {
-    const start = await client.start_session({ url: args.url }, {});
+    const start = await client.start_session({ url: args.url }, context);
     lifecycle.sessionId = start.session_id ?? start.session?.session_id ?? null;
     if (!start.ok) {
       return { ok: false, error: receiptError(start, "could not open the page") };
@@ -254,7 +258,7 @@ async function inspectWork(client, args, lifecycle) {
           command: ["wait", String(args.settleMs)],
           timeout_ms: Math.max(30000, args.settleMs + SETTLE_TIMEOUT_MARGIN_MS),
         },
-        {},
+        context,
       );
       if (settle.current_url) currentUrl = settle.current_url;
       if (settle.ok === false) {
@@ -268,7 +272,7 @@ async function inspectWork(client, args, lifecycle) {
       }
     }
 
-    const mapped = await client.page_map({ session_id: lifecycle.sessionId }, {});
+    const mapped = await client.page_map({ session_id: lifecycle.sessionId }, context);
     if (!mapped.ok) {
       return { ok: false, error: receiptError(mapped, "could not map the page") };
     }
@@ -276,7 +280,7 @@ async function inspectWork(client, args, lifecycle) {
 
     let screenshot = null;
     if (args.screenshot) {
-      screenshot = await captureScreenshot(client, lifecycle.sessionId);
+      screenshot = await captureScreenshot(client, lifecycle.sessionId, context);
     }
 
     return {
@@ -301,12 +305,12 @@ async function inspectWork(client, args, lifecycle) {
 // Unlike verify's diagnostic-on-failure screenshot, this capture was explicitly
 // requested by the caller. Treat a failed receipt, missing evidence, or thrown
 // transport error as an inspection failure instead of silently returning null.
-async function captureScreenshot(client, sessionId) {
+async function captureScreenshot(client, sessionId, context) {
   let receipt;
   try {
     receipt = await client.run_command(
       { session_id: sessionId, command: ["screenshot"] },
-      {},
+      context,
     );
   } catch (error) {
     throw new Error(`could not capture screenshot (${errorMessage(error)})`);

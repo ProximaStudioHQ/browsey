@@ -1,6 +1,7 @@
 import {
   appendFile,
   chmod,
+  link,
   mkdir,
   open,
   readFile,
@@ -20,9 +21,11 @@ const MAX_READABLE_EVIDENCE_BYTES = 32 * 1024 * 1024;
 
 export function createFileArtifactStore(options = {}) {
   const root = options.root ?? browseyRoot(options.context ?? {});
+  const owned = options.register && new Set();
 
   return {
     kind: "file",
+    ...(owned && { rolling: true }),
     root,
     async writeTraceEvent(traceId, event) {
       const filePath = path.join(
@@ -33,8 +36,14 @@ export function createFileArtifactStore(options = {}) {
       await appendFile(filePath, `${JSON.stringify(event)}\n`, {
         encoding: "utf8",
         mode: 0o600,
+        ...(owned && !owned.has(traceId) && { flag: "ax" }),
       });
+      owned?.add(traceId);
       await chmod(filePath, 0o600);
+      if (owned && (event.type === "challenge.detected" ||
+          (!event.challenge && /^(session\.(start|stop)|page_map|.*\.end)$/.test(event.type)))) {
+        await options.register([filePath], event.session_id, traceId);
+      }
       return { kind: "file", path: filePath, trace_id: traceId };
     },
     async writeEvidenceArtifact(artifact) {
@@ -44,11 +53,14 @@ export function createFileArtifactStore(options = {}) {
       await writeFile(filePath, serialized, {
         encoding: writeFileEncoding(artifact),
         mode: 0o600,
+        ...(owned && { flag: "wx" }),
       });
       await chmod(filePath, 0o600);
-      await writeEvidenceIndex(root, artifact, filePath, serialized);
+      const index = await writeEvidenceIndex(root, artifact, filePath, serialized, Boolean(owned));
+      const expiry = await options.register?.([filePath, index], artifact.session_id, artifact.trace_id);
       return {
         kind: "file",
+        ...(expiry && artifact.kind === "screenshot" && { expires_by: expiry }),
         path: filePath,
         evidence_id: artifact.evidence_id,
         trace_id: artifact.trace_id ?? null,
@@ -267,7 +279,7 @@ async function ensurePrivateDirectory(directory) {
   await chmod(directory, 0o700);
 }
 
-async function writeEvidenceIndex(root, artifact, filePath, serialized) {
+async function writeEvidenceIndex(root, artifact, filePath, serialized, exclusive) {
   const evidenceId = validateEvidenceId(artifact.evidence_id);
   const indexPath = evidenceIndexFilePath(root, evidenceId);
   const indexRoot = path.dirname(indexPath);
@@ -291,8 +303,10 @@ async function writeEvidenceIndex(root, artifact, filePath, serialized) {
       mode: 0o600,
       flag: "wx",
     });
-    await rename(temporary, indexPath);
+    if (exclusive) await link(temporary, indexPath);
+    else await rename(temporary, indexPath);
     await chmod(indexPath, 0o600);
+    return indexPath;
   } finally {
     await safeUnlink(temporary);
   }

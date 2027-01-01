@@ -38,6 +38,8 @@ Usage:
   browsey init [directory] [--json]
   browsey verify <suite.json|directory> [--headed] [--json|--brief] [--require-outcome] [--target-origin <origin>] [--expected-suites <n>] [--expected-sha256 <hex>] [--no-ignores] [--provider <name>] [--checks <trusted-module.mjs>]
   browsey inspect <url> [--json] [--screenshot] [--settle <ms>]
+  browsey records prune [--dry-run]
+  browsey records keep <evidence-id|trace-id|session-id> --out <new-path>
   browsey session start [url] [--provider <name>] [--input <json|->] [--capture <capture-id>] [--json]
   browsey session status <session-id> [--json]
   browsey session list [--json]
@@ -65,6 +67,7 @@ Commands:
   init      Create or reuse the minimal .browsey project marker.
   verify    Run a suite or a directory of *.suite.json files (exit 0 pass / 1 fail / 2 usage).
   inspect   One-shot page inspection: open a URL and report what is on the page.
+  records   Export or expire managed local recordings.
   session   Start, inspect, list, or stop persistent Browsey sessions.
   page      Read a compact page map from a persistent session.
   action    Run one typed action and prove its outcome.
@@ -99,6 +102,9 @@ if [[ -n "$command" && "$command" != --help && "$command" != -h && "$command" !=
 fi
 
 case "$command" in
+  records)
+    exec node "$STACK_ROOT/src/cli/records.mjs" "$@"
+    ;;
   demo)
     exec node "$STACK_ROOT/src/cli/demo.mjs" "$@"
     ;;

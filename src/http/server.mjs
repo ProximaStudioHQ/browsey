@@ -69,7 +69,7 @@ export function hasIdleRuntime(server) {
  * @param {{
  *   client?: import("../browsey.mjs").BrowseyClient,
  *   recipeService?: ReturnType<typeof import("../recipes/service.mjs").createRecipeService>,
- *   recipes?: boolean, apiKey?: string, brain?: Function, artifactStore?: object,
+ *   recipes?: boolean, apiKey?: string, brain?: Function, artifactStore?: object, requestStore?: Function,
  *   insecure?: boolean, log?: Function, idleLeaseMs?: number, hardLeaseMs?: number,
  *   maxIdleLeaseMs?: number, maxHardLeaseMs?: number, reapIntervalMs?: number,
  *   stopTimeoutMs?: number, drainTimeoutMs?: number, runtimeProvider?: string,
@@ -84,6 +84,7 @@ export function createHttpServer({
   apiKey,
   brain,
   artifactStore,
+  requestStore,
   insecure = false,
   log,
   idleLeaseMs,
@@ -145,7 +146,7 @@ export function createHttpServer({
 
   const server = http.createServer((req, res) => {
     const caller = requestAbortSignal(req, res);
-    lifecycle.runRequest((signal) =>
+    lifecycle.runRequest(async (signal) =>
       handleRequest({
         req,
         res,
@@ -156,7 +157,7 @@ export function createHttpServer({
         requireAuth,
         logLine,
         lifecycle,
-        artifactStore: activeArtifactStore,
+        artifactStore: requestStore ? await requestStore() : activeArtifactStore,
         signal,
         health,
         onSessionOwned,

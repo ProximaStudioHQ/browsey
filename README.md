@@ -156,6 +156,8 @@ Here the project expects two suites. Changing that count requires an explicit up
 
 ## Inside the toolkit
 
+For shared machines, [limit local recording storage](docs/cli.md#local-recordings) and export screenshots or whole sessions before they expire. Cleanup is off by default.
+
 [How the calendar workers handle overlapping requests](benchmarks/calendar-workers/README.md) walks through a second use case. Two callers can share one lookup while it’s in progress. Once it finishes, the next caller gets a fresh price. The local experiment includes the timing results and memory cost of using a second browser.
 
 | If you want to… | Start here |

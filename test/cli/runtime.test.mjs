@@ -72,6 +72,29 @@ test("session start ensures a provider runtime, starts a session, and persists s
   assert.equal(JSON.parse(h.out()).session_id, "bsn_test");
 });
 
+test("recording warnings appear at session start and stay out of routed JSON commands", async t => {
+  const home = await mkdtemp(path.join(tmpdir(), "browsey-warnings-"));
+  const previous = { ...process.env };
+  process.env.BROWSEY_HOME = home;
+  delete process.env.BROWSEY_ARTIFACT_ROOT;
+  t.after(async () => {
+    for (const name of ["BROWSEY_HOME", "BROWSEY_ARTIFACT_ROOT"]) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  await writeFile(path.join(home, "recordings.json"), "{");
+  const start = harness();
+  assert.equal(await runRuntimeCli(["session", "start"], start.deps), 0);
+  assert.match(start.err(), /recordings\.json/);
+  const h = harness();
+  assert.equal(await runRuntimeCli(["page", "bsn_test", "--json"], h.deps), 0);
+  assert.equal(JSON.parse(h.out()).ok, true);
+  assert.equal(h.err(), "");
+  assert.equal(Object.hasOwn(JSON.parse(h.out()), "recording_warnings"), false);
+});
+
 test("session start forwards bounded lease flags as transport policy", async () => {
   const h = harness();
   const code = await runRuntimeCli([

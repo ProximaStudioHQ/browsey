@@ -748,11 +748,15 @@ export class LocalAdapter {
           ...session.pending_evidence_values,
           ...getTypedValues(context),
         ];
+        // Keep both artifacts when a proof or protocol check can still fail.
+        const omitEmpty = context.artifact_store?.rolling && !session.protocol_guard
+          && (input.postcondition?.kind ?? "none") === "none";
         const consoleEvidence = await this.#captureConsoleEvidence(
           session,
           input.timeout_ms,
           context,
           typedValues,
+          omitEmpty,
         );
         const networkEvidence = await this.#captureNetworkEvidence(
           session,
@@ -760,6 +764,7 @@ export class LocalAdapter {
           context,
           captureWindow,
           typedValues,
+          omitEmpty,
         );
         evidence = { ...evidence, ...consoleEvidence, ...networkEvidence };
         if (command.verb === "click") evidence.pointer ??= { on_target: null, tag: null };
@@ -1208,7 +1213,7 @@ export class LocalAdapter {
   // entry still present — a rotated-out tail means the true delta is
   // unknowable). Entries captured on an unwatched step are still reported as
   // best-effort facts, but can never produce a pass.
-  async #captureConsoleEvidence(session, timeoutMs, context, sensitiveValues = []) {
+  async #captureConsoleEvidence(session, timeoutMs, context, sensitiveValues = [], omitEmpty = false) {
     const consoleOut = await this.#execRaw(session, CONSOLE_READ_COMMAND, timeoutMs, context);
     const errorsOut = await this.#execRaw(session, PAGE_ERRORS_READ_COMMAND, timeoutMs, context);
 
@@ -1237,7 +1242,7 @@ export class LocalAdapter {
     ], sensitiveValues);
     const issues = entries.filter((entry) => ["error", "warn"].includes(entry.level));
 
-    const consoleArtifact = await writeEvidenceArtifact(context, {
+    const consoleArtifact = omitEmpty && watched && !entries.length ? null : await writeEvidenceArtifact(context, {
       kind: "console_log",
       name: "console_log",
       session_id: session.session_id,
@@ -1258,7 +1263,7 @@ export class LocalAdapter {
     // Inline, capped, redacted summary on the receipt — see the note on
     // #captureNetworkEvidence; the same redaction contract applies.
     return {
-      console_log: consoleArtifact,
+      ...(consoleArtifact && { console_log: consoleArtifact }),
       console: { ...summarizeConsoleEvidence(entries, issues), watched },
     };
   }
@@ -1281,6 +1286,7 @@ export class LocalAdapter {
     context,
     captureWindow,
     sensitiveValues = [],
+    omitEmpty = false,
   ) {
     const output = await this.#execRaw(
       session,
@@ -1302,7 +1308,7 @@ export class LocalAdapter {
     );
     const failingNetwork = redactKnownValues(report.failingNetwork, sensitiveValues);
 
-    const networkArtifact = await writeEvidenceArtifact(context, {
+    const networkArtifact = omitEmpty && watched && !network.length && !failingNetwork.length ? null : await writeEvidenceArtifact(context, {
       kind: "network_log",
       name: "network_log",
       session_id: session.session_id,
@@ -1322,7 +1328,7 @@ export class LocalAdapter {
     // treat the inline summary as reduced, not provably secret-free.
     return {
       ...(watched && report.pointer && { pointer: report.pointer }),
-      network_log: networkArtifact,
+      ...(networkArtifact && { network_log: networkArtifact }),
       network: {
         ...summarizeNetworkEvidence(network, failingNetwork),
         watched,

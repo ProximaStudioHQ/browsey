@@ -26,6 +26,7 @@ import {
   writeSessionRoute,
 } from "./runtime-transport.mjs";
 import { isMainModule } from "./is-main-module.mjs";
+import { recordingSettings, recordingWarnings } from "./records.mjs";
 
 const EXIT = Object.freeze({ OK: 0, FAILED: 1, USAGE: 2 });
 const CAPTURABLE_OPERATIONS = new Set(["start", "stop", "page", "action", "command", "screenshot"]);
@@ -85,8 +86,9 @@ export async function runRuntimeCli(argv = [], deps = {}) {
     return EXIT.OK;
   }
 
+  const warnings = recordingWarnings(parsed.json, stderr);
   try {
-    const outcome = await execute(parsed, operations);
+    const outcome = await execute(parsed, operations, warnings.notify);
     if (outcome.remove_route) {
       try {
         await operations.removeSessionRoute(outcome.remove_route);
@@ -103,6 +105,7 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       }
     }
     const safe = redactEvidenceData(sanitizePublicEvidenceOutput(outcome.result));
+    if (outcome.kind === "start") Object.assign(safe, redactEvidenceData(warnings.fields));
     if (safe.ok && (safe.evidence?.screenshot || parsed.out)) {
       const ref = safe.evidence?.screenshot;
       const source = await readLocalScreenshot(ref).catch(() => null);
@@ -129,13 +132,13 @@ export async function runRuntimeCli(argv = [], deps = {}) {
       error.retry_hint ??= "Start a new Browsey session.";
     }
     if (parsed.json) {
-      stdout(`${JSON.stringify(redactEvidenceData(errorResult({
+      stdout(`${JSON.stringify(redactEvidenceData({ ...warnings.fields, ...errorResult({
         label: error?.label ?? LABEL.TASK_FAILED,
         code: error?.code ?? error?.label ?? LABEL.TASK_FAILED,
         message: error?.message ?? String(error),
         trace_id: error?.trace_id ?? null,
         retry_hint: error?.retry_hint ?? null,
-      })), null, 2)}\n`);
+      }) }), null, 2)}\n`);
     } else {
       stderr(`browsey: ${redactEvidenceString(error?.message ?? String(error))}\n`);
     }
@@ -143,7 +146,7 @@ export async function runRuntimeCli(argv = [], deps = {}) {
   }
 }
 
-async function execute(parsed, operations) {
+async function execute(parsed, operations, notify) {
   if (parsed.operation === "start") {
     const supplied = parsed.input === null
       ? {}
@@ -152,6 +155,7 @@ async function execute(parsed, operations) {
     if (parsed.url && Object.hasOwn(startInput, "url")) {
       throw usageError("Session URL may be supplied positionally or through --input, not both.");
     }
+    if (parsed.provider === "local") await recordingSettings(undefined, notify);
     const runtime = await operations.ensureRuntime(parsed.provider);
     const body = {
       ...startInput,
