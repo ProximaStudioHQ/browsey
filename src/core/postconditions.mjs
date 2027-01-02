@@ -1,3 +1,4 @@
+import { visibilitySelector } from "./selector-visibility.mjs";
 import { LABEL } from "./labels.mjs";
 
 // Failure-facts caps: a FAILED evaluation attaches what was actually observed
@@ -11,6 +12,15 @@ export function evaluatePostcondition(postcondition = { kind: "none" }, state = 
   const kind = condition.kind ?? "none";
   const before = state.before ?? {};
   const after = state.after ?? {};
+
+  if (visibilitySelector(condition) !== null) {
+    return result(
+      kind,
+      after.selectorVisible === (kind === "visible"),
+      `Expected selector to be ${kind}.`,
+      { visible: after.selectorVisible ?? null },
+    );
+  }
 
   switch (kind) {
     case "none":

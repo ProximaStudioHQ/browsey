@@ -19,6 +19,7 @@ import {
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
 import { evaluatePostcondition } from "../../core/postconditions.mjs";
+import { selectorObservation, selectorVisibilityExpression, visibilitySelector } from "../../core/selector-visibility.mjs";
 import { createSession, snapshotNativeCapabilities } from "../../core/sessions.mjs";
 import {
   createProviderContext,
@@ -1057,6 +1058,12 @@ export class LocalAdapter {
 
   // Run a public agent-browser argv command (built via the shared helper).
   async #exec(session, argv, timeoutMs, context, prebuilt, execution = {}) {
+    // Private probes can include caller data. Keep the script out of both
+    // the shell's argument list and the browser client's argument list.
+    if (argv[0] === "eval" && argv.length === 2) {
+      return this.#execRaw(session, "agent-browser eval --stdin", timeoutMs, context,
+        execution.trace_command ?? "[internal browser probe]", { ...execution, stdin: argv[1] });
+    }
     const command = prebuilt ?? buildExecuteCode(argv);
     return this.#execRaw(
       session,
@@ -1102,6 +1109,7 @@ export class LocalAdapter {
     const stage = operationStageOptions(timeoutMs, context);
     const runtime = await this.#resolvedBrowserRuntime();
     const raw = await this.#runShell(prefixed, {
+      ...(execution.stdin !== undefined && { stdin: execution.stdin }),
       timeout_ms: stage.timeout_ms,
       ...(stage.signal ? { signal: stage.signal } : {}),
       ...(runtime?.env ? { env: prependAgentBrowserBin(runtime.env) } : {}),
@@ -1331,9 +1339,12 @@ export class LocalAdapter {
     };
   }
 
-  async #observeState(session, timeoutMs, context) {
+  async #observeState(session, timeoutMs, context, selector = null) {
     try {
-      const output = await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, timeoutMs, context);
+      const output = selector === null
+        ? await this.#execRaw(session, PAGE_MAP_SNAPSHOT_COMMAND, timeoutMs, context)
+        : await this.#exec(session, ["eval", selectorVisibilityExpression(selector)], timeoutMs,
+          context, undefined, { trace_command: "[check selector visibility]" });
       if (output.exit_code !== 0 || output.killed) {
         return {
           ok: false,
@@ -1345,6 +1356,7 @@ export class LocalAdapter {
         };
       }
 
+      if (selector !== null) return selectorObservation(output, session.current_url);
       const pageMap = normalizePageMap(output, output, session, {
         scope: "viewport",
         include_bounds: true,
@@ -1427,7 +1439,7 @@ export class LocalAdapter {
     let afterState = { url: session.current_url, text: commandOutput?.stdout ?? "" };
 
     if (needsPostconditionObservation(kind)) {
-      const observation = await this.#observeState(session, input.timeout_ms, context);
+      const observation = await this.#observeState(session, input.timeout_ms, context, visibilitySelector(postcondition));
       if (!observation.ok) return { ok: false, observation_failed: true, ...observation };
       afterState = observation.state;
     }

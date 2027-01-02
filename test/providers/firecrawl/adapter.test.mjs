@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import sharp from "sharp";
 
@@ -1121,6 +1122,28 @@ test("url_changed compares fresh before and after browser observations", async (
   assert.equal(fetch.calls.length, 4);
   assert.equal(receipt.ok, false);
   assert.equal(receipt.label, LABEL.POSTCONDITION_FAILED);
+});
+
+test("Firecrawl passes selector data through stdin even with quotes and shell syntax", async () => {
+  const fetch = createFetch([
+    createJsonResponse(200, { id: "fc_session" }),
+    createJsonResponse(200, { stdout: "Example", exitCode: 0 }),
+    createJsonResponse(200, { stdout: "true", exitCode: 0 }),
+  ]);
+  const adapter = createFirecrawlAdapter({ apiKey: API_KEY, fetch });
+  const start = await adapter.start_session({});
+  const target = "[data-name='$(echo sample)']";
+  await adapter.run_command({
+    session_id: start.session_id,
+    command: ["get", "title"],
+    postcondition: { kind: "visible", target },
+  });
+  // Run the outgoing script in Bash and observe both sides of its process boundary.
+  const { code } = JSON.parse(fetch.calls[2].init.body);
+  const script = 'function agent-browser() { echo "$@"; cat; }\n' + code;
+  const [args, ...input] = execFileSync("bash", ["-s"], { input: script, encoding: "utf8" }).split("\n");
+  assert.doesNotMatch(args, /data-name/);
+  assert.ok(input.join("\n").includes(target));
 });
 
 test("run_command observes page state for text postconditions", async () => {

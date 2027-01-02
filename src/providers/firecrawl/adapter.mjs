@@ -8,6 +8,7 @@ import {
   createUnsupportedSessionPromptReceipt,
 } from "../../core/receipts.mjs";
 import { evaluatePostcondition } from "../../core/postconditions.mjs";
+import { selectorObservation, selectorVisibilityExpression, visibilitySelector } from "../../core/selector-visibility.mjs";
 import { createSession, DEFAULT_FIRECRAWL_CAPABILITIES } from "../../core/sessions.mjs";
 import { STATUS } from "../../core/statuses.mjs";
 import { createSessionId } from "../../core/ids.mjs";
@@ -40,6 +41,7 @@ import {
   decodeScreenshotBytes,
   normalizePageMap,
   parseOpenUrl,
+  shellQuote,
   snapshotHasDialog,
   snapshotText,
   summarizePageMapExecuteOutput,
@@ -293,7 +295,9 @@ export class FirecrawlAdapter {
       );
     }
 
-    const command = buildExecuteCode(input.command, input.screenshot ?? null);
+    const command = internalAction && input.command[0] === "eval"
+      ? { code: browserProbe(input.command[1]), verb: "eval" }
+      : buildExecuteCode(input.command, input.screenshot ?? null);
 
     const providerSummary = createProviderSummary({
       provider_operation: "browser.execute",
@@ -643,7 +647,14 @@ async function evaluateCommandPostcondition(
   return { ok: result.ok, result };
 }
 
+// Firecrawl receives a Bash script. Pass the probe as quoted input so the
+// remote agent-browser process never receives its contents as arguments.
+function browserProbe(source) {
+  return `agent-browser eval --stdin <<< ${shellQuote(source)}`;
+}
+
 async function observePostconditionState(client, session, input, context) {
+  const selector = visibilitySelector(input.postcondition);
   const providerSummary = createProviderSummary({
     provider_operation: "browser.execute",
     method: "POST",
@@ -656,7 +667,9 @@ async function observePostconditionState(client, session, input, context) {
 
   try {
     const raw = await client.executeBrowserSession(session.id, {
-      code: PAGE_MAP_SNAPSHOT_COMMAND,
+      code: selector === null
+        ? PAGE_MAP_SNAPSHOT_COMMAND
+        : browserProbe(selectorVisibilityExpression(selector)),
       timeout_ms: input.timeout_ms,
       ...(operationSignal(context) ? { signal: operationSignal(context) } : {}),
     });
@@ -681,6 +694,7 @@ async function observePostconditionState(client, session, input, context) {
       };
     }
 
+    if (selector !== null) return selectorObservation(output, session.current_url);
     const pageMap = normalizePageMap(
       raw,
       output,

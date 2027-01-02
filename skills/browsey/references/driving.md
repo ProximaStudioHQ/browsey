@@ -131,6 +131,14 @@ agent-browser argv array (`["open","https://example.com"]`,
 `page_map` is how a caller (or the brain) sees the page between actions; prefer
 the element `@refs` it returns over brittle CSS selectors.
 
+For `run_action` and `run_command`, a visibility postcondition can check a
+specific element, e.g. `{ kind: "visible", target: '[data-mode="fast"]' }`.
+Targets starting with `#`, `.`, `[` or a tag followed by `[` use CSS. Prefix other
+selectors with `css=`, e.g. `css=button.active`. In the current document,
+`visible` requires at least one match with a nonempty box and visible CSS
+visibility. `gone` requires no visible matches. An invalid selector fails
+observation. Use `text_visible` to check words on the page.
+
 Receipts are **boundary-redacted**: Browsey removes known secret-bearing fields
 and command arguments such as passwords, headers, storage state, and CDP URLs.
 Page text and screenshots can still contain application or user data, so treat
