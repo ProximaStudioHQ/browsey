@@ -20,6 +20,11 @@
         {
           "type": "generic",
           "path": "skills/browsey/references/github-actions.md"
+        },
+        {
+          "type": "json",
+          "path": ".claude-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }
