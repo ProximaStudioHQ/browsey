@@ -8,6 +8,7 @@ import {
   MAX_SESSION_IDLE_LEASE_MS,
 } from "../http/session-lifecycle.mjs";
 import { createProviderClient } from "./provider-client.mjs";
+import { localStore } from "./records.mjs";
 import {
   parseRuntimeOwnerRecord,
   RUNTIME_BUILD_IDENTITY,
@@ -51,6 +52,7 @@ export async function runRuntimeDaemon(argv = [], deps = {}) {
   const client = createClient({ provider: parsed.provider, env });
   const server = createServer({
     client,
+    ...(parsed.provider === "local" && { requestStore: () => localStore(undefined, { daemon: true }) }),
     insecure: true,
     recipes: supportsRecipeClient(client),
     runtimeProvider: parsed.provider,

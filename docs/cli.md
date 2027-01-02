@@ -117,6 +117,55 @@ still end its browser earlier. After Browsey reaps a lease-expired session, a
 later `session_expired` receipt includes the last safe HTTP(S) URL when one was
 observed, as a cheap restart hint—not a claim that destroyed state is resumable.
 
+## Local recordings
+
+To limit new recordings from local sessions, `inspect` and `verify`, create
+`recordings.json` in `BROWSEY_HOME` (normally `~/.browsey`). All local callers
+sharing that home use the same settings. Only `enabled` is required. The other
+values shown here are the defaults.
+
+```json
+{ "enabled": true, "days": 14, "max_gb": 10, "minimum_days": 2, "keep_free_gb": 30 }
+```
+
+The first use each UTC day starts a low-priority cleanup process. It removes
+the oldest registered days after 14 full days, or earlier to keep managed
+files within 10 GB and 30 GB free (decimal GB). The current day and at least
+two full days are protected. Limits are approximate. A warning tells you if
+the protected window prevents cleanup from meeting them. Sessions can continue.
+The next cleanup retries an interrupted day. If managed lists remain and
+cleanup falls more than two days behind, session start, `inspect`, `verify`
+and `records` warn you. Run `records prune` to see any error and the count
+of changed or unsafe files skipped.
+
+With `--json` on `session start`, `inspect` or `verify`, and with `verify --brief`,
+recording warnings appear once in the top-level `recording_warnings` array.
+For example, `"recording_warnings": ["Storage limit reached. Recent recordings are protected."]`.
+The field is absent when there are no warnings. Text mode writes warnings
+to stderr. Warnings do not change the exit code.
+
+On a quiet command, watched channels still report zero events inline and
+can omit their empty log files. A screenshot's `expires_by` gives its scheduled
+expiry in UTC. Export important evidence immediately to a new path outside
+the store. Use a file for one evidence ID or a directory for a trace or session.
+
+```sh
+./node_modules/.bin/browsey screenshot <session-id> --out ./report.png --json
+./node_modules/.bin/browsey records keep <evidence-id> --out ./saved.png
+./node_modules/.bin/browsey records keep <trace-id> --out ./saved-trace
+./node_modules/.bin/browsey records keep <session-id> --out ./saved-session
+./node_modules/.bin/browsey records prune --dry-run
+./node_modules/.bin/browsey records prune
+```
+
+Exports cover the registered files still available at copy time and can
+contain sensitive data. If `records keep` finds no managed recording, check
+the original path or a previous export. Earlier files
+and files written with cleanup off stay in place. Removing the setting or
+setting `enabled` to `false` disables management. An unreadable or invalid file
+also disables it and prints a warning. Hosted servers and stores selected with
+`BROWSEY_ARTIFACT_ROOT` are outside this policy.
+
 ## Capture once, replay without a model
 
 For stable read-only acquisition work, an agent can capture one successful

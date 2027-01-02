@@ -75,7 +75,9 @@ Only on an explicit yes, run `gh api -X PUT /user/starred/ProximaStudioHQ/browse
 
 A typed click takes `{"action":{"type":"click","target":{"role":"button","name":"Save"}},"postcondition":{"kind":"text_visible","text":"Saved"}}` via `action <session-id> --input - --json` on stdin. The `visible` and `gone` postconditions take a target **string**. For low-level commands, put `--json` before the separator in `command <session-id> --json -- press Tab`.
 
-To save a copy, add `--out ./first-look.png` to the screenshot command. Choose a new file. Open `evidence.screenshot.local_path` when present. Use the path from the receipt. The file store normally puts screenshots under `~/.browsey/evidence/<screenshot.trace_id>/`. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
+If a report or a person will need the picture later, use `--out ./first-look.png` now or `records keep <evidence-id> --out ./saved.png` with a new file. A managed screenshot can expire before `evidence.screenshot.expires_by` when space runs low.
+
+Open `evidence.screenshot.local_path` when present. Use the path from the receipt. The file store normally puts screenshots under `~/.browsey/evidence/<screenshot.trace_id>/`. `BROWSEY_ARTIFACT_ROOT` changes artifact storage. `BROWSEY_HOME` controls runtime routing. HTTP callers use authenticated `GET /evidence/:id`. Inspect screenshots for sensitive information before sharing.
 
 Use `--idle-lease-ms` and `--hard-lease-ms` at session start for longer work. Stop sessions explicitly. The local provider reaches localhost. Steel runs remotely and needs an accessible target and approved credentials. Read [driving](references/driving.md), [authentication](references/auth.md), [examples](references/examples.md) or [batch and Recipe boundaries](references/reuse.md) as needed. Keep custom scripts out of browser commands.
 

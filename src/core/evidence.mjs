@@ -34,6 +34,7 @@ export async function writeEvidenceArtifact(context = {}, input = {}) {
     kind: artifact.kind,
     name: artifact.name,
     content_type: artifact.content_type,
+    ...(ref?.expires_by && { expires_by: ref.expires_by }),
     ref: ref ?? null,
   };
 }
@@ -444,6 +445,8 @@ function sanitizePublicEvidenceReference(value) {
   const kind = publicEvidenceKind(value.kind);
   const output = {
     ...evidenceId,
+    ...(typeof value.expires_by === "string" && /^\d{4}-\d\d-\d\dT00:00:00\.000Z$/.test(value.expires_by)
+      && { expires_by: value.expires_by }),
     ...nullablePublicEvidenceId("trace_id", value.trace_id),
     ...nullablePublicEvidenceId("action_id", value.action_id),
     ...nullablePublicEvidenceId("session_id", value.session_id),

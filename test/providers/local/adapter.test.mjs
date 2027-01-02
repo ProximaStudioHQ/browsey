@@ -2490,3 +2490,29 @@ test("a renderer failure advises checking the outcome and stopping an unresponsi
   assert.equal(result.ok, false);
   assert.match(result.retry_hint, /unresponsive/);
 });
+
+test("rolling storage omits only empty, watched logs and keeps incomplete observations and failed proofs", async () => {
+  for (const mode of ["empty", "lost", "events", "proof"]) {
+    const lost = mode === "lost";
+    const shell = createShell(lost ? { "--json console": { exit_code: 1 } } : {}, {
+      swallowInjection: lost,
+      consoleMessages: mode === "events" ? [{ type: "log", text: "hello" }] : [],
+      network: mode === "events" ? [{ method: "GET", url: "/status", status: 200 }] : [],
+    });
+    const adapter = createLocalAdapter({ runShell: shell });
+    const evidence = evidenceStore();
+    const context = { idFactory: ids(), artifact_store: { ...evidence.store, rolling: true } };
+    const start = await adapter.start_session({ url: "https://example.test" }, context);
+    const receipt = await adapter.run_command({
+      session_id: start.session_id, command: ["click", "#save"],
+      ...(mode === "proof" && { postcondition: { kind: "url_changed" } }),
+    }, context);
+    assert.equal(receipt.ok, mode !== "proof");
+    assert.deepEqual(evidence.writes.map(w => w.kind), mode === "empty" ? [] : ["console_log", "network_log"]);
+    if (mode === "proof") continue;
+    for (const key of ["network", "console"]) {
+      assert.equal(receipt.evidence[key].watched, !lost);
+      assert.equal(Object.hasOwn(receipt.evidence, key + "_log"), mode !== "empty");
+    }
+  }
+});

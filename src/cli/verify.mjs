@@ -24,6 +24,7 @@ import { pathToFileURL } from "node:url";
 import { redactEvidenceData, redactEvidenceString } from "../core/evidence.mjs";
 import { resolveBrowseyProjectPath } from "../core/project.mjs";
 import { createProviderClient } from "./provider-client.mjs";
+import { localStore, recordingWarnings } from "./records.mjs";
 import { briefResult } from "../verify/brief.mjs";
 import { runPlan } from "../verify/runner.mjs";
 import { outcomeCount, parseSuite, SuiteError } from "../verify/suite.mjs";
@@ -118,6 +119,7 @@ export async function runVerifyCli(argv = [], deps = {}) {
   // browser. Preserve the existing single-file output, even in JSON mode.
   const suites = [];
   const structured = parsedArgs.json || parsedArgs.brief;
+  const warnings = recordingWarnings(structured, stderr);
   let passed = 0;
   let failed = 0;
   for (const { file, sha256, plan, baselineRoot } of inputs) {
@@ -130,9 +132,14 @@ export async function runVerifyCli(argv = [], deps = {}) {
     try {
       deps.signal?.throwIfAborted();
       const client = createClient({ headed: parsedArgs.headed, provider: parsedArgs.provider });
-      result = await runPlan(plan, { client, baselineRoot, projectChecks, context: { signal: deps.signal } });
+      const context = { signal: deps.signal, ...(parsedArgs.provider === "local" && {
+        artifact_store: await localStore(undefined, { notify: warnings.notify }),
+      }) };
+      result = await runPlan(plan, { client, baselineRoot, projectChecks, context });
     } catch (error) {
-      stderr(redactEvidenceString(`Verification run failed: ${errorMessage(error)}`) + "\n");
+      const message = redactEvidenceString(`Verification run failed: ${errorMessage(error)}`);
+      if (warnings.fields.recording_warnings) stdout(JSON.stringify(redactEvidenceData({ ok: false, error: message, ...warnings.fields })) + "\n");
+      else stderr(message + "\n");
       return EXIT.FAILED;
     }
     if (result.ok) passed++;
@@ -158,7 +165,7 @@ export async function runVerifyCli(argv = [], deps = {}) {
   const summary = { total, passed, failed, skipped: total - passed - failed };
   if (structured) {
     const result = directory ? { ok: failed === 0, summary, suites } : suites[0];
-    stdout(JSON.stringify(redactEvidenceData(result), null, 2) + "\n");
+    stdout(JSON.stringify(redactEvidenceData({ ...result, ...warnings.fields }), null, 2) + "\n");
   } else if (directory) {
     stdout(`Suites: ${passed} passed, ${failed} failed, ${summary.skipped} skipped\n`);
   }
