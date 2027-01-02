@@ -16,6 +16,7 @@ import { isChallengeLabel, LABEL, LABELS } from "../core/labels.mjs";
 import { PAGE_STATE_SIGNATURE_EXPRESSION } from "../core/page-state-signature.mjs";
 import { createReceipt } from "../core/receipts.mjs";
 import { renderedTextNormalizedExpression } from "../core/rendered-text.mjs";
+import { selectorVisibilityExpression, visibilitySelector } from "../core/selector-visibility.mjs";
 import { STATUS } from "../core/statuses.mjs";
 
 const MIN_PROVIDER_TIMEOUT_MS = 1000;
@@ -460,6 +461,7 @@ async function dispatchMutation(runtime) {
 async function proveOutcome(runtime) {
   let lastEvaluation = null;
   let lastFailure = null;
+  const selector = visibilitySelector(runtime.input.postcondition);
   let reuseBefore = runtime.summary.execution.state === "not_needed";
 
   while (reuseBefore || canCall(runtime)) {
@@ -518,6 +520,14 @@ async function proveOutcome(runtime) {
         continue;
       }
       state = signature.state;
+    }
+
+    if (selector !== null) {
+      const result = await runInternalCommand(runtime, ["eval", selectorVisibilityExpression(selector)], "observation");
+      if (!result.ok) return terminate(runtime, result.failure);
+      const visible = parseBooleanProbe(result.receipt.output);
+      if (!visible.observed) return terminate(runtime, observationFailure("observation"));
+      state = { ...state, selectorVisible: visible.value };
     }
 
     runtime.afterState = state;

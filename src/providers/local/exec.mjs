@@ -24,6 +24,12 @@ export function runShell(code, options = {}) {
       detached: true,
     });
 
+    let inputError;
+    if (options.stdin !== undefined) {
+      child.stdin.on("error", (error) => { inputError = error; });
+      child.stdin.end(options.stdin);
+    }
+
     const stdout = [];
     const stderr = [];
     let killed = false;
@@ -70,6 +76,7 @@ export function runShell(code, options = {}) {
       if (settled) return;
       settled = true;
       cleanup();
+      if (inputError && !killed && exitCode === 0) return reject(inputError);
       resolve({
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: Buffer.concat(stderr).toString("utf8"),

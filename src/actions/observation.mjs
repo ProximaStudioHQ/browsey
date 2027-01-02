@@ -1,5 +1,6 @@
 import { redactEvidenceString } from "../core/evidence.mjs";
 import { isCoreLabel, LABEL } from "../core/labels.mjs";
+import { visibilitySelector } from "../core/selector-visibility.mjs";
 import { urlsMatchDeclared } from "../core/postconditions.mjs";
 
 const PROBE_STRING_LIMIT = 256;
@@ -296,6 +297,12 @@ export function evaluateCallerProof(postcondition = { kind: "none" }, state = {}
   const after = state?.after;
 
   if (kind === "none") return passed();
+
+  if (visibilitySelector(condition) !== null) {
+    return typeof after?.selectorVisible === "boolean"
+      ? matchedResult(after.selectorVisible === (kind === "visible"))
+      : unobservable("visibility_unobserved");
+  }
 
   const afterIssue = observationIssue(after);
   if (afterIssue) return unobservable(afterIssue);

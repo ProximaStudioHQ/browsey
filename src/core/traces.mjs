@@ -4,6 +4,7 @@ import {
   traceRoot,
   writeTraceEvent,
 } from "./artifacts.mjs";
+import { visibilitySelector } from "./selector-visibility.mjs";
 import { publicCommandSensitiveValues } from "./commands.mjs";
 import { createActionId, createTraceId } from "./ids.mjs";
 import {
@@ -89,6 +90,9 @@ function summarizeTraceInput(operation, input, context = {}) {
   const summary = redactTraceValue(input, "", {
     redactText: operation === "run_action",
   });
+  if (visibilitySelector(input.postcondition) !== null) {
+    summary.postcondition.target = "[redacted]";
+  }
   if (operation === "run_command" && Array.isArray(input.command)) {
     summary.command = summarizeCommandForTrace(input.command);
   }
@@ -193,7 +197,9 @@ export function summarizeCommandForTrace(command) {
   const first = String(command[0] ?? "").toLowerCase();
   const second = String(command[1] ?? "").toLowerCase();
 
-  if (["fill", "type", "select"].includes(first)) {
+  if (first === "eval") {
+    redactCommandTail(summary, 1);
+  } else if (["fill", "type", "select"].includes(first)) {
     redactCommandTail(summary, 2);
   } else if (first === "keyboard" && ["type", "inserttext"].includes(second)) {
     redactCommandTail(summary, 2);

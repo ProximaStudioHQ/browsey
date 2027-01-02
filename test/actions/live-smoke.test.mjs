@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 
 import { createBrowsey } from "../../src/browsey.mjs";
-import { createLocalAdapter } from "../../src/providers/local/index.mjs";
+import { createLocalAdapter, runShell } from "../../src/providers/local/index.mjs";
 
 const RUN_LIVE = process.env.BROWSEY_LOCAL_E2E === "1";
 const FILL_VALUE = "browsey-live@example.test";
@@ -11,9 +11,15 @@ const FILL_VALUE = "browsey-live@example.test";
 test(
   "run_action drives a real local browser transaction and tears it down",
   { skip: RUN_LIVE ? false : "set BROWSEY_LOCAL_E2E=1 to run live" },
-  async () => {
+  async (t) => {
     const fixture = await startFixture();
-    const browsey = createBrowsey({ adapter: createLocalAdapter() });
+    const adapter = createLocalAdapter({
+      runShell(code, options) {
+        assert.doesNotMatch(code, /data-mode/, "selector leaked to shell arguments");
+        return runShell(code, options);
+      },
+    });
+    const browsey = createBrowsey({ adapter });
     const context = { trace: false };
     let sessionId = null;
     let stopped = false;
@@ -198,6 +204,38 @@ test(
       );
       assertSucceeded(cssOnly, "CSS-only click");
 
+      await t.test("CSS visibility follows the indicator even when the button text stays the same", async () => {
+        const events = [];
+        const traced = {
+          artifact_store: {
+            async writeTraceEvent(_id, event) { events.push(event); },
+            async writeEvidenceArtifact({ evidence_id }) { return { kind: "memory", evidence_id }; },
+          },
+        };
+        const check = (kind, target) => browsey.run_command({
+          session_id: sessionId,
+          command: ["get", "title"],
+          postcondition: { kind, target },
+        }, traced);
+        const fast = '[data-mode="fast"][title="Fast"]';
+        // The word "Fast" is already visible before the indicator changes.
+        assert.equal((await check("visible", fast)).label, "postcondition_failed");
+        const selected = await browsey.run_action({
+          session_id: sessionId,
+          action: { type: "click", target: { role: "button", name: "Fast" } },
+          postcondition: { kind: "visible", target: fast },
+          timeout_ms: 30000,
+        }, traced);
+        assertSucceeded(selected, "compound attribute selector");
+        assertProof(selected, "caller", "visible");
+        assert.equal((await check("visible", fast)).ok, true, "selected mode");
+        assert.equal((await check("gone", "css=button#mode")).label, "postcondition_failed");
+        assert.equal((await check("gone", ".hidden-mode")).ok, true, "hidden element");
+        assert.equal((await check("gone", "[data-mode=]")).label, "observation_failed");
+        assert.ok(events.length > 0);
+        assert.doesNotMatch(JSON.stringify(events), /data-mode/, "selector leaked to trace");
+      });
+
       const map = await browsey.page_map({ session_id: sessionId }, context);
       assert.equal(map.ok, true, failure("repeated-control map", map));
       const removes = map.page_map.elements.filter(
@@ -280,6 +318,9 @@ async function startFixture() {
             <p id="nested-status" aria-live="polite">Nested ready</p>
             <button id="delayed-overlay-action" type="button">Show delayed overlay</button>
             <div id="delayed-overlay" role="status" hidden>Overlay ready</div>
+            <button id="mode" data-mode="normal" title="Normal">Current</button>
+            <button id="fast">Fast</button>
+            <span class="hidden-mode" hidden>Fast</span>
             <button id="css-only-action" type="button">Toggle active state</button>
             <section id="css-only-target" class="inactive" aria-label="CSS state target"></section>
             <div>
@@ -302,6 +343,11 @@ async function startFixture() {
               setTimeout(() => {
                 document.querySelector("#delayed-overlay").hidden = false;
               }, 150);
+            });
+            document.querySelector("#fast").addEventListener("click", () => {
+              const mode = document.querySelector("#mode");
+              mode.dataset.mode = "fast";
+              mode.title = "Fast";
             });
             document.querySelector("#css-only-action").addEventListener("click", () => {
               document.querySelector("#css-only-target").className = "active";
